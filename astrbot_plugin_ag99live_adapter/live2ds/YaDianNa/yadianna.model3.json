@@ -1,0 +1,50 @@
+{
+	"Version": 3,
+	"FileReferences": {
+		"Moc": "YaDianNa.moc3",
+		"Textures": [
+			"YaDianNa.8192/texture_00.png"
+		],
+		"Physics": "YaDianNa.physics3.json",
+		"DisplayInfo": "YaDianNa.cdi3.json",
+		"Expressions": [
+			{
+				"Name": "A1_疑问",
+				"File": "expressions/A1_疑问.exp3.json"
+			},
+			{
+				"Name": "A2_星星眼",
+				"File": "expressions/A2_星星眼.exp3.json"
+			},
+			{
+				"Name": "A3_黑脸",
+				"File": "expressions/A3_黑脸.exp3.json"
+			},
+			{
+				"Name": "A4_生气",
+				"File": "expressions/A4_生气.exp3.json"
+			},
+			{
+				"Name": "A5_哭哭",
+				"File": "expressions/A5_哭哭.exp3.json"
+			},
+			{
+				"Name": "B1_衣服光",
+				"File": "expressions/B1_衣服光.exp3.json"
+			}
+		]
+	},
+	"Groups": [
+		{
+			"Target": "Parameter",
+			"Name": "EyeBlink",
+			"Ids": []
+		},
+		{
+			"Target": "Parameter",
+			"Name": "LipSync",
+			"Ids": []
+		}
+	],
+	"HitAreas": []
+}
