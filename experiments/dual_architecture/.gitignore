@@ -1,0 +1,6 @@
+.venv/
+data/
+output/
+packages/
+models/
+__pycache__/
