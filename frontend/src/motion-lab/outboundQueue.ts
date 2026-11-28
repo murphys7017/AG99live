@@ -42,13 +42,27 @@ export function createMotionLabOutboundQueue(options: {
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryDelayMs = MIN_RETRY_DELAY_MS;
 
+  const reportError = (message: string, error?: unknown): void => {
+    options.onError?.(message, error);
+  };
+
+  let initializationError: unknown = null;
   const ready = options.store.list().then(events => {
     events.sort((a, b) => (a.enqueuedAtMs ?? 0) - (b.enqueuedAtMs ?? 0));
     for (const event of events) pending.add(event.eventId);
+  }).catch((error: unknown) => {
+    initializationError = error;
+    reportError("MotionLab pending event storage initialization failed.", error);
   });
 
-  const reportError = (message: string, error?: unknown): void => {
-    options.onError?.(message, error);
+  const ensureReady = async (): Promise<void> => {
+    await ready;
+    if (initializationError) {
+      throw Object.assign(
+        new Error("MotionLab pending event storage is unavailable."),
+        { cause: initializationError },
+      );
+    }
   };
 
   const clearRetryTimer = (): void => {
@@ -71,7 +85,7 @@ export function createMotionLabOutboundQueue(options: {
   };
 
   async function flush(): Promise<void> {
-    await ready;
+    await ensureReady();
     if (disposed || !connected || flushing) {
       return;
     }
@@ -131,7 +145,7 @@ export function createMotionLabOutboundQueue(options: {
 
   return {
     async enqueue(payload, turnId) {
-      await ready;
+      await ensureReady();
       if (disposed) {
         throw new Error("MotionLab outbound queue is disposed.");
       }
@@ -162,7 +176,7 @@ export function createMotionLabOutboundQueue(options: {
       return eventId;
     },
     async acknowledgePersisted(eventId) {
-      await ready;
+      await ensureReady();
       const normalized = eventId.trim();
       if (!normalized || !pending.has(normalized)) {
         return false;
@@ -174,7 +188,7 @@ export function createMotionLabOutboundQueue(options: {
       return true;
     },
     async rejectPersisted(eventId, reason = "backend_rejected") {
-      await ready;
+      await ensureReady();
       const normalized = eventId.trim();
       if (!normalized || !pending.has(normalized)) {
         return false;

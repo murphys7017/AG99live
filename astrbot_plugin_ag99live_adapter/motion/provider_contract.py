@@ -13,7 +13,11 @@ import json
 import math
 from typing import Any
 
-from .motion_intent import normalize_motion_intent_tags, normalize_motion_steps
+from .motion_intent import (
+    MAX_MOTION_STEPS,
+    normalize_motion_intent_tags,
+    normalize_motion_steps,
+)
 
 
 def expression_record(value: Any) -> dict[str, Any]:
@@ -31,6 +35,63 @@ def expression_record(value: Any) -> dict[str, Any]:
     if normalized is None:
         raise ValueError(reason)
     return {"motion_steps": normalized, "intent_tags": ["动作"]}
+
+
+def decode_timed_expression_prefix(
+    text: str,
+    *,
+    max_steps: int = MAX_MOTION_STEPS,
+) -> tuple[list[dict[str, Any]], str]:
+    """Recover complete timed points from a repeated or truncated JSON array."""
+    if not isinstance(text, str):
+        raise ValueError("expression_text_required")
+    start = text.find("[")
+    if start < 0:
+        raise ValueError("expression_array_required")
+    decoder = json.JSONDecoder()
+    cursor = start + 1
+    points: list[dict[str, Any]] = []
+    status = "prefix_recovered"
+    while cursor < len(text):
+        while cursor < len(text) and text[cursor].isspace():
+            cursor += 1
+        if cursor >= len(text):
+            break
+        if text[cursor] == "]":
+            status = "closed"
+            break
+        if points:
+            if text[cursor] != ",":
+                break
+            cursor += 1
+            while cursor < len(text) and text[cursor].isspace():
+                cursor += 1
+        try:
+            point, end = decoder.raw_decode(text, cursor)
+        except json.JSONDecodeError:
+            break
+        if not isinstance(point, dict):
+            break
+        points.append(point)
+        cursor = end
+        if len(points) >= max_steps:
+            lookahead = cursor
+            while lookahead < len(text) and text[lookahead].isspace():
+                lookahead += 1
+            status = (
+                "closed"
+                if lookahead < len(text) and text[lookahead] == "]"
+                else "step_cap"
+            )
+            break
+    if not points:
+        raise ValueError("expression_array_required")
+    return points, status
+
+
+def timed_expression_record(text: str) -> dict[str, Any]:
+    points, _ = decode_timed_expression_prefix(text)
+    return expression_record(points)
 
 
 class ExpressionPrefixDecoder:

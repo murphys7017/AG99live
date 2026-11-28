@@ -184,10 +184,116 @@ class PreActionRuntime:
             **{key: state[key] for key in ("revision", "updated_at") if key in state},
         }
 
+    def _fallback_motion_intent(self, profile: dict[str, Any]) -> dict[str, Any] | None:
+        axes = profile_prompt_axes(profile)
+        if not axes:
+            return None
+        axis = axes[0]
+        axis_id = str(axis.get("id") or "").strip()
+        if not axis_id:
+            return None
+        value_range = axis.get("value_range", [0.0, 100.0])
+        if (
+            not isinstance(value_range, (list, tuple))
+            or len(value_range) != 2
+            or not all(isinstance(value, (int, float)) for value in value_range)
+        ):
+            value_range = [0.0, 100.0]
+        low, high = float(value_range[0]), float(value_range[1])
+        if not math.isfinite(low) or not math.isfinite(high) or low >= high:
+            low, high = 0.0, 100.0
+        neutral = axis.get("neutral")
+        if not isinstance(neutral, (int, float)) or isinstance(neutral, bool):
+            neutral = (low + high) / 2
+        neutral = max(low, min(high, float(neutral)))
+        excursion = max((high - low) * 0.08, 1.0)
+        target = neutral + excursion
+        if target > high:
+            target = neutral - excursion
+        target = max(low, min(high, target))
+        return normalize_motion_intent_v4_payload(
+            {
+                "intent_tags": ["输入反应"],
+                "motion_steps": [
+                    {
+                        "axis_values": {axis_id: target},
+                        "duration_weight": 1,
+                    }
+                ],
+                "schema_version": "engine.motion_intent.v4",
+                "profile_id": profile["profile_id"],
+                "model_id": profile["model_id"],
+                "profile_revision": profile["revision"],
+                "duration_hint_ms": 650,
+            }
+        )
+
+    async def _send_fallback(
+        self,
+        *,
+        turn_id: str,
+        request_id: str,
+        expires_at: float,
+        reason: str,
+    ) -> bool:
+        if self.turn_id != turn_id or self.request_id != request_id:
+            return False
+        try:
+            profile = resolve_selected_semantic_axis_profile(runtime_state=self.state)
+            intent = self._fallback_motion_intent(profile)
+            if intent is None:
+                return False
+            intent, validation_reason = validate_normalized_motion_intent_payload(
+                intent,
+                self.state,
+                base_reason="pre_action_fallback",
+                semantic_profile=profile,
+            )
+            if intent is None:
+                logger.debug(
+                    "Pre-action fallback rejected: turn_id=%s reason=%s",
+                    turn_id,
+                    validation_reason,
+                )
+                return False
+            sent = await self.send_json(
+                self._envelope(
+                    turn_id,
+                    request_id,
+                    "ready",
+                    motion=intent,
+                    expires_at=expires_at,
+                )
+            )
+            logger.info(
+                "DIAG latency.pre_action_fallback_ready turn_id=%s request_id=%s "
+                "sent=%s reason=%s timestamp_epoch_ms=%s",
+                turn_id,
+                request_id,
+                bool(sent),
+                reason,
+                time.time_ns() // 1_000_000,
+            )
+            return bool(sent)
+        except Exception as exc:
+            logger.debug(
+                "Pre-action fallback failed: turn_id=%s reason=%s error=%s",
+                turn_id,
+                reason,
+                exc,
+                exc_info=True,
+            )
+            return False
+
     async def _run(self, text, turn_id, request_id, started) -> None:
         candidate_shape = ""
+        budget_ms = max(
+            800,
+            min(5000, int(getattr(self.state, "pre_action_budget_ms", 1500))),
+        )
+        expires_at = time.time() * 1000 + budget_ms
         try:
-            async with asyncio.timeout(0.8):
+            async with asyncio.timeout(budget_ms / 1000):
                 snapshot = await self.preparation
                 settings = snapshot["settings"]
                 if settings.get("enabled", True) is not True:
@@ -226,7 +332,7 @@ class PreActionRuntime:
                     logger.debug("Pre-action optional state omitted: %s", exc)
                 prompt = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
                 expires_at = time.time() * 1000 + max(
-                    0, 800 - (time.monotonic() - started) * 1000
+                    0, budget_ms - (time.monotonic() - started) * 1000
                 )
                 logger.info(
                     "DIAG latency.pre_action_request turn_id=%s request_id=%s provider_id=%s preparation_ms=%.1f prompt_chars=%s timestamp_epoch_ms=%s",
@@ -282,12 +388,6 @@ class PreActionRuntime:
                         != profile_signature
                     ):
                         raise ValueError("pre_action_profile_changed")
-                    # Re-resolve selection, including conversation/forced-persona
-                    # overrides. Merely finding the old persona by ID would not
-                    # detect switching to another still-existing character.
-                    current_context = await self._prepare()
-                    if any(current_context[key] != snapshot[key] for key in snapshot):
-                        raise ValueError("pre_action_context_changed")
                     if self.turn_id != turn_id or self.request_id != request_id:
                         return
                     if (
@@ -314,7 +414,7 @@ class PreActionRuntime:
                     )
                     if intent is None:
                         raise ValueError(reason)
-                    if time.monotonic() - started >= 0.8:
+                    if time.monotonic() - started >= budget_ms / 1000:
                         return
                     sent = await self.send_json(
                         self._envelope(
@@ -346,8 +446,24 @@ class PreActionRuntime:
         except asyncio.CancelledError:
             raise
         except TimeoutError:
-            logger.debug("Pre-action expired: turn_id=%s", turn_id)
+            await self._send_fallback(
+                turn_id=turn_id,
+                request_id=request_id,
+                expires_at=time.time() * 1000 + 1200,
+                reason="provider_timeout",
+            )
+            logger.debug(
+                "Pre-action expired: turn_id=%s budget_ms=%s",
+                turn_id,
+                budget_ms,
+            )
         except Exception as exc:
+            await self._send_fallback(
+                turn_id=turn_id,
+                request_id=request_id,
+                expires_at=expires_at,
+                reason=type(exc).__name__,
+            )
             logger.warning(
                 "Pre-action skipped: turn_id=%s provider=%s reason=%s shape=%s",
                 turn_id,

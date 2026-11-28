@@ -789,6 +789,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       });
       clearPresencePreparation(event.turnId);
       modelEngine.cancelManualPreview();
+      modelEngine.handoffPreAction(event.turnId);
       modelEngine.startThinkingSway(event.turnId);
       return;
     }

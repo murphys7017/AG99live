@@ -87,6 +87,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
   let activePlaybackRun: ModelEngineActivePlaybackRun | null = null;
   const preActionBlockedTurns = new Set<string>();
   const preActionBlockedRequests = new Set<string>();
+  const activePreActionRequests = new Map<string, string>();
   let activePlaybackPlan: MotionPlanPayload | null = null;
   let activePlaybackPlanRunId: string | null = null;
   let continuityEnvelope: ContinuityEnvelope | null = null;
@@ -488,17 +489,45 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     dependencies.releaseIdlePlan?.(actionId);
   }
 
-  function startPreAction(payload: NormalizedMotionPayload, turnId: string, requestId: string): boolean {
+  function startPreAction(
+    payload: NormalizedMotionPayload,
+    turnId: string,
+    requestId: string,
+  ): boolean {
     if (
       preActionBlockedTurns.has(turnId)
       || preActionBlockedRequests.has(buildPreActionRequestKey(turnId, requestId))
       || activePlaybackRun?.origin === "manual_preview"
+      || payload.kind !== "semantic_intent"
     ) return false;
-    return startNormalizedMotionPayload(payload, {
+
+    const prepared = prepareSemanticMotionPayload(payload, {
       turnId, messageId: requestId, playbackTurnId: null, playbackOrigin: "pre_action",
       assistantText: "", speechCues: [], startReason: "input_pre_action", queuedDelayMs: 0,
       playbackClock: null, playbackClockReader: null,
-    }, motionStartDependencies, runtimeStateController, null);
+    }, motionStartDependencies, runtimeStateController);
+    if (!prepared || prepared.kind !== "parameter_plan") {
+      return false;
+    }
+    const started = dependencies.startIdlePlan?.(
+      prepared.plan,
+      requestId,
+      "pre_action",
+    ) ?? false;
+    if (started) {
+      activePreActionRequests.set(turnId, requestId);
+      while (activePreActionRequests.size > 256) {
+        const oldestTurnId = activePreActionRequests.keys().next().value;
+        if (typeof oldestTurnId !== "string") break;
+        activePreActionRequests.delete(oldestTurnId);
+      }
+      console.info("[ModelEngine] pre-action candidate admitted to parameter mixer.", {
+        turnId,
+        requestId,
+        durationMs: prepared.plan.timing.duration_ms,
+      });
+    }
+    return started;
   }
 
   function cancelPreAction(turnId: string | null = null, requestId?: string): void {
@@ -507,11 +536,26 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     } else {
       blockPreAction(turnId);
     }
-    if (activePlaybackRun?.origin === "pre_action"
-      && (!turnId || activePlaybackRun.turnId === turnId)
-      && (requestId === undefined || activePlaybackRun.messageId === requestId)) {
-      stopActivePlayback("pre_action_cancelled", "预动作已结束。");
+    const requestIds = requestId !== undefined
+      ? [requestId]
+      : turnId
+        ? [activePreActionRequests.get(turnId)].filter((value): value is string => Boolean(value))
+        : [...activePreActionRequests.values()];
+    for (const activeRequestId of requestIds) {
+      dependencies.releaseIdlePlan?.(activeRequestId);
+      for (const [activeTurnId, mappedRequestId] of activePreActionRequests) {
+        if (mappedRequestId === activeRequestId) {
+          activePreActionRequests.delete(activeTurnId);
+        }
+      }
     }
+  }
+
+  function handoffPreAction(turnId: string): void {
+    blockPreAction(turnId);
+    console.info("[ModelEngine] pre-action candidate handed off to conversation.", {
+      turnId,
+    });
   }
 
   function blockPreAction(turnId: string | null): void {
@@ -1011,6 +1055,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
 
   function stop(reason = "stopped"): void {
     releaseIdleMotion();
+    activePreActionRequests.clear();
     runtimeScheduler.clearAllPendingPayloads();
     clearPreparedSemanticMotions();
     releaseThinkingSway();
@@ -1057,6 +1102,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     releaseIdleMotion,
     startPreAction,
     cancelPreAction,
+    handoffPreAction,
     preparePlaybackTimeline,
     handlePlaybackTimelineStarted,
     previewCompiledSemanticMotion,

@@ -127,10 +127,11 @@ class RuntimeState:
         self.independent_motion_provider_id = ""
         self.pre_action_enabled = True
         self.pre_action_provider_id = DEFAULT_PRE_ACTION_PROVIDER_ID
+        self.pre_action_budget_ms = 1500
         self.independent_motion_shadow_enabled = False
         self.independent_motion_shadow_provider_id = ""
         self.independent_motion_shadow_timeout_seconds = 5.0
-        self.independent_motion_stream_preview_enabled = False
+        self.independent_motion_stream_preview_enabled = True
         self.independent_motion_speech_ms_per_han_char = DEFAULT_SPEECH_MS_PER_HAN_CHAR
         self.independent_motion_history_turns = 6
         self.independent_motion_parallel = False
@@ -309,6 +310,16 @@ class RuntimeState:
             )
             or ""
         ).strip()
+        self.pre_action_budget_ms = int(
+            _bounded_config_number(
+                pre_action_config,
+                "budget_ms",
+                default=1500,
+                minimum=800,
+                maximum=5000,
+                integer=True,
+            )
+        )
         self.independent_motion_shadow_enabled = bool(
             get_config_value(independent_motion_config, "shadow_enabled", False)
         )
@@ -328,7 +339,7 @@ class RuntimeState:
             get_config_value(
                 independent_motion_config,
                 "stream_preview_enabled",
-                False,
+                True,
             )
         )
         self.passive_behavior_enabled = bool(

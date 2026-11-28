@@ -15,6 +15,7 @@ export const PARAMETER_MIX_PRIORITY = {
   ambientLocal: 20,
   ambientMaterial: 26,
   ambientModelPassive: 32,
+  preAction: 35,
   idleMotion: 20,
   speechPosture: 45,
   interactionSway: 50,
@@ -25,6 +26,8 @@ export const PARAMETER_MIX_PRIORITY = {
 
 export function resolveIdlePlanPriority(source: string): number {
   switch (source) {
+    case "pre_action":
+      return PARAMETER_MIX_PRIORITY.preAction;
     case "model_passive":
       return PARAMETER_MIX_PRIORITY.ambientModelPassive;
     case "material_composition":
@@ -323,10 +326,14 @@ export class ActiveParameterMixer {
         const attack = smoothstep(
           Math.min(1, attackElapsed / Math.max(1, idleState.timing.blendInMs)),
         );
-        // Foreground bindings own their parameters while ambient plans continue
-        // to contribute to every parameter that remains available for mixing.
+        // Foreground bindings reserve ambient parameters. Pre-action is a
+        // short-lived candidate and remains in the graph so the final plan can
+        // take over the same axis through the normal priority resolver.
         collection.contributions = collection.contributions
-          .filter((c) => !claimedParameters.has(c.parameterIndex))
+          .filter((c) => (
+            idlePlan.source === "pre_action"
+            || !claimedParameters.has(c.parameterIndex)
+          ))
           .map((c) => ({
             ...c,
             owner: "idle_motion",

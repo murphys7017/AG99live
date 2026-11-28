@@ -533,6 +533,9 @@ class MyPlugin(Star):
             return
         if segment_state.result_future is None:
             segment_state.result_future = loop.create_future()
+        segment_state.final_future = segment_state.result_future
+        if segment_state.preview_future is None:
+            segment_state.preview_future = loop.create_future()
 
         # The intent hook can arrive before Core has produced the segment
         # speech. Unless explicitly enabled, defer Provider generation to the
@@ -554,9 +557,7 @@ class MyPlugin(Star):
             )
             return
 
-        segment_state.deadline = loop.time() + motion_budget_seconds()
-
-        if not isinstance(result_state.context_task, asyncio.Task):
+        if not isinstance(result_state.preview_context_task, asyncio.Task):
             async def _prepare_preview_context() -> Any:
                 try:
                     return await await_with_hard_deadline(
@@ -590,7 +591,7 @@ class MyPlugin(Star):
                 _prepare_preview_context(),
                 name=f"ag99live-persona-stream-preview-context-{normalized_result_id[:12]}",
             )
-            result_state.context_task = context_task
+            result_state.preview_context_task = context_task
             result_state.tasks.add(context_task)
             self._independent_motion_tasks.add(context_task)
             context_task.add_done_callback(result_state.tasks.discard)
@@ -611,11 +612,9 @@ class MyPlugin(Star):
                     result = IndependentMotionResult("", None, "provider_unavailable", 0)
                 else:
                     timeout_seconds = motion_budget_seconds()
-                    deadline = segment_state.deadline
-                    if not isinstance(deadline, (int, float)):
-                        deadline = loop.time() + timeout_seconds
+                    deadline = loop.time() + timeout_seconds
                     prepared_context = None
-                    context_task = result_state.context_task
+                    context_task = result_state.preview_context_task
                     if isinstance(context_task, asyncio.Task):
                         remaining = deadline - loop.time()
                         if remaining <= 0:
@@ -683,12 +682,20 @@ class MyPlugin(Star):
                 logger.debug("WIRING independent_motion.intent_preview_failed error=%s", exc, exc_info=True)
                 result = IndependentMotionResult("", None, "segment_generation_failed", 0)
             finally:
-                if (
-                    result is not None
-                    and segment_state.result_future is not None
-                    and not segment_state.result_future.done()
-                ):
-                    segment_state.result_future.set_result(result)
+                if result is not None and segment_state.preview_future is not None:
+                    candidate = segment_state.record_motion_candidate(
+                        "segment_preview", result
+                    )
+                    if not segment_state.preview_future.done():
+                        segment_state.preview_future.set_result(result)
+                    logger.debug(
+                        "WIRING independent_motion.preview_candidate_ready "
+                        "turn_id=%s persona_result_id=%s segment_index=%s revision=%s",
+                        normalized_turn_id,
+                        normalized_result_id,
+                        segment_index,
+                        candidate.revision,
+                    )
                 if result is not None:
                     await self._publish_motion_lifecycle_event(
                         event,
@@ -710,6 +717,7 @@ class MyPlugin(Star):
                             segment_index=segment_index,
                             motion_payload=result.motion_payload,
                             reason=result.reason or "motion_payload_missing",
+                            final=False,
                         )
                     except Exception:  # noqa: BLE001 - optional motion cannot stop dialogue.
                         logger.debug(
@@ -957,14 +965,15 @@ class MyPlugin(Star):
         if result_future is None:
             result_future = asyncio.get_running_loop().create_future()
             segment_state.result_future = result_future
+        segment_state.final_future = result_future
         if segment_state.deadline is None:
             segment_state.deadline = (
                 asyncio.get_running_loop().time() + motion_budget_seconds()
             )
-        if segment_state.preview_task is not None:
-            # The intent hook already started the action request before speech
-            # generation reached segment_end. Keep that early result and let
-            # TTS join it by the same segment future.
+        if segment_state.final_task is not None:
+            # Segment-ready can be replayed by Core. Keep one final request per
+            # segment while allowing an earlier preview candidate to remain
+            # available to the incremental motion stream.
             return
         context_task = result_state.context_task
         if not isinstance(context_task, asyncio.Task):
@@ -1012,6 +1021,27 @@ class MyPlugin(Star):
         async def _generate_segment() -> None:
             current_task = asyncio.current_task()
             result = None
+
+            def preview_fallback(reason: str) -> IndependentMotionResult:
+                candidate = segment_state.motion_candidates.get("segment_preview")
+                preview_result = candidate.result if candidate is not None else None
+                payload = getattr(preview_result, "motion_payload", None)
+                if payload is not None:
+                    return IndependentMotionResult(
+                        assistant_text=speech,
+                        motion_payload=payload,
+                        reason=f"preview_fallback:{reason}",
+                        image_count=int(
+                            getattr(preview_result, "image_count", 0) or 0
+                        ),
+                    )
+                return IndependentMotionResult(
+                    assistant_text=speech,
+                    motion_payload=None,
+                    reason=reason,
+                    image_count=0,
+                )
+
             try:
                 deadline = segment_state.deadline
                 remaining = deadline - asyncio.get_running_loop().time()
@@ -1039,15 +1069,10 @@ class MyPlugin(Star):
                     except Exception:  # noqa: BLE001
                         prepared_context = None
                     if prepared_context is None:
-                        result = IndependentMotionResult(
-                            assistant_text=speech,
-                            motion_payload=None,
-                            reason=(
-                                "motion_timeout"
-                                if context_timed_out
-                                else "motion_context_unavailable"
-                            ),
-                            image_count=0,
+                        result = preview_fallback(
+                            "motion_timeout"
+                            if context_timed_out
+                            else "motion_context_unavailable"
                         )
                     else:
                         remaining = deadline - asyncio.get_running_loop().time()
@@ -1070,19 +1095,11 @@ class MyPlugin(Star):
                         )
                         result = result_map.get(segment_index)
                         if result is None:
-                            result = IndependentMotionResult(
-                                assistant_text=speech,
-                                motion_payload=None,
-                                reason="independent_segment_result_missing",
-                                image_count=0,
+                            result = preview_fallback(
+                                "independent_segment_result_missing"
                             )
             except asyncio.TimeoutError:
-                result = IndependentMotionResult(
-                    assistant_text=speech,
-                    motion_payload=None,
-                    reason="motion_timeout",
-                    image_count=0,
-                )
+                result = preview_fallback("motion_timeout")
             except asyncio.CancelledError:
                 if not result_future.done():
                     result_future.cancel()
@@ -1097,15 +1114,26 @@ class MyPlugin(Star):
                     exc,
                     exc_info=True,
                 )
-                result = IndependentMotionResult(
-                    assistant_text=speech,
-                    motion_payload=None,
-                    reason="segment_generation_failed",
-                    image_count=0,
-                )
+                result = preview_fallback("segment_generation_failed")
             finally:
-                if result is not None and not result_future.done():
-                    result_future.set_result(result)
+                if result is not None and result.motion_payload is None:
+                    fallback = preview_fallback(result.reason)
+                    if fallback.motion_payload is not None:
+                        result = fallback
+                if result is not None:
+                    candidate = segment_state.record_motion_candidate(
+                        "speech_final", result
+                    )
+                    if not result_future.done():
+                        result_future.set_result(result)
+                    logger.debug(
+                        "WIRING independent_motion.final_candidate_ready "
+                        "turn_id=%s persona_result_id=%s segment_index=%s revision=%s",
+                        normalized_turn_id,
+                        normalized_result_id,
+                        segment_index,
+                        candidate.revision,
+                    )
                 if result is not None:
                     await self._publish_motion_lifecycle_event(
                         event,
@@ -1146,6 +1174,7 @@ class MyPlugin(Star):
                 f"{segment_index}"
             ),
         )
+        segment_state.final_task = generation_task
         if not registry.register_result_task(
             PersonaTurnIdentity(normalized_turn_id),
             normalized_result_id,

@@ -376,6 +376,7 @@ def test_persona_segment_ready_starts_motion_future_for_that_index(
         "phase": "immediate",
         "kind": "reply",
     }
+    independent_module.persona_motion_phase = lambda _request: "immediate"
     independent_module.resolve_stream_motion_budget_seconds = lambda _state: 0.75
     monkeypatch.setitem(
         sys.modules,

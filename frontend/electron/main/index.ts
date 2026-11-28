@@ -1,5 +1,6 @@
 import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, powerMonitor, screen, session } from "electron";
 import { spawn } from "node:child_process";
+import { join } from "node:path";
 import { appendDesktopLatencyEvent, flushDesktopLatencyLog } from "./desktop-latency-log";
 import { MenuManager } from "./menu-manager";
 import { WindowManager } from "./window-manager";
@@ -26,6 +27,10 @@ const WM_DWMCOMPOSITIONCHANGED = 0x031e;
 const WINDOW_RECOVERY_DEBOUNCE_MS = 5000;
 
 app.commandLine.appendSwitch("enable-media-stream");
+
+if (!app.isPackaged) {
+  app.setPath("userData", join(app.getPath("appData"), "ag99live-frontend-dev"));
+}
 
 // ── Global keyboard hook for PTT ───────────────────────────────────
 
@@ -826,6 +831,9 @@ app.whenReady().then(async () => {
     windowManager.getWindow("pet")?.show();
   });
 
+}).catch((error: unknown) => {
+  console.error("[main] startup failed", error);
+  app.exit(1);
 });
 
 let quitAfterLatencyFlush = false;
@@ -835,10 +843,14 @@ app.on("before-quit", (event) => {
     event.preventDefault();
     if (!drainingLatencyOnQuit) {
       drainingLatencyOnQuit = true;
-      void flushDesktopLatencyLog().finally(() => {
-        quitAfterLatencyFlush = true;
-        app.quit();
-      });
+      void flushDesktopLatencyLog()
+        .catch((error: unknown) => {
+          console.warn("[Latency] failed to flush desktop timing log during quit.", error);
+        })
+        .finally(() => {
+          quitAfterLatencyFlush = true;
+          app.quit();
+        });
     }
     return;
   }

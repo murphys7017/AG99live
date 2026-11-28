@@ -27,7 +27,10 @@ from ...motion.output_sanitizer import sanitize_assistant_output_text
 from ...motion.payload_validation import (
     normalize_motion_arguments_payload,
 )
-from ...motion.provider_contract import ExpressionPrefixDecoder, expression_record
+from ...motion.provider_contract import (
+    ExpressionPrefixDecoder,
+    timed_expression_record,
+)
 from ...motion.text_stream import (
     TextChatStreamOutputTooLarge,
     TextChatStreamUnavailable,
@@ -1164,7 +1167,7 @@ async def generate_independent_motion(
         try:
             raw_arguments = (
                 trained_expression_record(response_text) if trained
-                else expression_record(json.loads(response_text))
+                else timed_expression_record(response_text)
             )
             sample_raw_output = {
                 "provider_text": response_text,
@@ -1431,7 +1434,13 @@ def _build_independent_system_prompt(
         "若 neutral 就是最大值，从小值回到最大值表示解除该侧动作。\n"
         "按部位选轴：往旁边瞥用视线，转脸用头的朝向，歪头用头的侧倾；"
         "笑眼改变笑起来的眼形，眼睑开合改变眼睛睁开的程度。只选下表中该角色具有的轴。\n"
+        "表情优先使用面部轴的配合。笑意通常同时改变左右笑眼、嘴角或嘴形和眉形；"
+        "惊讶通常同时改变左右眼睑、眉形和视线；疑惑、悲伤、愤怒和眨眼也要选择相互配合的面部轴。"
+        "单独的视线变化适合表示看向某处，头部和身体动作只在台词或动作意图明确要求时加入，"
+        "不要用转头或摆身体替代表情。每一步只写新开始控制或确实改变的轴，表情变化尽量在同一步成组进入，"
+        "再用停留或回到自然状态的步骤收束。\n"
         f"只输出一个 JSON 数组，按播放顺序给出 1 至 {MAX_MOTION_STEPS} 步，总长至多 15000 毫秒。"
+        f"达到最后一步后立即结束并闭合数组，不要重复已有步骤，不要输出第 {MAX_MOTION_STEPS + 1} 步。"
         "每步用正整数 ms 表示过渡到本步目标所用的毫秒数，把要改变的轴名和 ms 并列。"
         "同一步的轴一起过渡；例如要先看过去再转脸，就把视线和转头分在前后两步。"
         "首次写到一个轴才开始控制，之后省略该轴表示保持已有目标。只有 ms 的一步表示停留。"

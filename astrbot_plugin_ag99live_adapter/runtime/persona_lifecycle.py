@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -196,6 +197,16 @@ class PersonaDeliveryAssemblyState:
 
 
 @dataclass(slots=True)
+class PersonaMotionCandidate:
+    """One motion candidate retained for a Persona segment."""
+
+    source: str
+    revision: int
+    result: Any
+    created_at_monotonic: float = field(default_factory=time.monotonic)
+
+
+@dataclass(slots=True)
 class PersonaSegmentState:
     index: int
     segment_message_id: str | None = None
@@ -204,10 +215,28 @@ class PersonaSegmentState:
     intent_ready: bool = False
     actions: tuple[Any, ...] = ()
     tendency: dict[str, Any] = field(default_factory=dict)
+    motion_candidates: dict[str, PersonaMotionCandidate] = field(default_factory=dict)
+    motion_revision: int = 0
     result_future: asyncio.Future[Any] | None = None
+    preview_future: asyncio.Future[Any] | None = None
+    final_future: asyncio.Future[Any] | None = None
     deadline: float | None = None
     preview_task: asyncio.Task[Any] | None = None
+    final_task: asyncio.Task[Any] | None = None
     tts_binding: PersonaTtsBinding | None = None
+
+    def record_motion_candidate(self, source: str, result: Any) -> PersonaMotionCandidate:
+        normalized_source = str(source or "").strip()
+        if not normalized_source:
+            raise ValueError("persona_motion_candidate_source_invalid")
+        self.motion_revision += 1
+        candidate = PersonaMotionCandidate(
+            source=normalized_source,
+            revision=self.motion_revision,
+            result=result,
+        )
+        self.motion_candidates[normalized_source] = candidate
+        return candidate
 
     def bind_intent(self, *, actions: Any, tendency: Any) -> None:
         normalized_actions = tuple(actions) if isinstance(actions, (list, tuple)) else ()
@@ -307,6 +336,7 @@ class PersonaResultState:
     segments: dict[int, PersonaSegmentState] = field(default_factory=dict)
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     context_task: asyncio.Task[Any] | None = None
+    preview_context_task: asyncio.Task[Any] | None = None
     concurrency_gate: asyncio.Semaphore | None = None
     parallel: bool = False
     next_segment_index: int = 0
@@ -517,7 +547,17 @@ class PersonaResultState:
                 task.cancel()
         if self.context_task is not None and not self.context_task.done():
             self.context_task.cancel()
+        if self.preview_context_task is not None and not self.preview_context_task.done():
+            self.preview_context_task.cancel()
         for segment in self.segments.values():
+            if segment.preview_task is not None and not segment.preview_task.done():
+                segment.preview_task.cancel()
+            if segment.final_task is not None and not segment.final_task.done():
+                segment.final_task.cancel()
+            if segment.preview_future is not None and not segment.preview_future.done():
+                segment.preview_future.cancel()
+            if segment.final_future is not None and not segment.final_future.done():
+                segment.final_future.cancel()
             if segment.result_future is not None and not segment.result_future.done():
                 segment.result_future.cancel()
 
@@ -527,7 +567,17 @@ class PersonaResultState:
                 task.cancel()
         if self.context_task is not None and not self.context_task.done():
             self.context_task.cancel()
+        if self.preview_context_task is not None and not self.preview_context_task.done():
+            self.preview_context_task.cancel()
         for segment in self.segments.values():
+            if segment.preview_task is not None and not segment.preview_task.done():
+                segment.preview_task.cancel()
+            if segment.final_task is not None and not segment.final_task.done():
+                segment.final_task.cancel()
+            if segment.preview_future is not None and not segment.preview_future.done():
+                segment.preview_future.cancel()
+            if segment.final_future is not None and not segment.final_future.done():
+                segment.final_future.cancel()
             if segment.result_future is not None and not segment.result_future.done():
                 segment.result_future.cancel()
 

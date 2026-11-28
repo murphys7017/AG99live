@@ -20,6 +20,11 @@ SYSTEM_PROMPT = (
     "do not use discrete levels or axis_levels. duration_weight is an integer from 1 to 3. "
     "duration_hint_ms is an integer from 320 to 15000 and is required. "
     "Keep steps sparse: write only axes that start or change in that step. "
+    "Prioritize coordinated facial expression axes. When the capability has matching axes, "
+    "a smile should combine both smiling-eye axes with mouth shape or corners and brow shape, "
+    "surprise should combine eye opening with brow shape and gaze, and doubt, sadness, anger, "
+    "or blinking should use the corresponding facial combination. A gaze-only change is suitable "
+    "for looking somewhere. Add head or body axes only when the dialogue or action intent calls for posture. "
     "Do not output motion_guidance, neurobrain_state, intent_tags, resource IDs, schema metadata, or any other field."
 )
 
