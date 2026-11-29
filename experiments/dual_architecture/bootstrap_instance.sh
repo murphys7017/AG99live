@@ -6,9 +6,11 @@
 # HuggingFace proxy measured ~0.27 MB/s while ModelScope delivers ~6 MB/s.
 #
 # Usage:
-#   MODEL_SET=rwkv bash bootstrap_instance.sh     # only RWKV (default)
-#   MODEL_SET=qwen bash bootstrap_instance.sh     # only Qwen
-#   MODEL_SET=both bash bootstrap_instance.sh
+#   MODEL_SET=qwen2 bash bootstrap_instance.sh     # Qwen3.5 2B base
+#   MODEL_SET=qwen4 bash bootstrap_instance.sh     # Qwen3.5 4B base
+#   MODEL_SET=qwen24 bash bootstrap_instance.sh    # Qwen3.5 2B + 4B base
+#   MODEL_SET=qwen bash bootstrap_instance.sh      # Qwen3.5 9B base
+#   MODEL_SET=both bash bootstrap_instance.sh      # legacy RWKV + Qwen9B
 #   MODEL_SET=none bash bootstrap_instance.sh     # environment only
 set -Eeuo pipefail
 
@@ -135,10 +137,23 @@ fetch_model() {
   return "${rc}"
 }
 
+fetch_qwen_small_models() {
+  case "${MODEL_SET}" in
+    qwen2) fetch_model "Qwen/Qwen3.5-2B-Base" "${MODELS}/qwen3.5-2b-base" ;;
+    qwen4) fetch_model "Qwen/Qwen3.5-4B-Base" "${MODELS}/qwen3.5-4b-base" ;;
+    qwen24)
+      fetch_model "Qwen/Qwen3.5-2B-Base" "${MODELS}/qwen3.5-2b-base"
+      fetch_model "Qwen/Qwen3.5-4B-Base" "${MODELS}/qwen3.5-4b-base"
+      ;;
+    *) return 0 ;;
+  esac
+}
+
 main() {
   require_gpu
   install_env
   case "${MODEL_SET}" in
+    qwen2|qwen4|qwen24) fetch_qwen_small_models ;;
     rwkv) fetch_model "RWKV/RWKV7-2.9B-20260805" "${MODELS}/rwkv7-2.9b-20260805" ;;
     qwen) fetch_model "Qwen/Qwen3.5-9B-Base" "${MODELS}/qwen3.5-9b-base" ;;
     both)

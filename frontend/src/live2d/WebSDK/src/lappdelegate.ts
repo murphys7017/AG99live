@@ -273,23 +273,13 @@ export class LAppDelegate {
       // 屏幕初始化
       gl!.clearColor(0.0, 0.0, 0.0, 0.0);
 
-      // 深度テストを有効化
-      // 启用深度测试
-      gl!.enable(gl!.DEPTH_TEST);
-
-      // 近くにある物体は、遠くにある物体を覆い隠す
-      // 近距离的物体会遮挡远距离的物体
-      gl!.depthFunc(gl!.LEQUAL);
-
       // カラーバッファや深度バッファをクリアする
       // 清除颜色缓冲区和深度缓冲区
       gl!.clear(gl!.COLOR_BUFFER_BIT | gl!.DEPTH_BUFFER_BIT);
 
-      // 透過設定
-      gl!.enable(gl!.BLEND);
-      gl!.blendFunc(gl!.SRC_ALPHA, gl!.ONE_MINUS_SRC_ALPHA);
-
       // 描画更新
+      // CubismRenderer_WebGL.preDraw owns the draw-state setup for each model
+      // pass. Avoid reapplying depth and blend state before every frame.
       this._view!.render();
       window.dispatchEvent(LIVE2D_FRAME_RENDERED_EVENT);
 

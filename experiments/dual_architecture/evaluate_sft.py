@@ -13,15 +13,49 @@ from prepare_splits import _read_jsonl, _validate_timed_target
 from train_sft import _dtype, _load_model, _resolve_path
 
 
-def _extract_target(text: str) -> Any:
+def _extract_target(text: str, *, max_steps: int = 8) -> tuple[Any, str]:
     start = text.find("[")
     if start < 0:
-        return None
-    try:
-        value, _ = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError:
-        return None
-    return value
+        return None, "missing_array"
+    decoder = json.JSONDecoder()
+    cursor = start + 1
+    points: list[dict[str, Any]] = []
+    status = "prefix_recovered"
+    while cursor < len(text):
+        while cursor < len(text) and text[cursor].isspace():
+            cursor += 1
+        if cursor >= len(text):
+            break
+        if text[cursor] == "]":
+            status = "closed"
+            break
+        if points:
+            if text[cursor] != ",":
+                break
+            cursor += 1
+            while cursor < len(text) and text[cursor].isspace():
+                cursor += 1
+        try:
+            point, end = decoder.raw_decode(text, cursor)
+        except json.JSONDecodeError:
+            break
+        if not isinstance(point, dict):
+            break
+        points.append(point)
+        cursor = end
+        if len(points) >= max_steps:
+            probe = cursor
+            while probe < len(text) and text[probe].isspace():
+                probe += 1
+            status = (
+                "closed"
+                if probe < len(text) and text[probe] == "]"
+                else "step_cap"
+            )
+            break
+    if not points:
+        return None, "invalid_array"
+    return points, status
 
 
 def main() -> int:
@@ -63,25 +97,47 @@ def main() -> int:
     results: list[dict[str, Any]] = []
     valid_json = 0
     valid_protocol = 0
+    closed_json = 0
+    recovered_prefixes = 0
+    step_capped = 0
 
     for index, row in enumerate(rows, 1):
         messages = row["messages"]
         prompt = tokenizer.apply_chat_template(
             messages[:-1], tokenize=True, add_generation_prompt=True, return_tensors="pt"
-        ).to(device)
+        )
+        if isinstance(prompt, dict) or hasattr(prompt, "input_ids"):
+            input_ids = prompt["input_ids"]
+            attention_mask = prompt.get("attention_mask")
+        else:
+            input_ids = prompt
+            attention_mask = None
+        input_ids = input_ids.to(device)
+        if attention_mask is not None:
+            attention_mask = attention_mask.to(device)
         with torch.inference_mode():
             generated = model.generate(
-                input_ids=prompt,
+                input_ids=input_ids,
+                attention_mask=attention_mask,
                 max_new_tokens=int(config.get("eval_max_new_tokens", 512)),
                 do_sample=False,
+                repetition_penalty=float(config.get("repetition_penalty", 1.0)),
                 pad_token_id=tokenizer.pad_token_id,
                 eos_token_id=tokenizer.eos_token_id,
             )
-        text = tokenizer.decode(generated[0, prompt.shape[1] :], skip_special_tokens=True).strip()
-        target = _extract_target(text)
+        text = tokenizer.decode(generated[0, input_ids.shape[1] :], skip_special_tokens=True).strip()
+        target, extraction_status = _extract_target(
+            text, max_steps=int(config.get("max_motion_steps", 8))
+        )
         protocol_error = None
         if target is not None:
             valid_json += 1
+            if extraction_status == "closed":
+                closed_json += 1
+            elif extraction_status == "prefix_recovered":
+                recovered_prefixes += 1
+            elif extraction_status == "step_cap":
+                step_capped += 1
             try:
                 _validate_timed_target(json.dumps(target, ensure_ascii=False), index=index)
                 valid_protocol += 1
@@ -92,6 +148,7 @@ def main() -> int:
                 "index": index,
                 "generated": text,
                 "parsed_target": target,
+                "extraction_status": extraction_status,
                 "protocol_error": protocol_error,
                 "reference": messages[-1]["content"],
             }
@@ -101,7 +158,10 @@ def main() -> int:
         "model_id": model_id,
         "samples": len(rows),
         "json_parse_rate": valid_json / len(rows) if rows else 0.0,
+        "closed_json_rate": closed_json / len(rows) if rows else 0.0,
         "protocol_valid_rate": valid_protocol / len(rows) if rows else 0.0,
+        "recovered_prefix_rate": recovered_prefixes / len(rows) if rows else 0.0,
+        "step_capped_rate": step_capped / len(rows) if rows else 0.0,
         "protocol": "timed array with ms and concrete axis values",
         "results": results,
     }

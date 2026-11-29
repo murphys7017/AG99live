@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -169,6 +170,7 @@ def _training_arguments(config: dict[str, Any], output_dir: Path):
         "gradient_accumulation_steps": int(config["gradient_accumulation_steps"]),
         "learning_rate": float(config["learning_rate"]),
         "num_train_epochs": float(config["num_train_epochs"]),
+        "max_steps": int(config.get("max_steps", -1)),
         "lr_scheduler_type": str(config.get("lr_scheduler_type", "cosine")),
         "weight_decay": float(config.get("weight_decay", 0.1)),
         "logging_steps": int(config.get("logging_steps", 5)),
@@ -234,6 +236,17 @@ def _promote_final_checkpoint(output_dir: Path) -> bool:
     return False
 
 
+def _preserve_local_remote_code(model_id: str, output_dir: Path, config: dict[str, Any]) -> None:
+    """Keep local custom model modules beside a saved checkpoint."""
+    if not bool(config.get("trust_remote_code", True)):
+        return
+    model_path = Path(model_id).expanduser()
+    if not model_path.is_dir():
+        return
+    for module_path in model_path.glob("*.py"):
+        shutil.copy2(module_path, output_dir / module_path.name)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
@@ -295,6 +308,7 @@ def main() -> int:
     if not _promote_final_checkpoint(output_dir):
         trainer.save_model(output_dir)
     tokenizer.save_pretrained(output_dir)
+    _preserve_local_remote_code(model_id, output_dir, config)
     if test_dataset is not None:
         metrics = trainer.evaluate(eval_dataset=test_dataset, metric_key_prefix="test")
         (output_dir / "test_metrics.json").write_text(

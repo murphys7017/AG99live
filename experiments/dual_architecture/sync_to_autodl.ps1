@@ -5,7 +5,7 @@ param(
     [string]$UserName = 'root',
     [string]$RemoteRoot = '/root/ag99live-training',
     [string]$IdentityFile = '',
-    [ValidateSet('all', 'qwen', 'rwkv', 'none')]
+    [ValidateSet('all', 'qwen', 'qwen2', 'qwen4', 'qwen24', 'rwkv', 'none')]
     [string]$ModelSet = 'all'
 )
 
@@ -34,6 +34,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Training script upload failed.' }
 if ((Test-Path (Join-Path $LocalRoot 'models')) -and $ModelSet -ne 'none') {
     $modelNames = switch ($ModelSet) {
         'qwen' { @('qwen3.5-9b-base') }
+        'qwen2' { @('qwen3.5-2b-base') }
+        'qwen4' { @('qwen3.5-4b-base') }
+        'qwen24' { @('qwen3.5-2b-base', 'qwen3.5-4b-base') }
         'rwkv' { @('rwkv7-2.9b-20260805') }
         default { @('qwen3.5-9b-base', 'rwkv7-2.9b-20260805') }
     }
