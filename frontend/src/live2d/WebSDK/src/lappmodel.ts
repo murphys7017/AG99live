@@ -44,6 +44,7 @@ import * as LAppDefine from "./lappdefine";
 import { frameBuffer, LAppDelegate } from "./lappdelegate";
 import { canvas, gl } from "./lappglmanager";
 import { LAppPal } from "./lapppal";
+import { live2dFrameMetrics } from "./framemetrics";
 import {
   prepareDirectParameterExecution,
   type DirectParameterExecutionPlan,
@@ -651,6 +652,7 @@ export class LAppModel extends CubismUserModel {
    * 更新
    */
   public update(): void {
+    const updateStartedAt = performance.now();
     if (this._state != LoadStep.CompleteSetup) {
       if (
         this._directParameterPlanState
@@ -764,6 +766,7 @@ export class LAppModel extends CubismUserModel {
     }
 
     // All AG99 active parameters are resolved once before Physics consumes them.
+    const parameterMixStartedAt = performance.now();
     let parameterMixerFailure: ActiveParameterFrameFailure | null = null;
     try {
       const frameResult = this._activeParameterRuntime.applyFrame({
@@ -810,6 +813,7 @@ export class LAppModel extends CubismUserModel {
       };
       console.error("[LAppModel] Active parameter frame execution failed.", error);
     }
+    live2dFrameMetrics.record("parameter_mixing", performance.now() - parameterMixStartedAt);
     if (parameterMixerFailure) {
       console.error("[LAppModel] Active parameter frame rejected.", {
         owner: parameterMixerFailure.owner,
@@ -841,6 +845,7 @@ export class LAppModel extends CubismUserModel {
         }
       }
     }
+    const simulationStartedAt = performance.now();
     // 物理演算の設定
     if (this._physics != null) {
       const scalePhysicsResponse = this.capturePhysicsResponseBaseline();
@@ -856,6 +861,8 @@ export class LAppModel extends CubismUserModel {
     }
 
     this._model.update();
+    live2dFrameMetrics.record("simulation", performance.now() - simulationStartedAt);
+    live2dFrameMetrics.record("model_update", performance.now() - updateStartedAt);
   }
 
   public setPhysicsResponseScale(scale: number): void {

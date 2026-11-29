@@ -13,6 +13,7 @@ import { LAppPal } from './lapppal';
 import { LAppTextureManager } from './lapptexturemanager';
 import { LAppView } from './lappview';
 import { canvas, gl } from './lappglmanager';
+import { live2dFrameMetrics } from './framemetrics';
 
 const LIVE2D_FRAME_RENDERED_EVENT = new Event('ag99live:live2d-frame-rendered');
 const BACKGROUND_FRAME_RATE_CHANGED_EVENT = 'ag99live:background-frame-rate-changed';
@@ -267,6 +268,7 @@ export class LAppDelegate {
       }
 
       LAppPal.updateTime(true);
+      live2dFrameMetrics.beginFrame();
 
 
       // 画面の初期化
@@ -280,8 +282,11 @@ export class LAppDelegate {
       // 描画更新
       // CubismRenderer_WebGL.preDraw owns the draw-state setup for each model
       // pass. Avoid reapplying depth and blend state before every frame.
+      const renderStartedAt = performance.now();
       this._view!.render();
+      live2dFrameMetrics.record("webgl_render", performance.now() - renderStartedAt);
       window.dispatchEvent(LIVE2D_FRAME_RENDERED_EVENT);
+      live2dFrameMetrics.endFrame();
 
       // ループのために再帰呼び出し
       // 递归调用以进行循环
