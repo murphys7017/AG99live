@@ -46,6 +46,24 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
     cancelPrimer?.();
   }
 
+  function resetClosedAudioContext(): void {
+    const context = audioContext;
+    if (!context || context.state !== "closed") return;
+    cancelPrimer?.();
+    for (const session of [...pcmSessions]) session.dispose();
+    activeSession?.dispose();
+    activeSession = null;
+    context.removeEventListener("statechange", onContextStateChange);
+    context.removeEventListener("sinkchange", onRouteChange);
+    audioContext = null;
+    keepAliveSource = null;
+    keepAliveGain = null;
+    preparedRevision = -1;
+    routeRevision++;
+    outputWarmed = false;
+    console.warn("[SpeechOutput] AudioContext closed. Output graph will be recreated on demand.");
+  }
+
   function warmInBackground(): void {
     void prepare().catch(error => {
       if (!disposed) console.warn("[SpeechOutput] background preparation failed.", error);
@@ -60,6 +78,10 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
 
   function onContextStateChange(): void {
     const state = audioContext?.state;
+    if (state === "closed") {
+      resetClosedAudioContext();
+      return;
+    }
     if (state !== "running") invalidateOutput();
     if (disposed || !keepAliveSource || (state !== "running" && state !== "suspended")) return;
     if (!preparation && preparedRevision !== routeRevision) {
@@ -71,6 +93,7 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
     if (disposed) {
       throw new Error("speech_output_runtime_disposed");
     }
+    resetClosedAudioContext();
     if (audioContext) {
       return audioContext;
     }
