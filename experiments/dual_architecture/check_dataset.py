@@ -24,6 +24,18 @@ def _pct(values: list[int], q: float) -> int:
     return ordered[index]
 
 
+def _token_length(value) -> int:
+    """Return the sequence length from list, tensor, or BatchEncoding output."""
+    if isinstance(value, dict) or hasattr(value, "input_ids"):
+        value = value["input_ids"]
+    shape = getattr(value, "shape", None)
+    if shape is not None:
+        return int(shape[-1])
+    if isinstance(value, list) and value and isinstance(value[0], list):
+        return len(value[0])
+    return len(value)
+
+
 def token_stats(tokenizer, path: Path, max_length: int, limit: int = 0) -> dict:
     rows = _read_jsonl(path)
     if limit:
@@ -39,11 +51,11 @@ def token_stats(tokenizer, path: Path, max_length: int, limit: int = 0) -> dict:
         full = tokenizer.apply_chat_template(
             messages, tokenize=True, add_generation_prompt=False
         )
-        prompt_ids = prompt["input_ids"] if isinstance(prompt, dict) else prompt
-        full_ids = full["input_ids"] if isinstance(full, dict) else full
-        prompt_lengths.append(len(prompt_ids))
-        full_lengths.append(len(full_ids))
-        if len(full_ids) > max_length:
+        prompt_length = _token_length(prompt)
+        full_length = _token_length(full)
+        prompt_lengths.append(prompt_length)
+        full_lengths.append(full_length)
+        if full_length > max_length:
             truncated += 1
     return {
         "rows": len(rows),
