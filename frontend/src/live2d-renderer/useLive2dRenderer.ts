@@ -125,6 +125,7 @@ export function useLive2dRenderer(
   let activeLoadVersion: number | null = null;
   let cancelActiveModelLoad: ((reason?: string) => boolean) | null = null;
   let rendererLifecycleStarted = false;
+  let contextLost = false;
   let disposed = false;
 
   const statusLabel = computed(() => {
@@ -290,6 +291,7 @@ export function useLive2dRenderer(
   }
 
   function queueModelRequest(model: ModelSummary | null): void {
+    if (contextLost) return;
     const requestVersion = ++modelRequestVersion;
     const modelUrl = model?.model_url ?? "";
     if (activeLoadVersion !== null) {
@@ -332,7 +334,29 @@ export function useLive2dRenderer(
     });
   }
 
+  function onContextLost(event: Event): void {
+    event.preventDefault();
+    if (contextLost || disposed) return;
+    contextLost = true;
+    modelRequestVersion++;
+    cancelActiveModelLoad?.("live2d_webgl_context_lost");
+    clearMountedRendererState();
+    renderStatus.value = "error";
+    renderError.value = "图形设备连接中断，正在等待恢复。";
+    modelLoadQueue = modelLoadQueue.then(async () => {
+      if (rendererLifecycleStarted) await releaseRenderer("live2d_webgl_context_lost");
+    }).catch(error => console.error("[AG99live] Context loss cleanup failed", error));
+  }
+
+  function onContextRestored(): void {
+    if (!contextLost || disposed) return;
+    contextLost = false;
+    queueModelRequest(selectedModel.value);
+  }
+
   onMounted(() => {
+    canvasRef.value?.addEventListener("webglcontextlost", onContextLost);
+    canvasRef.value?.addEventListener("webglcontextrestored", onContextRestored);
     resizeObserver = new ResizeObserver(() => {
       if (isPetWindowDragging()) {
         return;
@@ -385,6 +409,8 @@ export function useLive2dRenderer(
 
   onBeforeUnmount(async () => {
     disposed = true;
+    canvasRef.value?.removeEventListener("webglcontextlost", onContextLost);
+    canvasRef.value?.removeEventListener("webglcontextrestored", onContextRestored);
     modelRequestVersion += 1;
     cancelActiveModelLoad?.("live2d_renderer_unmounted");
     resizeObserver?.disconnect();
