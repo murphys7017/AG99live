@@ -186,15 +186,16 @@ export class ActiveParameterRuntime {
     mouthWide?: number;
     lipSyncParameterIds: csmVector<CubismIdHandle>;
   }): ActiveParameterFrameResult {
+    const frameDeltaMs = Math.max(0, Math.min(input.deltaTimeSeconds, 0.1)) * 1000;
     if (this.interactionSway) {
-      this.interactionSway.elapsedMs = performance.now() - this.interactionSway.startedAtMs;
+      this.interactionSway.elapsedMs += frameDeltaMs;
       const { elapsedMs, delayMs, attackMs, holdMs } = this.interactionSway;
       if (elapsedMs >= delayMs + attackMs + holdMs) {
         this.interactionSway = null;
       }
     }
     if (this.interactionGaze) {
-      this.interactionGaze.elapsedMs = performance.now() - this.interactionGaze.startedAtMs;
+      this.interactionGaze.elapsedMs += frameDeltaMs;
     }
     const posture = input.posture;
     const elapsedMs = performance.now();
