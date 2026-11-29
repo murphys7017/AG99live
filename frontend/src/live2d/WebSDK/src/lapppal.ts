@@ -13,6 +13,7 @@
  * 将依赖于平台的功能（如文件读取和时间获取）集中在一起。
  */
 export class LAppPal {
+  private static readonly MAX_DELTA_SECONDS = 0.1;
   /**
    * ファイルをバイトデータとして読みこむ 读取文件为字节数据
    *
@@ -44,7 +45,11 @@ export class LAppPal {
 
   public static updateTime(modifyLastFrameTime: boolean = true): void {
     const nowMs = performance.now();
-    this.deltaSeconds = this.lastFrameMs === null ? 0 : (nowMs - this.lastFrameMs) / 1000;
+    const elapsedSeconds = this.lastFrameMs === null ? 0 : (nowMs - this.lastFrameMs) / 1000;
+    // A suspended tab, a window resize, or a renderer stall must not turn the
+    // next frame into a large pose or physics jump. The presentation timeline
+    // remains responsible for audio-backed motion catch-up.
+    this.deltaSeconds = Math.max(0, Math.min(elapsedSeconds, this.MAX_DELTA_SECONDS));
     if (modifyLastFrameTime) {
       this.lastFrameMs = nowMs;
     }
