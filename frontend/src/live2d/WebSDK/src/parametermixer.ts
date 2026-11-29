@@ -457,14 +457,42 @@ export class ActiveParameterMixer {
       input.directPlan.releaseStartedAtMs = directPlan.elapsedMs;
     }
 
+    const previousValues = resolution.parameters.map((parameter) => ({
+      parameter,
+      value: model.getParameterValueByIndex(parameter.parameterIndex),
+    }));
+    const restorePreviousValues = () => {
+      for (const { parameter, value } of previousValues) {
+        try {
+          model.setParameterValueByIndex(parameter.parameterIndex, value);
+        } catch (error) {
+          console.error("[ParameterMixer] Failed to restore a rejected frame.", {
+            parameterId: parameter.parameterIdRaw,
+            error,
+          });
+        }
+      }
+    };
     for (const parameter of resolution.parameters) {
-      model.setParameterValueById(parameter.parameterId, parameter.value);
-      const readbackValue = model.getParameterValueByIndex(parameter.parameterIndex);
-      if (Math.abs(readbackValue - parameter.value) > 0.001) {
+      try {
+        model.setParameterValueById(parameter.parameterId, parameter.value);
+        const readbackValue = model.getParameterValueByIndex(parameter.parameterIndex);
+        if (Math.abs(readbackValue - parameter.value) <= 0.001) continue;
+        restorePreviousValues();
         return {
           ok: false,
           owner: parameter.owner,
           reason: `parameter_mixer_write_mismatch:${parameter.parameterIdRaw}`,
+          ...(parameter.owner === "idle_motion"
+            ? { failedIdlePlans: idlePlanCollections.map(({ state }) => state) }
+            : {}),
+        };
+      } catch (error) {
+        restorePreviousValues();
+        return {
+          ok: false,
+          owner: parameter.owner,
+          reason: `parameter_mixer_write_exception:${parameter.parameterIdRaw}:${error instanceof Error ? error.message : String(error)}`,
           ...(parameter.owner === "idle_motion"
             ? { failedIdlePlans: idlePlanCollections.map(({ state }) => state) }
             : {}),
