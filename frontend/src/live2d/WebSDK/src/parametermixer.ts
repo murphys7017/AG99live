@@ -252,6 +252,7 @@ export class ActiveParameterMixer {
   // Bindings are per audio attachment. A short tail can settle naturally
   // before a longer voiced tail gradually takes back the released parameter.
   private parameterOrder: number[] = [];
+  private readonly lipSyncParameterIndices = new WeakMap<CubismModel, Map<string, number>>();
   private readonly lipSyncParameterMetadata = new WeakMap<CubismModel, Map<number, {
     parameterIdRaw: string;
     minimumValue: number;
@@ -863,12 +864,13 @@ export class ActiveParameterMixer {
     const contributions: ParameterContribution[] = [];
     for (let index = 0; index < input.lipSyncParameterIds.getSize(); index += 1) {
       const parameterId = input.lipSyncParameterIds.at(index);
-      const parameterIndex = model.getParameterIndex(parameterId);
+      const parameterIdRaw = parameterId.getString().s;
+      const parameterIndex = this.getLipSyncParameterIndex(model, parameterIdRaw, parameterId);
       if (!isParameterIndexWritable(model, parameterIndex)) {
         return `parameter_mixer_lip_sync_parameter_not_writable:${index}`;
       }
       const metadata = this.getLipSyncParameterMetadata(model, parameterIndex);
-      if (!metadata) return `parameter_mixer_lip_sync_invalid_runtime_range:${parameterId.getString().s}`;
+      if (!metadata) return `parameter_mixer_lip_sync_invalid_runtime_range:${parameterIdRaw}`;
       contributions.push({
         parameterIdRaw: metadata.parameterIdRaw,
         parameterIndex,
@@ -881,7 +883,8 @@ export class ActiveParameterMixer {
     }
     const shape = (id: string, weight: number) => {
       if (weight < 0.005 || contributions.some(item => item.parameterIdRaw === id)) return;
-      const index = model.getParameterIndex(CubismFramework.getIdManager().getId(id));
+      const parameterId = CubismFramework.getIdManager().getId(id);
+      const index = this.getLipSyncParameterIndex(model, id, parameterId);
       if (!isParameterIndexWritable(model, index)) return;
       const metadata = this.getLipSyncParameterMetadata(model, index);
       if (!metadata) return;
@@ -894,6 +897,23 @@ export class ActiveParameterMixer {
     shape("ParamMouthFunnel", input.mouthRound ?? 0);
     shape("ParamMouthPunkerWiden", input.mouthWide ?? 0);
     return contributions;
+  }
+
+  private getLipSyncParameterIndex(
+    model: CubismModel,
+    parameterIdRaw: string,
+    parameterId: CubismIdHandle,
+  ): number {
+    let indicesById = this.lipSyncParameterIndices.get(model);
+    if (!indicesById) {
+      indicesById = new Map();
+      this.lipSyncParameterIndices.set(model, indicesById);
+    }
+    const cached = indicesById.get(parameterIdRaw);
+    if (cached !== undefined) return cached;
+    const parameterIndex = model.getParameterIndex(parameterId);
+    indicesById.set(parameterIdRaw, parameterIndex);
+    return parameterIndex;
   }
 
   private getLipSyncParameterMetadata(
