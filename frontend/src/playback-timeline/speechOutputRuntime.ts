@@ -33,6 +33,7 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
   const pcmSessions = new Set<SpeechOutputSession>();
   let preparedRevision = -1;
   let routeRevision = 0;
+  let outputWarmed = false;
   let keepAliveSource: OscillatorNode | null = null;
   let keepAliveGain: GainNode | null = null;
   let disposed = false;
@@ -41,6 +42,7 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
 
   function invalidateOutput(): void {
     routeRevision++;
+    outputWarmed = false;
     cancelPrimer?.();
   }
 
@@ -164,23 +166,34 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
     if (context.state === "closed") {
       throw new Error("speech_output_audio_context_closed");
     }
-    if (context.state !== "running") {
+    const wasSuspended = context.state !== "running";
+    if (wasSuspended) {
       invalidateOutput();
       await context.resume();
     }
     if (disposed) throw new Error("speech_output_runtime_disposed");
     ensureOutputKeepAlive(context);
     const revision = routeRevision;
-    reportLatencyStage("output_primer_started", turnId ?? null);
-    try {
-      await primeOutput(context);
-    } catch (error) {
-      if (disposed || revision === routeRevision) throw error;
-      return; // prepare() retries for the replacement route.
+    const needsPrimer = !outputWarmed || wasSuspended;
+    if (needsPrimer) {
+      reportLatencyStage("output_primer_started", turnId ?? null);
+      try {
+        await primeOutput(context);
+      } catch (error) {
+        if (disposed || revision === routeRevision) throw error;
+        return; // prepare() retries for the replacement route.
+      }
+      outputWarmed = true;
+      console.info("[SpeechOutput] output warmed.", {
+        audioContextState: context.state,
+        sampleRate: context.sampleRate,
+        resumed: wasSuspended,
+        revision,
+      });
     }
     if (revision === routeRevision && context.state === "running") {
       preparedRevision = revision;
-      reportLatencyStage("output_primer_presented", turnId ?? null);
+      if (needsPrimer) reportLatencyStage("output_primer_presented", turnId ?? null);
     }
   }
 
