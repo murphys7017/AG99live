@@ -253,6 +253,10 @@ export class ActiveParameterMixer {
   // before a longer voiced tail gradually takes back the released parameter.
   private parameterOrder: number[] = [];
   private readonly frameContributions: ParameterContribution[] = [];
+  private readonly frameGroups = new Map<number, {
+    parameterIdRaw: string;
+    contributions: ParameterContribution[];
+  }>();
   private readonly lipSyncParameterIndices = new WeakMap<CubismModel, Map<string, number>>();
   private readonly lipSyncParameterMetadata = new WeakMap<CubismModel, Map<number, {
     parameterIdRaw: string;
@@ -536,10 +540,11 @@ export class ActiveParameterMixer {
       return { ok: true, parameters: [], directPresentationSettled: true };
     }
 
-    const grouped = new Map<number, {
-      parameterIdRaw: string;
-      contributions: ParameterContribution[];
-    }>();
+    for (const group of this.frameGroups.values()) {
+      group.contributions.length = 0;
+    }
+    const grouped = this.frameGroups;
+    grouped.clear();
 
     for (const contribution of contributions) {
       const invalidReason = validateContribution(contribution);
