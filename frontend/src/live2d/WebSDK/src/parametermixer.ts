@@ -252,6 +252,7 @@ export class ActiveParameterMixer {
   // Bindings are per audio attachment. A short tail can settle naturally
   // before a longer voiced tail gradually takes back the released parameter.
   private parameterOrder: number[] = [];
+  private readonly frameContributions: ParameterContribution[] = [];
   private readonly lipSyncParameterIndices = new WeakMap<CubismModel, Map<string, number>>();
   private readonly lipSyncParameterMetadata = new WeakMap<CubismModel, Map<number, {
     parameterIdRaw: string;
@@ -377,13 +378,17 @@ export class ActiveParameterMixer {
       const weight = remaining == null ? attack : attack * smoothstep(remaining / 320);
       if (weight > 0) speechPosture.push({ ...contribution, weight: contribution.weight * weight });
     }
-    const contributions = [
-      ...idlePlanCollections.flatMap(({ collection }) => collection.contributions),
+    const contributions = this.frameContributions;
+    contributions.length = 0;
+    for (const { collection } of idlePlanCollections) {
+      contributions.push(...collection.contributions);
+    }
+    contributions.push(
       ...speechPosture,
       ...interactionSway.contributions,
       ...interactionGaze.contributions,
       ...lipSyncContributions,
-    ];
+    );
     let remainingBindings: DirectSemanticParameterBinding[] | undefined;
     if (input.directPlan && directPlan.releaseEligible) {
       // Its blend-out is over. A parameter taken over by another source now
