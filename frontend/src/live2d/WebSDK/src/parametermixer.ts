@@ -252,6 +252,12 @@ export class ActiveParameterMixer {
   // Bindings are per audio attachment. A short tail can settle naturally
   // before a longer voiced tail gradually takes back the released parameter.
   private parameterOrder: number[] = [];
+  private readonly lipSyncParameterMetadata = new WeakMap<CubismModel, Map<number, {
+    parameterIdRaw: string;
+    minimumValue: number;
+    defaultValue: number;
+    maximumValue: number;
+  }>>();
   private speechClaimedAt = new WeakMap<ParameterPresentationNode, number>();
   private lastPresentations = new Map<number, {
     node: ParameterPresentationNode; elapsedMs: number;
@@ -861,24 +867,14 @@ export class ActiveParameterMixer {
       if (!isParameterIndexWritable(model, parameterIndex)) {
         return `parameter_mixer_lip_sync_parameter_not_writable:${index}`;
       }
-      const minValue = model.getParameterMinimumValue(parameterIndex);
-      const defaultValue = model.getParameterDefaultValue(parameterIndex);
-      const maxValue = model.getParameterMaximumValue(parameterIndex);
-      if (
-        !Number.isFinite(minValue)
-        || !Number.isFinite(defaultValue)
-        || !Number.isFinite(maxValue)
-        || minValue > defaultValue
-        || defaultValue >= maxValue
-      ) {
-        return `parameter_mixer_lip_sync_invalid_runtime_range:${parameterId.getString().s}`;
-      }
+      const metadata = this.getLipSyncParameterMetadata(model, parameterIndex);
+      if (!metadata) return `parameter_mixer_lip_sync_invalid_runtime_range:${parameterId.getString().s}`;
       contributions.push({
-        parameterIdRaw: parameterId.getString().s,
+        parameterIdRaw: metadata.parameterIdRaw,
         parameterIndex,
         owner: "lip_sync",
         source: "lip_sync",
-        value: maxValue,
+        value: metadata.maximumValue,
         weight: input.lipSyncIntensity,
         priority: PARAMETER_MIX_PRIORITY.lipSync,
       });
@@ -887,14 +883,53 @@ export class ActiveParameterMixer {
       if (weight < 0.005 || contributions.some(item => item.parameterIdRaw === id)) return;
       const index = model.getParameterIndex(CubismFramework.getIdManager().getId(id));
       if (!isParameterIndexWritable(model, index)) return;
+      const metadata = this.getLipSyncParameterMetadata(model, index);
+      if (!metadata) return;
       contributions.push({
-        parameterIdRaw: id, parameterIndex: index, owner: "lip_sync", source: "vowel_shape",
-        value: model.getParameterMaximumValue(index), weight, priority: PARAMETER_MIX_PRIORITY.lipSync,
+        parameterIdRaw: metadata.parameterIdRaw, parameterIndex: index,
+        owner: "lip_sync", source: "vowel_shape", value: metadata.maximumValue,
+        weight, priority: PARAMETER_MIX_PRIORITY.lipSync,
       });
     };
     shape("ParamMouthFunnel", input.mouthRound ?? 0);
     shape("ParamMouthPunkerWiden", input.mouthWide ?? 0);
     return contributions;
+  }
+
+  private getLipSyncParameterMetadata(
+    model: CubismModel,
+    parameterIndex: number,
+  ): {
+    parameterIdRaw: string;
+    minimumValue: number;
+    defaultValue: number;
+    maximumValue: number;
+  } | null {
+    let metadataByIndex = this.lipSyncParameterMetadata.get(model);
+    if (!metadataByIndex) {
+      metadataByIndex = new Map();
+      this.lipSyncParameterMetadata.set(model, metadataByIndex);
+    }
+    const cached = metadataByIndex.get(parameterIndex);
+    if (cached) return cached;
+    const parameterIdRaw = model.getParameterId(parameterIndex).getString().s;
+    const metadata = {
+      parameterIdRaw,
+      minimumValue: model.getParameterMinimumValue(parameterIndex),
+      defaultValue: model.getParameterDefaultValue(parameterIndex),
+      maximumValue: model.getParameterMaximumValue(parameterIndex),
+    };
+    if (
+      !Number.isFinite(metadata.minimumValue)
+      || !Number.isFinite(metadata.defaultValue)
+      || !Number.isFinite(metadata.maximumValue)
+      || metadata.minimumValue > metadata.defaultValue
+      || metadata.defaultValue >= metadata.maximumValue
+    ) {
+      return null;
+    }
+    metadataByIndex.set(parameterIndex, metadata);
+    return metadata;
   }
 
   private captureParameterBaseSnapshots(
