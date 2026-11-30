@@ -39,19 +39,20 @@ class DesktopSettingsBroker:
         send_json: Callable[[dict[str, Any]], Awaitable[bool]],
         is_connected: Callable[[], bool],
         get_canonical_snapshot: Callable[[], dict[str, dict[str, Any]]] | None = None,
-        persist_entry: Callable[[str, dict[str, Any]], None] | None = None,
+        persist_entries: Callable[[dict[str, dict[str, Any]], bool], None] | None = None,
         is_allowed_key: Callable[[str], bool] | None = None,
         timeout_seconds: float = DESKTOP_SETTINGS_QUERY_TIMEOUT_SECONDS,
     ) -> None:
         self._send_json = send_json
         self._is_connected = is_connected
         self._get_canonical_snapshot = get_canonical_snapshot
-        self._persist_entry = persist_entry
+        self._persist_entries = persist_entries
         self._is_allowed_key = is_allowed_key
         self._timeout_seconds = timeout_seconds
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._snapshot: dict[str, dict[str, Any]] = {}
-        self._syncing_keys: set[str] = set()
+        self._setting_locks: dict[str, asyncio.Lock] = {}
+        self._applying_keys: set[str] = set()
         self._deferred_client_updates: dict[str, dict[str, Any]] = {}
         self._esp32_set_lock = asyncio.Lock()
 
@@ -64,6 +65,30 @@ class DesktopSettingsBroker:
         return {key: dict(value) for key, value in self._snapshot.items()}
 
     async def query(
+        self,
+        *,
+        key: str,
+        action: str,
+        value: str | None = None,
+    ) -> dict[str, Any]:
+        async with self._setting_locks.setdefault(key, asyncio.Lock()):
+            if action == "set":
+                return await self._apply_setting(key, value, save=True)
+            return dict(await self._observe(key, action, value))
+
+    async def _observe(
+        self, key: str, action: str, value: str | None = None
+    ) -> dict[str, Any]:
+        before = self._snapshot.get(key)
+        entry = await self._exchange(key=key, action=action, value=value)
+        latest = self._snapshot.get(key)
+        if action == "list" and latest is not None and latest is not before:
+            # A local edit arrived while this read was in flight.
+            entry.update(value=latest["value"], reportedAt=latest["reportedAt"])
+        self._snapshot[key] = entry
+        return entry
+
+    async def _exchange(
         self,
         *,
         key: str,
@@ -130,9 +155,7 @@ class DesktopSettingsBroker:
                 str(result.get("error") or "desktop_client_rejected")
             )
 
-        entry = self._entry_from_result(result)
-        self._record_entry(key, entry)
-        return dict(entry)
+        return self._entry_from_result(result)
 
     def record_client_update(self, payload: dict[str, Any]) -> bool:
         """Persist an unsolicited setting update sent by the desktop client."""
@@ -145,10 +168,10 @@ class DesktopSettingsBroker:
         if self._is_allowed_key is not None and not self._is_allowed_key(key):
             return False
         entry = self._entry_from_result(payload)
-        if key in self._syncing_keys:
+        if key in self._applying_keys:
             self._deferred_client_updates[key] = entry
         else:
-            self._record_entry(key, entry)
+            self._record_client_edit(key, entry)
         return True
 
     @staticmethod
@@ -171,10 +194,69 @@ class DesktopSettingsBroker:
                 entry[field] = bound
         return entry
 
-    def _record_entry(self, key: str, entry: dict[str, Any]) -> None:
+    def _save(
+        self, entries: dict[str, dict[str, Any]], *, missing_only: bool = False
+    ) -> None:
+        if not entries or self._persist_entries is None:
+            return
+        try:
+            self._persist_entries(entries, missing_only)
+        except (OSError, RuntimeError) as exc:
+            logger.error(
+                "Desktop settings persistence failed keys=%s error=%s winerror=%s",
+                ",".join(entries),
+                type(exc).__name__,
+                getattr(exc, "winerror", None),
+            )
+            raise DesktopSettingsError("desktop_setting_save_failed") from exc
+
+    def _record_client_edit(self, key: str, update: dict[str, Any]) -> None:
+        entry = {"options": [], **self._snapshot.get(key, {})}
+        entry.update(value=update["value"], reportedAt=update["reportedAt"])
         self._snapshot[key] = entry
-        if self._persist_entry is not None:
-            self._persist_entry(key, entry)
+        try:
+            self._save({key: entry})
+        except DesktopSettingsError:
+            # The unsolicited update has no save acknowledgement.
+            pass
+
+    async def _apply_setting(
+        self, key: str, value: str | None, *, save: bool
+    ) -> dict[str, Any]:
+        self._applying_keys.add(key)
+        try:
+            entry = await self._observe(key, "set", value)
+            superseded = False
+            while (edit := self._deferred_client_updates.pop(key, None)) is not None:
+                # A local edit supersedes the in-flight set. Restore it on the
+                # desktop if the older request applied after the local change.
+                self._record_client_edit(key, edit)
+                if entry["value"] != edit["value"]:
+                    entry = await self._observe(key, "set", edit["value"])
+                    if entry["value"] != edit["value"]:
+                        logger.warning("Desktop did not reapply local edit key=%s", key)
+                superseded = True
+            if save:
+                if superseded:
+                    raise DesktopSettingsError("desktop_setting_superseded")
+                self._save({key: entry})
+            return dict(entry)
+        finally:
+            self._applying_keys.discard(key)
+            if (edit := self._deferred_client_updates.pop(key, None)) is not None:
+                self._record_client_edit(key, edit)
+
+    async def _sync_setting(self, key: str) -> dict[str, Any] | None:
+        async with self._setting_locks.setdefault(key, asyncio.Lock()):
+            canonical = self._get_canonical_snapshot() if self._get_canonical_snapshot else {}
+            saved = canonical.get(key)
+            if saved is None or "value" not in saved:
+                return await self._observe(key, "list")
+            expected = str(saved["value"] or "")
+            entry = await self._apply_setting(key, expected, save=False)
+            if entry["value"] != expected:
+                logger.warning("Desktop settings replay returned a different value key=%s", key)
+            return None
 
     async def synchronize_canonical_settings(self, keys: Iterable[str]) -> None:
         """Load the canonical Adapter settings into the connected desktop.
@@ -185,36 +267,18 @@ class DesktopSettingsBroker:
         """
         if not self.connected:
             return
-        key_list = [str(key).strip() for key in keys if str(key).strip()]
+        key_list = [key.strip() for key in keys if key.strip()]
         deadline = asyncio.get_running_loop().time() + DESKTOP_SETTINGS_SYNC_TIMEOUT_SECONDS
+        imports: dict[str, dict[str, Any]] = {}
         for key in key_list:
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 logger.warning("Canonical desktop settings sync deadline expired")
                 break
-            canonical = (
-                self._get_canonical_snapshot()
-                if self._get_canonical_snapshot is not None
-                else {}
-            )
-            entry = canonical.get(key)
-            self._syncing_keys.add(key)
             try:
-                if entry is not None and "value" in entry:
-                    await asyncio.wait_for(
-                        self.query(
-                            key=key,
-                            action="set",
-                            value=str(entry.get("value") or ""),
-                        ),
-                        remaining,
-                    )
-                else:
-                    # Migrate missing values from the first connected client.
-                    await asyncio.wait_for(
-                        self.query(key=key, action="list"),
-                        remaining,
-                    )
+                entry = await asyncio.wait_for(self._sync_setting(key), remaining)
+                if entry is not None:
+                    imports[key] = entry
             except (DesktopSettingsError, asyncio.TimeoutError) as exc:
                 # Retain the canonical value for the next compatible desktop runtime.
                 log = (
@@ -226,12 +290,20 @@ class DesktopSettingsBroker:
                     key,
                     exc,
                 )
-                continue
-            finally:
-                self._syncing_keys.discard(key)
-                deferred = self._deferred_client_updates.pop(key, None)
-                if deferred is not None:
-                    self._record_entry(key, deferred)
+        try:
+            # If the desktop reported a newer value while importing other
+            # keys, don't persist an observation that is already obsolete.
+            self._save(
+                {
+                    key: entry
+                    for key, entry in imports.items()
+                    if self._snapshot.get(key, {}).get("value") == entry["value"]
+                },
+                missing_only=True,
+            )
+        except DesktopSettingsError:
+            # Replay finished; the transport's completion event is not a save receipt.
+            pass
 
     def resolve(self, payload: dict[str, Any]) -> bool:
         """把桌面端的应答交回等待中的请求。返回是否命中了一个等待者。"""

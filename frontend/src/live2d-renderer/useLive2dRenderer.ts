@@ -15,10 +15,13 @@ import {
 } from "./settings";
 import { createWindowLive2dRuntimePort } from "../live2d/runtimePort.js";
 import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";
+import type { Live2dModelLoadMetrics } from "../live2d/WebSDK/src/framemetrics.js";
 
 type RenderStatus = "idle" | "loading" | "ready" | "error";
 
 const LIVE2D_CORE_SCRIPT_ID = "ag99live-live2d-core";
+const LIVE2D_FRAME_RENDERED_EVENT = "ag99live:live2d-frame-rendered";
+const LIVE2D_MODEL_LOAD_METRICS_EVENT = "ag99live:live2d-model-load-metrics";
 
 let live2dCorePromise: Promise<void> | null = null;
 
@@ -124,6 +127,7 @@ export function useLive2dRenderer(
   let modelRequestVersion = 0;
   let activeLoadVersion: number | null = null;
   let cancelActiveModelLoad: ((reason?: string) => boolean) | null = null;
+  let pendingFirstFrameMetricsHandler: EventListener | null = null;
   let rendererLifecycleStarted = false;
   let contextLost = false;
   let disposed = false;
@@ -196,7 +200,17 @@ export function useLive2dRenderer(
     resizeLive2D.value = null;
   }
 
+  function clearPendingFirstFrameMetricsHandler(): void {
+    if (!pendingFirstFrameMetricsHandler) return;
+    window.removeEventListener(
+      LIVE2D_FRAME_RENDERED_EVENT,
+      pendingFirstFrameMetricsHandler,
+    );
+    pendingFirstFrameMetricsHandler = null;
+  }
+
   async function releaseRenderer(reason: string): Promise<void> {
+    clearPendingFirstFrameMetricsHandler();
     const { releaseLive2D } = await import("@cubismsdksamples/main");
     try {
       releaseLive2D(reason);
@@ -217,9 +231,15 @@ export function useLive2dRenderer(
     );
   }
 
-  async function loadModel(model: ModelSummary, requestVersion: number): Promise<void> {
+  async function loadModel(
+    model: ModelSummary,
+    requestVersion: number,
+    requestQueuedAtMs: number,
+  ): Promise<void> {
     renderStatus.value = "loading";
     renderError.value = "";
+    clearPendingFirstFrameMetricsHandler();
+    const loadStartedAtMs = performance.now();
 
     try {
       await nextTick();
@@ -227,7 +247,9 @@ export function useLive2dRenderer(
         return;
       }
       syncCanvasSize();
+      const coreLoadStartedAtMs = performance.now();
       await ensureLive2DCoreLoaded();
+      const coreLoadCompletedAtMs = performance.now();
 
       const [
         { cancelLive2DInitialization, initializeLive2D },
@@ -251,8 +273,42 @@ export function useLive2dRenderer(
       activeLoadVersion = requestVersion;
       cancelActiveModelLoad = cancelLive2DInitialization;
       rendererLifecycleStarted = true;
+      const sdkInitializationStartedAtMs = performance.now();
+      let modelReadyAtMs: number | null = null;
+      const firstRenderedFrameHandler: EventListener = () => {
+        if (
+          modelReadyAtMs === null
+          || !isCurrentModelRequest(requestVersion, model.model_url)
+        ) {
+          return;
+        }
+
+        const firstFrameAtMs = performance.now();
+        clearPendingFirstFrameMetricsHandler();
+        const captureApi = window.__ag99Live2DPerformanceCapture;
+        const metrics: Live2dModelLoadMetrics = {
+          runtimeInstanceId: captureApi?.runtimeInstanceId ?? "unavailable",
+          requestVersion,
+          requestQueueWaitMs: loadStartedAtMs - requestQueuedAtMs,
+          cubismCoreLoadMs: coreLoadCompletedAtMs - coreLoadStartedAtMs,
+          sdkInitializationToReadyMs: modelReadyAtMs - sdkInitializationStartedAtMs,
+          requestToReadyMs: modelReadyAtMs - requestQueuedAtMs,
+          readyToFirstFrameMs: firstFrameAtMs - modelReadyAtMs,
+          requestToFirstFrameMs: firstFrameAtMs - requestQueuedAtMs,
+        };
+        if (captureApi) {
+          captureApi.lastModelLoadMetrics = metrics;
+        }
+        window.dispatchEvent(new CustomEvent(
+          LIVE2D_MODEL_LOAD_METRICS_EVENT,
+          { detail: metrics },
+        ));
+      };
+      pendingFirstFrameMetricsHandler = firstRenderedFrameHandler;
+      window.addEventListener(LIVE2D_FRAME_RENDERED_EVENT, firstRenderedFrameHandler);
       try {
         await initializeLive2D();
+        modelReadyAtMs = performance.now();
       } finally {
         if (activeLoadVersion === requestVersion) {
           activeLoadVersion = null;
@@ -261,6 +317,7 @@ export function useLive2dRenderer(
       }
       await nextTick();
       if (!isCurrentModelRequest(requestVersion, model.model_url)) {
+        clearPendingFirstFrameMetricsHandler();
         return;
       }
       runtime.applyRuntimeEffectsSettings(
@@ -280,6 +337,7 @@ export function useLive2dRenderer(
       } catch (releaseError) {
         console.error("[AG99live] Failed to release Live2D renderer after initialization failure", releaseError);
       }
+      clearPendingFirstFrameMetricsHandler();
       if (!isCurrentModelRequest(requestVersion, model.model_url)) {
         return;
       }
@@ -292,6 +350,8 @@ export function useLive2dRenderer(
 
   function queueModelRequest(model: ModelSummary | null): void {
     if (contextLost) return;
+    clearPendingFirstFrameMetricsHandler();
+    const requestQueuedAtMs = performance.now();
     const requestVersion = ++modelRequestVersion;
     const modelUrl = model?.model_url ?? "";
     if (activeLoadVersion !== null) {
@@ -321,7 +381,7 @@ export function useLive2dRenderer(
       if (modelUrl === mountedModelUrl.value && renderStatus.value === "ready") {
         return;
       }
-      await loadModel(model, requestVersion);
+      await loadModel(model, requestVersion, requestQueuedAtMs);
     }).catch((error) => {
       if (disposed || requestVersion !== modelRequestVersion) {
         return;
@@ -337,6 +397,7 @@ export function useLive2dRenderer(
   function onContextLost(event: Event): void {
     event.preventDefault();
     if (contextLost || disposed) return;
+    clearPendingFirstFrameMetricsHandler();
     contextLost = true;
     modelRequestVersion++;
     cancelActiveModelLoad?.("live2d_webgl_context_lost");
@@ -409,6 +470,7 @@ export function useLive2dRenderer(
 
   onBeforeUnmount(async () => {
     disposed = true;
+    clearPendingFirstFrameMetricsHandler();
     canvasRef.value?.removeEventListener("webglcontextlost", onContextLost);
     canvasRef.value?.removeEventListener("webglcontextrestored", onContextRestored);
     modelRequestVersion += 1;

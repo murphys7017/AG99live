@@ -245,12 +245,18 @@ def _write_plugin_config_locked(config: Mapping[str, Any]) -> None:
     global _plugin_config, _plugin_config_object
 
     normalized = deepcopy(dict(config))
-    _plugin_config = normalized
     save_config = getattr(_plugin_config_object, "save_config", None)
     if callable(save_config):
+        previous = dict(_plugin_config_object)
         _plugin_config_object.clear()
         _plugin_config_object.update(normalized)
-        save_config()
+        try:
+            save_config()
+        except Exception:
+            _plugin_config_object.clear()
+            _plugin_config_object.update(previous)
+            raise
+        _plugin_config = normalized
         return
 
     path = _plugin_config_path or _default_plugin_config_paths[0]
@@ -260,6 +266,7 @@ def _write_plugin_config_locked(config: Mapping[str, Any]) -> None:
         json.dump(normalized, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
     os.replace(temporary_path, path)
+    _plugin_config = normalized
 
 
 def apply_plugin_config_patch(
@@ -349,15 +356,15 @@ def get_persisted_desktop_settings(platform_id: str) -> dict[str, dict[str, Any]
     }
 
 
-def persist_desktop_setting(
+def persist_desktop_settings(
     platform_id: str,
-    key: str,
-    entry: Mapping[str, Any],
+    entries: Mapping[str, Mapping[str, Any]],
+    *,
+    missing_only: bool = False,
 ) -> None:
-    """Persist one canonical desktop setting and refresh the in-process snapshot."""
+    """Merge desktop values into the latest config with at most one write."""
     platform_key = str(platform_id or "").strip()
-    setting_key = str(key or "").strip()
-    if not platform_key or not setting_key:
+    if not platform_key or not entries:
         return
 
     with _state_lock:
@@ -370,9 +377,16 @@ def persist_desktop_setting(
         if not isinstance(values, dict):
             values = {}
             root[platform_key] = values
-        values[setting_key] = deepcopy(dict(entry))
-
-        _write_plugin_config_locked(config)
+        changed = False
+        for key, entry in entries.items():
+            current = values.get(key)
+            if isinstance(current, dict) and "value" in current:
+                if missing_only or current["value"] == entry["value"]:
+                    continue
+            values[key] = deepcopy(dict(entry))
+            changed = True
+        if changed:
+            _write_plugin_config_locked(config)
 
 
 def _load_plugin_config_from_disk(

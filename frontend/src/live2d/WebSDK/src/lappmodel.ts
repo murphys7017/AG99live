@@ -848,19 +848,28 @@ export class LAppModel extends CubismUserModel {
     const simulationStartedAt = performance.now();
     // 物理演算の設定
     if (this._physics != null) {
+      const physicsStartedAt = performance.now();
       const scalePhysicsResponse = this.capturePhysicsResponseBaseline();
       this._physics.evaluate(this._model, deltaTimeSeconds);
       if (scalePhysicsResponse) {
         this.applyPhysicsResponseScale();
       }
+      live2dFrameMetrics.record("physics", performance.now() - physicsStartedAt);
     }
 
     // ポーズの設定
     if (this._pose != null) {
+      const poseStartedAt = performance.now();
       this._pose.updateParameters(this._model, deltaTimeSeconds);
+      live2dFrameMetrics.record("pose", performance.now() - poseStartedAt);
     }
 
+    const cubismModelUpdateStartedAt = performance.now();
     this._model.update();
+    live2dFrameMetrics.record(
+      "cubism_model_update",
+      performance.now() - cubismModelUpdateStartedAt,
+    );
     live2dFrameMetrics.record("simulation", performance.now() - simulationStartedAt);
     live2dFrameMetrics.record("model_update", performance.now() - updateStartedAt);
   }

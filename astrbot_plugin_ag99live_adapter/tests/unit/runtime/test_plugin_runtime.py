@@ -6,7 +6,7 @@ from astrbot_plugin_ag99live_adapter.runtime import plugin_runtime
 from astrbot_plugin_ag99live_adapter.runtime.plugin_runtime import (
     get_config_value,
     get_persisted_desktop_settings,
-    persist_desktop_setting,
+    persist_desktop_settings,
     prune_retired_plugin_config_fields,
 )
 
@@ -123,10 +123,13 @@ def test_desktop_setting_persistence_is_scoped_to_platform(monkeypatch, tmp_path
     monkeypatch.setattr(plugin_runtime, "_plugin_config_path", str(config_path))
     monkeypatch.setattr(plugin_runtime, "_default_plugin_config_paths", ())
 
-    persist_desktop_setting(
+    persist_desktop_settings(
         "pet-a",
-        "live2d_physics_response_scale",
-        {"value": "1.25", "options": [], "reportedAt": "now"},
+        {
+            "live2d_physics_response_scale": {
+                "value": "1.25", "options": [], "reportedAt": "now",
+            },
+        },
     )
 
     assert get_persisted_desktop_settings("pet-a")[

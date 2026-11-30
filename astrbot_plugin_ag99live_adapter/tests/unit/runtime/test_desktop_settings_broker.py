@@ -89,11 +89,11 @@ def test_esp32_set_response_budget_starts_after_send(monkeypatch) -> None:
 
 
 def test_client_update_persists_unsolicited_setting() -> None:
-    persisted: list[tuple[str, dict]] = []
+    persisted: dict[str, dict] = {}
     broker = DesktopSettingsBroker(
         send_json=lambda _payload: None,  # type: ignore[arg-type]
         is_connected=lambda: True,
-        persist_entry=lambda key, entry: persisted.append((key, entry)),
+        persist_entries=lambda entries, _missing_only: persisted.update(entries),
     )
 
     assert broker.record_client_update({
@@ -102,33 +102,41 @@ def test_client_update_persists_unsolicited_setting() -> None:
         "value": "0.75",
         "options": [],
     })
-    assert persisted[0][0] == "speech_volume"
-    assert persisted[0][1]["value"] == "0.75"
+    assert persisted["speech_volume"]["value"] == "0.75"
 
 
 def test_sync_keeps_empty_canonical_values_and_migrates_missing_keys() -> None:
     async def run() -> None:
         calls: list[dict] = []
+        async def send_json(message):
+            payload = message["payload"]
+            calls.append({key: payload.get(key) for key in ("key", "action", "value")})
+            broker.resolve({
+                "request_id": payload["request_id"],
+                "ok": True,
+                "value": payload.get("value", "0.75"),
+            })
+            return True
+
+        imported: list[dict] = []
         broker = DesktopSettingsBroker(
-            send_json=lambda _payload: None,  # type: ignore[arg-type]
+            send_json=send_json,
             is_connected=lambda: True,
             get_canonical_snapshot=lambda: {
                 "bilibili_live_cookie": {"value": ""},
             },
+            persist_entries=lambda entries, _missing_only: imported.append(entries),
         )
-
-        async def fake_query(*, key: str, action: str, value: str | None = None):
-            calls.append({"key": key, "action": action, "value": value})
-            return {}
-
-        broker.query = fake_query  # type: ignore[method-assign]
         await broker.synchronize_canonical_settings(
-            ["bilibili_live_cookie", "speech_volume"],
+            ["bilibili_live_cookie", "speech_volume", "microphone_device"],
         )
 
         assert calls == [
             {"key": "bilibili_live_cookie", "action": "set", "value": ""},
             {"key": "speech_volume", "action": "list", "value": None},
+            {"key": "microphone_device", "action": "list", "value": None},
         ]
+        assert len(imported) == 1
+        assert set(imported[0]) == {"speech_volume", "microphone_device"}
 
     asyncio.run(run())

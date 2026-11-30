@@ -43,6 +43,12 @@ ModelEngine 在 Timeline 已建立段时钟后开始动作。Live2D runtime 的 
 
 计划自然结束时，Direct Plan 的所有权按既有收束规则回到当前 Cubism 基值。这个过程不冻结环境动作，也不依赖额外 timeout。
 
+## 模型加载与生命周期
+
+ModelEngine 的编译结果会结合当前模型 Profile，并在模型运行时核验参数。桌面端模型 URL 变化由 renderer 管理请求代次和串行加载。新 URL 的初始化会先释放旧的 Live2D Delegate、模型 manager、Cubism Framework 和 GL manager，再创建新的 SDK 运行实例并加载模型。`LAppLive2DManager.changeScene()` 仅表示已初始化 SDK 实例内部替换模型，不能代表桌面端 URL 切换的完整生命周期。
+
+`LAppAdapter` 能取得 `LAppModel` 对象，不表示模型资源已完成加载。Direct Plan 只有在模型进入 `CompleteSetup` 且播放时钟 reader 有效时才可启动。Profile-only 更新不触发 URL 切换，已经启动的正式计划继续使用创建时绑定的参数，直到计划结束或模型实例释放。更详细的失效规则和现场验证项见[三层运行架构收口计划](19-TypeScript运行时性能与架构优化计划/03-三层运行架构收口计划.md)。
+
 ## 本地交互动作
 
 思考摇摆和 speech-only 动作也通过 ModelEngine 形成受控贡献。正式回复动作通过参数优先级接管重叠通道，思考摇摆在 Turn 终态或中断时进入释放，不能替代语义动作或建立独立的播放器。

@@ -85,8 +85,10 @@ def _build_motion_decision_contract_text(capability_payload: dict[str, Any]) -> 
     )
 
     axis_instruction = (
-        "轴值语义是：每个轴在 value_range 区间内取具体数值，0 或 neutral 表示中性；"
-        "数值越接近区间端点，动作幅度越大。直接用轴自己的数值量纲输出，不要换算成 -4 到 4 的分级；省略表示本轮不控制此轴；"
+        "轴值语义是：每个轴在自己的 value_range 区间内取具体数值，neutral 是该轴的自然中性值，"
+        "只有当该轴的 neutral 等于 0 时 0 才表示中性。数值较 neutral 偏向哪一侧，"
+        "由该轴的 negative_semantics 和 positive_semantics 决定；偏离 neutral 越远，表达幅度通常越大。"
+        "直接用轴自己的数值量纲输出，不要换算成 -4 到 4 的分级；省略表示本轮不控制此轴；"
         "没有明确方向或表演贡献的轴直接省略。"
     )
     axis_shape_text = (
@@ -106,6 +108,8 @@ def _build_motion_decision_contract_text(capability_payload: dict[str, Any]) -> 
         f"{axis_instruction}"
         "只输出本轮直接需要控制的轴；关系图可派生的跟随轴不要为了凑完整而重复输出。"
         "优先选择能表达姿态方向、视线焦点和身体重心的关键轴，再用少量表情轴补充情绪细节。"
+        "面部表达可以把 eye、brow、mouth 轴组合在同一步；肩部或身体表达可以把 shoulder、body、head 轴组合，"
+        "让主轴表达方向，让辅助轴提供表情、姿态或重心的可见强化。"
         "优先使用已列出的 control_role=primary 且 semantic_group 属于 head、body、gaze 的轴表达姿态骨架；"
         "视线和表情细节使用对应的辅助轴。数值必须落在每个轴自己的 value_range 内："
         "强烈表达取靠近区间端点的值，克制表达取靠近中性附近的值，短时夸张才取到端点。"
@@ -119,7 +123,8 @@ def _build_motion_capability_prompt_payload(
         "axis_value_format": "axis_values",
         "axis_value_guidance": (
             "每个轴输出该轴 value_range 区间内的具体数值（可以是小数），"
-            "0 表示中性；不需要控制的轴直接省略。不要输出 -4 到 4 的分级整数。"
+            "读取该轴自己的 neutral 作为中性值；只有 neutral=0 时 0 才表示中性。"
+            "不需要控制的轴直接省略。不要输出 -4 到 4 的分级整数。"
         ),
         "motion_plan_limits": {
             "max_motion_steps": MAX_MOTION_STEPS,
@@ -152,6 +157,20 @@ def _build_motion_capability_prompt_payload(
                 for axis in prompt_axes
                 if isinstance(axis, dict) and str(axis.get("id") or "").strip()
             ]
+            groups = sorted(
+                {
+                    str(axis.get("semantic_group") or "").strip()
+                    for axis in prompt_axes
+                    if isinstance(axis, dict)
+                    and str(axis.get("semantic_group") or "").strip()
+                }
+            )
+            result["composition_guidance"] = (
+                "按可用语义分组组合参数。面部表情通常组合 eye、brow、mouth；"
+                "姿态和舞台强调通常组合 head、gaze、body、shoulder 中实际存在的轴。"
+                "主轴表达方向，辅助轴增强可见度，同一阶段开始的参数放在同一个 axis_values 对象中。"
+                f"当前可用分组：{', '.join(groups) if groups else '未标注'}。"
+            )
 
     motion_instruction = str(capability_payload.get("motion_instruction") or "").strip()
     if motion_instruction:

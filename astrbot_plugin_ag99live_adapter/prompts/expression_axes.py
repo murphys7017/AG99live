@@ -68,7 +68,19 @@ _DIRECTIONS = {
 
 
 def describe_expression_axis(axis: Mapping[str, Any]) -> dict[str, Any]:
-    row = {key: axis[key] for key in ("id", "value_range", "neutral") if key in axis}
+    row = {
+        key: axis[key]
+        for key in (
+            "id",
+            "label",
+            "semantic_group",
+            "control_role",
+            "value_range",
+            "neutral",
+            "usage_notes",
+        )
+        if key in axis and axis[key] not in (None, "", [])
+    }
     description = axis.get("description") or axis.get("label")
     if description:
         row["description"] = _DESCRIPTIONS.get(description, description)

@@ -50,6 +50,10 @@ from ...prompts.expression_examples import resolve_expression_examples
 from ...prompts.trained_expression import (
     build_trained_expression_prompts, trained_expression_record, uses_trained_expression_prompt,
 )
+from ...prompts.expression_intensity import (
+    EXPRESSION_INTENSITY_GUIDANCE,
+    build_expression_intensity,
+)
 from .shared import (
     _append_resolution_reason,
     _MotionRuntimeBundle,
@@ -1393,12 +1397,14 @@ def _build_current_turn_prompt(
     motion_guidance: Mapping[str, Any] | None = None,
 ) -> str:
     intent = segment_intent or {}
+    tendency = intent.get("tendency", {})
     payload: dict[str, Any] = {
         "user": current_user_text,
         "segment": {
             "speech": assistant_text,
             "actions": intent.get("actions", []),
-            "tendency": intent.get("tendency", {}),
+            "tendency": tendency,
+            "expression_intensity": build_expression_intensity(tendency),
         },
     }
     han_chars = sum(
@@ -1439,6 +1445,7 @@ def _build_independent_system_prompt(
         "单独的视线变化适合表示看向某处，头部和身体动作只在台词或动作意图明确要求时加入，"
         "不要用转头或摆身体替代表情。每一步只写新开始控制或确实改变的轴，表情变化尽量在同一步成组进入，"
         "再用停留或回到自然状态的步骤收束。\n"
+        f"{EXPRESSION_INTENSITY_GUIDANCE}\n"
         f"只输出一个 JSON 数组，按播放顺序给出 1 至 {MAX_MOTION_STEPS} 步，总长至多 15000 毫秒。"
         f"达到最后一步后立即结束并闭合数组，不要重复已有步骤，不要输出第 {MAX_MOTION_STEPS + 1} 步。"
         "每步用正整数 ms 表示过渡到本步目标所用的毫秒数，把要改变的轴名和 ms 并列。"

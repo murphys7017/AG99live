@@ -131,7 +131,7 @@ class RuntimeState:
         self.independent_motion_shadow_enabled = False
         self.independent_motion_shadow_provider_id = ""
         self.independent_motion_shadow_timeout_seconds = 5.0
-        self.independent_motion_stream_preview_enabled = True
+        self.independent_motion_stream_preview_enabled = False
         self.independent_motion_speech_ms_per_han_char = DEFAULT_SPEECH_MS_PER_HAN_CHAR
         self.independent_motion_history_turns = 6
         self.independent_motion_parallel = False
@@ -339,7 +339,7 @@ class RuntimeState:
             get_config_value(
                 independent_motion_config,
                 "stream_preview_enabled",
-                True,
+                False,
             )
         )
         self.passive_behavior_enabled = bool(

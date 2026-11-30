@@ -340,8 +340,8 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
                 key="stream_preview_enabled",
                 kind="bool",
                 label="允许流式段提前预览",
-                description="默认开启；先生成一个动作候选降低首帧等待，再用完整 speech 生成最终候选并交给参数混合器平滑接管。",
-                default=True,
+                description="默认关闭；开启后会先用尚未完整生成的 speech 请求一个动作候选，再用完整 speech 生成最终候选并交给参数混合器平滑接管。",
+                default=False,
             ),
             ConfigField(
                 key="history_turns",
@@ -1529,10 +1529,9 @@ class WebControlPageApi:
         if not platform.desktop_settings_broker.connected:
             return jsonify(_desktop_settings_payload(platform))
 
-        entries: dict[str, Any] = {}
         for setting in _WEB_DESKTOP_SETTINGS_SPEC:
             try:
-                entries[setting.key] = await platform.desktop_settings_broker.query(
+                await platform.desktop_settings_broker.query(
                     key=setting.key,
                     action=DESKTOP_SETTINGS_ACTION_LIST,
                 )
@@ -1540,20 +1539,7 @@ class WebControlPageApi:
                 # Keep the last-known value for an individual setting if a device
                 # query fails; the page can still render the rest of the snapshot.
                 continue
-        payload = _desktop_settings_payload(platform)
-        payload["settings"] = {
-            setting.key: {
-                "order": order,
-                **setting.to_json(),
-                **(
-                    _public_desktop_setting_entry(setting.key, entries[setting.key])
-                    if setting.key in entries
-                    else payload["settings"][setting.key]
-                ),
-            }
-            for order, setting in enumerate(_WEB_DESKTOP_SETTINGS_SPEC)
-        }
-        return jsonify(payload)
+        return jsonify(_desktop_settings_payload(platform))
 
     async def apply_desktop_setting(self):
         """Broker one list/set exchange between this page and the connected desktop."""
@@ -1840,18 +1826,23 @@ def _desktop_settings_payload(platform: Any) -> dict[str, Any]:
         revision += 1
     _DESKTOP_CONNECTION_REVISIONS[platform_id] = (connected, revision)
     canonical = get_persisted_desktop_settings(platform_id) if platform else {}
-    snapshot = {
-        **(platform.desktop_settings_broker.snapshot() if platform else {}),
-        **canonical,
-    }
+    observed = platform.desktop_settings_broker.snapshot() if connected else {}
 
     def public_entry(key: str) -> dict[str, Any]:
-        entry = snapshot.get(key) or {
+        saved = canonical.get(key)
+        entry = observed.get(key) or saved or {
             "value": "",
             "options": [],
             "reportedAt": "",
         }
-        return _public_desktop_setting_entry(key, entry)
+        public = _public_desktop_setting_entry(key, entry)
+        public["savedValue"] = (
+            _public_desktop_setting_entry(key, saved).get("value") if saved else None
+        )
+        public["persisted"] = (
+            saved is not None and "value" in saved and saved["value"] == entry["value"]
+        )
+        return public
 
     return {
         "connected": connected,

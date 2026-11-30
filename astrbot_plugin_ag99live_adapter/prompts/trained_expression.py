@@ -5,6 +5,11 @@ from collections.abc import Mapping
 from typing import Any
 
 from ..motion.motion_intent import MAX_MOTION_DURATION_MS, normalize_motion_steps
+from .expression_axes import describe_expression_axis
+from .expression_intensity import (
+    EXPRESSION_INTENSITY_GUIDANCE,
+    build_expression_intensity,
+)
 
 
 # Training instruction from the released continuous SFT dataset, with its
@@ -19,13 +24,21 @@ SYSTEM_PROMPT = (
     "axis_values maps semantic axis IDs to concrete numeric values inside each axis value_range; "
     "do not use discrete levels or axis_levels. duration_weight is an integer from 1 to 3. "
     "duration_hint_ms is an integer from 320 to 15000 and is required. "
+    "Read every axis independently: neutral is that axis's authored resting value, and 0 is "
+    "neutral only when the axis says neutral=0. Lower and higher values follow the supplied "
+    "negative_semantics and positive_semantics. Output concrete axis_values, omit axes that do "
+    "not contribute, and put multiple coordinated axes in the same step when they begin together. "
     "Keep steps sparse: write only axes that start or change in that step. "
     "Prioritize coordinated facial expression axes. When the capability has matching axes, "
     "a smile should combine both smiling-eye axes with mouth shape or corners and brow shape, "
     "surprise should combine eye opening with brow shape and gaze, and doubt, sadness, anger, "
     "or blinking should use the corresponding facial combination. A gaze-only change is suitable "
-    "for looking somewhere. Add head or body axes only when the dialogue or action intent calls for posture. "
-    "Do not output motion_guidance, neurobrain_state, intent_tags, resource IDs, schema metadata, or any other field."
+    "for looking somewhere. Add head, body, or shoulder axes when the dialogue or action intent "
+    "calls for posture, emphasis, weight shift, or a readable stage performance. "
+    "Choose the available axes by semantic group and compose them directly for this turn; "
+    "do not invent unavailable axes or extra linkage fields. "
+    + EXPRESSION_INTENSITY_GUIDANCE
+    + " Do not output motion_guidance, neurobrain_state, intent_tags, resource IDs, schema metadata, or any other field."
 )
 
 
@@ -45,24 +58,27 @@ def build_trained_expression_prompts(
     speech: str,
     intent: Mapping[str, Any] | None,
 ) -> tuple[str, str]:
-    fields = (
-        "id", "label", "value_range", "neutral",
-        "negative_semantics", "positive_semantics", "usage_notes",
-    )
     capability = {
         "axis_value_format": "axis_values",
         "axes": [
-            {key: axis[key] for key in fields if key in axis}
+            describe_expression_axis(axis)
             for axis in sorted(axes, key=lambda axis: axis["id"])
         ],
+        "composition_guidance": (
+            "面部表情优先由可用的 eye、brow、mouth 轴共同表达；"
+            "头部、gaze、body、shoulder 轴用于视线、姿态、重心和舞台强调。"
+            "同一时刻开始的轴放在同一个 motion_steps 项的 axis_values 中。"
+        ),
     }
     intent = intent or {}
+    tendency = intent.get("tendency", {})
     turn = {
         "user": user,
         "segment": {
             "speech": speech,
             "actions": intent.get("actions", []),
-            "tendency": intent.get("tendency", {}),
+            "tendency": tendency,
+            "expression_intensity": build_expression_intensity(tendency),
         },
     }
     return (

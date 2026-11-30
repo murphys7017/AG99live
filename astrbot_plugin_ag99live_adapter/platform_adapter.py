@@ -38,7 +38,7 @@ from .runtime.plugin_runtime import (
     get_plugin_config_snapshot,
     get_plugin_context,
     get_persisted_desktop_settings,
-    persist_desktop_setting,
+    persist_desktop_settings,
     unregister_control_platform,
 )
 from .runtime.state import RuntimeState
@@ -281,10 +281,10 @@ class OLVPetPlatformAdapter(Platform):
             get_canonical_snapshot=lambda: get_persisted_desktop_settings(
                 self.platform_id,
             ),
-            persist_entry=lambda key, entry: persist_desktop_setting(
+            persist_entries=lambda entries, missing_only: persist_desktop_settings(
                 self.platform_id,
-                key,
-                entry,
+                entries,
+                missing_only=missing_only,
             ),
             is_allowed_key=self._is_desktop_setting_key,
         )
