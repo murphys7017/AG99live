@@ -14,6 +14,7 @@ from .prompt_references import (
 from ...motion.pose_reference import build_pose_reference_candidates
 from ...motion.resource_catalog import build_motion_resource_candidates
 from ...motion.motion_intent import MAX_MOTION_STEPS
+from ...prompts.expression_intensity import build_expression_intensity_guidance
 
 def _build_motion_static_capability_payload(
     runtime_state: Any, *, include_materials: bool = True,
@@ -46,7 +47,11 @@ def _build_motion_static_capability_payload(
 
     return capability_payload
 
-def _build_motion_decision_contract_text(capability_payload: dict[str, Any]) -> str:
+def _build_motion_decision_contract_text(
+    capability_payload: dict[str, Any],
+    *,
+    expression_intensity_settings: Any = None,
+) -> str:
     resource_candidates = capability_payload.get("resource_candidates")
     has_expression_resources = any(
         isinstance(item, dict) and item.get("resource_type") == "expression"
@@ -113,10 +118,8 @@ def _build_motion_decision_contract_text(capability_payload: dict[str, Any]) -> 
         "不代表该轴比面部轴更值得优先使用。"
         "肩部或身体表达可以把 shoulder、body、head 轴组合，让主轴表达方向，辅助轴提供姿态、重心或舞台强化。"
         "头部、身体和视线用于补充表演，不要用转头或摆身体替代表情。"
-        "数值必须落在每个轴自己的 value_range 内。行程是从该轴 neutral 到对应语义端点的比例。"
-        "按 expression_intensity.level 决定表情行程：level 0 自然中性或轻微变化；"
-        "level 1、2、3 的主要轴分别移动 35%、65%、90%，配合轴分别移动 25%、45%、65%，"
-        "并与主要轴在同一步进入。"
+        "数值必须落在每个轴自己的 value_range 内。"
+        f"{build_expression_intensity_guidance(expression_intensity_settings)}"
         "强烈表达可以接近端点，平静台词才使用 neutral 附近的小幅变化。"
         "左右轻摆可以按台词和姿态作为补充，自然省略即可。"
         "示例只展示结构和数值，不要照抄示例内容或把示例的动作形状当作本轮必须复用的模板。"

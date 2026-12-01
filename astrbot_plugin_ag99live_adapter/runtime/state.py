@@ -28,6 +28,7 @@ from ..live2d.semantic_axis_profile import (
 )
 from ..motion.performance_curve import PerformanceCurveRuntime
 from ..motion.material_catalog import build_motion_material_catalog
+from ..prompts.expression_intensity import normalize_expression_intensity_settings
 from ..prompts.expression_examples import resolve_expression_examples
 from ..prompts.semantic_axis_prompt import profile_prompt_axes
 from ..prompts.motion_selector import (
@@ -125,6 +126,7 @@ class RuntimeState:
         self.enable_performance_curve = False
         self.independent_motion_enabled = False
         self.independent_motion_provider_id = ""
+        self.expression_intensity_settings = normalize_expression_intensity_settings()
         self.pre_action_enabled = True
         self.pre_action_provider_id = DEFAULT_PRE_ACTION_PROVIDER_ID
         self.pre_action_budget_ms = 1500
@@ -249,6 +251,11 @@ class RuntimeState:
             "independent_motion",
             {},
         )
+        expression_intensity_config = get_config_value(
+            self.plugin_config,
+            "expression_intensity",
+            {},
+        )
         pre_action_config = get_config_value(
             self.plugin_config,
             "pre_action",
@@ -299,6 +306,9 @@ class RuntimeState:
         self.independent_motion_provider_id = str(
             get_config_value(independent_motion_config, "provider_id", "") or ""
         ).strip()
+        self.expression_intensity_settings = normalize_expression_intensity_settings(
+            expression_intensity_config
+        )
         self.pre_action_enabled = bool(
             get_config_value(pre_action_config, "enabled", True)
         )

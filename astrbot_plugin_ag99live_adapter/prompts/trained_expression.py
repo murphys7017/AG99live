@@ -9,6 +9,7 @@ from .expression_axes import describe_expression_axis
 from .expression_intensity import (
     EXPRESSION_INTENSITY_GUIDANCE,
     build_expression_intensity,
+    build_expression_intensity_guidance,
 )
 
 
@@ -51,6 +52,8 @@ def build_trained_expression_prompts(
     user: str,
     speech: str,
     intent: Mapping[str, Any] | None,
+    *,
+    expression_intensity_settings: Mapping[str, Any] | None = None,
 ) -> tuple[str, str]:
     semantic_groups = sorted(
         {
@@ -79,11 +82,19 @@ def build_trained_expression_prompts(
             "speech": speech,
             "actions": intent.get("actions", []),
             "tendency": tendency,
-            "expression_intensity": build_expression_intensity(tendency),
+            "expression_intensity": build_expression_intensity(
+                tendency,
+                expression_intensity_settings,
+            ),
         },
     }
+    system_prompt = SYSTEM_PROMPT.replace(
+        EXPRESSION_INTENSITY_GUIDANCE,
+        build_expression_intensity_guidance(expression_intensity_settings),
+        1,
+    )
     return (
-        SYSTEM_PROMPT + "\n\nLive2D 能力：\n" + json.dumps(capability, ensure_ascii=False, separators=(",", ":")),
+        system_prompt + "\n\nLive2D 能力：\n" + json.dumps(capability, ensure_ascii=False, separators=(",", ":")),
         json.dumps(turn, ensure_ascii=False, separators=(",", ":")),
     )
 

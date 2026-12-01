@@ -12,6 +12,7 @@ const SECTION_GROUPS: Record<string, string> = {
   general: "基础与会话",
   live2d_input: "模型与输入",
   independent_motion: "动作生成",
+  expression_intensity: "动作生成",
   pre_action: "动作生成",
   performance_curve: "动作节奏",
   passive_behavior: "动作生成",

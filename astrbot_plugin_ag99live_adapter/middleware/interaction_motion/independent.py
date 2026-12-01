@@ -51,8 +51,8 @@ from ...prompts.trained_expression import (
     build_trained_expression_prompts, trained_expression_record, uses_trained_expression_prompt,
 )
 from ...prompts.expression_intensity import (
-    EXPRESSION_INTENSITY_GUIDANCE,
     build_expression_intensity,
+    build_expression_intensity_guidance,
 )
 from .shared import (
     _append_resolution_reason,
@@ -978,15 +978,25 @@ async def generate_independent_motion(
             neurobrain_state = read_motion_emotion(
                 bundle.runtime_state, event_context.delivery_turn_id or event_context.core_turn_id,
             )
+        expression_intensity_settings = getattr(
+            bundle.runtime_state,
+            "expression_intensity_settings",
+            None,
+        )
         capability = _build_motion_capability_prompt_payload(capability_payload)
         if trained:
             system_prompt, prompt = build_trained_expression_prompts(
-                capability.get("axes", []), current_user_text, assistant_text, segment_intent,
+                capability.get("axes", []),
+                current_user_text,
+                assistant_text,
+                segment_intent,
+                expression_intensity_settings=expression_intensity_settings,
             )
         else:
             system_prompt = _build_independent_system_prompt(
                 capability=capability,
                 persona_guidance=prepared_context.persona_guidance,
+                expression_intensity_settings=expression_intensity_settings,
             )
             prompt = _build_current_turn_prompt(
                 current_user_text=current_user_text,
@@ -998,6 +1008,7 @@ async def generate_independent_motion(
                 ),
                 segment_intent=segment_intent,
                 neurobrain_state=neurobrain_state,
+                expression_intensity_settings=expression_intensity_settings,
                 motion_guidance=_motion_guidance_for_prompt(
                     capability,
                     runtime_payload,
@@ -1395,6 +1406,7 @@ def _build_current_turn_prompt(
     segment_intent: Mapping[str, Any] | None = None,
     neurobrain_state: Mapping[str, Any] | None = None,
     motion_guidance: Mapping[str, Any] | None = None,
+    expression_intensity_settings: Mapping[str, Any] | None = None,
 ) -> str:
     intent = segment_intent or {}
     tendency = intent.get("tendency", {})
@@ -1404,7 +1416,10 @@ def _build_current_turn_prompt(
             "speech": assistant_text,
             "actions": intent.get("actions", []),
             "tendency": tendency,
-            "expression_intensity": build_expression_intensity(tendency),
+            "expression_intensity": build_expression_intensity(
+                tendency,
+                expression_intensity_settings,
+            ),
         },
     }
     han_chars = sum(
@@ -1426,6 +1441,7 @@ def _build_independent_system_prompt(
     *,
     capability: dict[str, Any],
     persona_guidance: Mapping[str, Any] | None = None,
+    expression_intensity_settings: Mapping[str, Any] | None = None,
 ) -> str:
     axes = [
         describe_expression_axis(axis)
@@ -1447,7 +1463,7 @@ def _build_independent_system_prompt(
         "头部和身体动作用于补充重心、节奏和舞台强调，不要用转头或摆身体替代表情。"
         "每一步只写新开始控制或确实改变的轴，表情变化尽量在同一步成组进入，"
         "再用停留或回到自然状态的步骤收束。\n"
-        f"{EXPRESSION_INTENSITY_GUIDANCE}\n"
+        f"{build_expression_intensity_guidance(expression_intensity_settings)}\n"
         f"只输出一个 JSON 数组，按播放顺序给出 1 至 {MAX_MOTION_STEPS} 步，总长至多 15000 毫秒。"
         f"达到最后一步后立即结束并闭合数组，不要重复已有步骤，不要输出第 {MAX_MOTION_STEPS + 1} 步。"
         "每步用正整数 ms 表示过渡到本步目标所用的毫秒数，把要改变的轴名和 ms 并列。"

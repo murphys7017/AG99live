@@ -101,7 +101,14 @@ class AG99liveMotionPromptContributor:
                 mount="system",
                 title="Live2D Motion Decision",
                 value_kind="text",
-                value=_build_motion_decision_contract_text(static_capability_payload),
+                value=_build_motion_decision_contract_text(
+                    static_capability_payload,
+                    expression_intensity_settings=getattr(
+                        bundle.runtime_state,
+                        "expression_intensity_settings",
+                        None,
+                    ),
+                ),
                 order=39,
                 meta={
                     "scope": "static",

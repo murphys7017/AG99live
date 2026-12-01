@@ -42,6 +42,7 @@ from .protocol.schema_versions import (
     MOTION_INTENT_V4_SCHEMA_VERSION,
     PARAMETER_PLAN_V3_SCHEMA_VERSION,
 )
+from .prompts.expression_intensity import DEFAULT_EXPRESSION_INTENSITY_SETTINGS
 from .services.history_service import HistoryNotFoundError
 from .services.remote_asr import parse_asr_endpoint
 
@@ -379,6 +380,106 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
                 minimum=0,
                 maximum=60,
                 step=0.5,
+            ),
+        ),
+    ),
+    ConfigSection(
+        key="expression_intensity",
+        label="情绪表情强度",
+        description=(
+            "按 tendency 最高分映射中性及三级表情强度，并分别设置主要表情轴与配合轴的行程。"
+            "行程按各轴 neutral 到对应语义端点计算，不影响桌面端 ModelEngine 动作强度倍率。"
+        ),
+        fields=(
+            ConfigField(
+                key="neutral_max_score",
+                kind="int",
+                label="中性等级最高分",
+                description="最高有效情绪分不超过此值时使用中性等级。",
+                default=DEFAULT_EXPRESSION_INTENSITY_SETTINGS["neutral_max_score"],
+                minimum=0,
+                maximum=9,
+                step=1,
+            ),
+            ConfigField(
+                key="level_1_max_score",
+                kind="int",
+                label="一级最高分",
+                description="高于中性上限且不超过此值时使用一级强度。",
+                default=DEFAULT_EXPRESSION_INTENSITY_SETTINGS["level_1_max_score"],
+                minimum=0,
+                maximum=9,
+                step=1,
+            ),
+            ConfigField(
+                key="level_2_max_score",
+                kind="int",
+                label="二级最高分",
+                description="高于一级上限且不超过此值时使用二级强度，分数更高时使用三级。",
+                default=DEFAULT_EXPRESSION_INTENSITY_SETTINGS["level_2_max_score"],
+                minimum=0,
+                maximum=9,
+                step=1,
+            ),
+            ConfigField(
+                key="level_1_primary_travel_percent",
+                kind="int",
+                label="一级主要表情轴行程（%）",
+                description="主要表情轴从 neutral 向当前情绪语义端点移动的比例。",
+                default=DEFAULT_EXPRESSION_INTENSITY_SETTINGS["level_1_primary_travel_percent"],
+                minimum=1,
+                maximum=100,
+                step=1,
+            ),
+            ConfigField(
+                key="level_1_secondary_travel_percent",
+                kind="int",
+                label="一级配合轴行程（%）",
+                description="配合表情轴从 neutral 向当前情绪语义端点移动的比例。",
+                default=DEFAULT_EXPRESSION_INTENSITY_SETTINGS["level_1_secondary_travel_percent"],
+                minimum=1,
+                maximum=100,
+                step=1,
+            ),
+            ConfigField(
+                key="level_2_primary_travel_percent",
+                kind="int",
+                label="二级主要表情轴行程（%）",
+                description="主要表情轴从 neutral 向当前情绪语义端点移动的比例。",
+                default=DEFAULT_EXPRESSION_INTENSITY_SETTINGS["level_2_primary_travel_percent"],
+                minimum=1,
+                maximum=100,
+                step=1,
+            ),
+            ConfigField(
+                key="level_2_secondary_travel_percent",
+                kind="int",
+                label="二级配合轴行程（%）",
+                description="配合表情轴从 neutral 向当前情绪语义端点移动的比例。",
+                default=DEFAULT_EXPRESSION_INTENSITY_SETTINGS["level_2_secondary_travel_percent"],
+                minimum=1,
+                maximum=100,
+                step=1,
+            ),
+            ConfigField(
+                key="level_3_primary_travel_percent",
+                kind="int",
+                label="三级主要表情轴行程（%）",
+                description="主要表情轴从 neutral 向当前情绪语义端点移动的比例。",
+                default=DEFAULT_EXPRESSION_INTENSITY_SETTINGS["level_3_primary_travel_percent"],
+                minimum=1,
+                maximum=100,
+                step=1,
+            ),
+            ConfigField(
+                key="level_3_secondary_travel_percent",
+                kind="int",
+                label="三级配合轴行程（%）",
+                description="配合表情轴从 neutral 向当前情绪语义端点移动的比例。",
+                default=DEFAULT_EXPRESSION_INTENSITY_SETTINGS["level_3_secondary_travel_percent"],
+                minimum=1,
+                maximum=100,
+                step=1,
             ),
         ),
     ),
@@ -1148,6 +1249,17 @@ def _normalize_cross_field(
         raise ConfigValidationError(
             "passive_behavior_provider_required",
             "passive_behavior.provider_id",
+        )
+    expression_intensity = normalized.get("expression_intensity")
+    if expression_intensity and not (
+        expression_intensity["neutral_max_score"]
+        < expression_intensity["level_1_max_score"]
+        < expression_intensity["level_2_max_score"]
+        < 10
+    ):
+        raise ConfigValidationError(
+            "expression_intensity_thresholds_invalid",
+            "expression_intensity.level_2_max_score",
         )
 
 
