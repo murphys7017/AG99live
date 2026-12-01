@@ -29,14 +29,8 @@ SYSTEM_PROMPT = (
     "negative_semantics and positive_semantics. Output concrete axis_values, omit axes that do "
     "not contribute, and put multiple coordinated axes in the same step when they begin together. "
     "Keep steps sparse: write only axes that start or change in that step. "
-    "Prioritize coordinated facial expression axes. When the capability has matching axes, "
-    "a smile should combine both smiling-eye axes with mouth shape or corners and brow shape, "
-    "surprise should combine eye opening with brow shape and gaze, and doubt, sadness, anger, "
-    "or blinking should use the corresponding facial combination. A gaze-only change is suitable "
-    "for looking somewhere. Add head, body, or shoulder axes when the dialogue or action intent "
-    "calls for posture, emphasis, weight shift, or a readable stage performance. "
-    "Choose the available axes by semantic group and compose them directly for this turn; "
-    "do not invent unavailable axes or extra linkage fields. "
+    "Choose only the supplied axes and compose them for this turn; do not invent unavailable axes "
+    "or extra linkage fields. "
     + EXPRESSION_INTENSITY_GUIDANCE
     + " Do not output motion_guidance, neurobrain_state, intent_tags, resource IDs, schema metadata, or any other field."
 )
@@ -58,6 +52,13 @@ def build_trained_expression_prompts(
     speech: str,
     intent: Mapping[str, Any] | None,
 ) -> tuple[str, str]:
+    semantic_groups = sorted(
+        {
+            str(axis.get("semantic_group") or "").strip()
+            for axis in axes
+            if str(axis.get("semantic_group") or "").strip()
+        }
+    )
     capability = {
         "axis_value_format": "axis_values",
         "axes": [
@@ -65,9 +66,9 @@ def build_trained_expression_prompts(
             for axis in sorted(axes, key=lambda axis: axis["id"])
         ],
         "composition_guidance": (
-            "面部表情优先由可用的 eye、brow、mouth 轴共同表达；"
-            "头部、gaze、body、shoulder 轴用于视线、姿态、重心和舞台强调。"
+            "只从当前列出的能力轴中选择。"
             "同一时刻开始的轴放在同一个 motion_steps 项的 axis_values 中。"
+            f"当前可用分组：{', '.join(semantic_groups) if semantic_groups else '未标注'}。"
         ),
     }
     intent = intent or {}

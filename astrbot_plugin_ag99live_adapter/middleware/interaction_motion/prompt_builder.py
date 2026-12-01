@@ -107,12 +107,18 @@ def _build_motion_decision_contract_text(capability_payload: dict[str, Any]) -> 
         f"{axis_shape_text}"
         f"{axis_instruction}"
         "只输出本轮直接需要控制的轴；关系图可派生的跟随轴不要为了凑完整而重复输出。"
-        "优先选择能表达姿态方向、视线焦点和身体重心的关键轴，再用少量表情轴补充情绪细节。"
-        "面部表达可以把 eye、brow、mouth 轴组合在同一步；肩部或身体表达可以把 shoulder、body、head 轴组合，"
-        "让主轴表达方向，让辅助轴提供表情、姿态或重心的可见强化。"
-        "优先使用已列出的 control_role=primary 且 semantic_group 属于 head、body、gaze 的轴表达姿态骨架；"
-        "视线和表情细节使用对应的辅助轴。数值必须落在每个轴自己的 value_range 内："
-        "强烈表达取靠近区间端点的值，克制表达取靠近中性附近的值，短时夸张才取到端点。"
+        "先判断本轮台词的情绪和语气，再决定姿态。对有明确情绪的台词，面部是第一表现层："
+        "当存在两个及以上互补的可用面部轴时，优先组合至少两个，让它们在同一步形成可见表情；"
+        "只有单纯看向某处时才使用 gaze-only。不要因为某个面部轴是 hint 就忽略它，control_role 只说明控制层级，"
+        "不代表该轴比面部轴更值得优先使用。"
+        "肩部或身体表达可以把 shoulder、body、head 轴组合，让主轴表达方向，辅助轴提供姿态、重心或舞台强化。"
+        "头部、身体和视线用于补充表演，不要用转头或摆身体替代表情。"
+        "数值必须落在每个轴自己的 value_range 内。行程是从该轴 neutral 到对应语义端点的比例。"
+        "按 expression_intensity.level 决定表情行程：level 0 自然中性或轻微变化；"
+        "level 1、2、3 的主要轴分别移动 35%、65%、90%，配合轴分别移动 25%、45%、65%，"
+        "并与主要轴在同一步进入。"
+        "强烈表达可以接近端点，平静台词才使用 neutral 附近的小幅变化。"
+        "左右轻摆可以按台词和姿态作为补充，自然省略即可。"
         "示例只展示结构和数值，不要照抄示例内容或把示例的动作形状当作本轮必须复用的模板。"
     )
 
@@ -166,9 +172,11 @@ def _build_motion_capability_prompt_payload(
                 }
             )
             result["composition_guidance"] = (
-                "按可用语义分组组合参数。面部表情通常组合 eye、brow、mouth；"
-                "姿态和舞台强调通常组合 head、gaze、body、shoulder 中实际存在的轴。"
-                "主轴表达方向，辅助轴增强可见度，同一阶段开始的参数放在同一个 axis_values 对象中。"
+                "先按台词情绪选择面部表现，再按需要补充姿态。"
+                "有明确情绪且存在两个及以上互补的可用面部轴时，优先组合至少两个；"
+                "只有单纯看向某处时才使用 gaze-only。姿态和舞台强调再组合 head、gaze、body、shoulder 中实际存在的轴。"
+                "control_role 只表示控制层级，不表示面部 hint 轴可以省略。"
+                "主要轴表达方向，辅助轴增强可见度，同一阶段开始的参数放在同一个 axis_values 对象中。"
                 f"当前可用分组：{', '.join(groups) if groups else '未标注'}。"
             )
 

@@ -51,7 +51,7 @@ def test_motion_prompts_include_intensity_and_optional_sway_guidance(
         "astrbot_plugin_ag99live_adapter.middleware.interaction_motion.independent"
     )
     tendency = {"Joy": 4}
-    _, trained_prompt = build_trained_expression_prompts(
+    trained_system_prompt, trained_prompt = build_trained_expression_prompts(
         axes=[],
         user="你好",
         speech="我今天很开心。",
@@ -75,3 +75,7 @@ def test_motion_prompts_include_intensity_and_optional_sway_guidance(
     }
     assert "左右轻摆可在适合台词和姿态时" in system_prompt
     assert "自然省略即可" in system_prompt
+    assert "主要表情轴使用 35% 行程" in trained_system_prompt
+    assert "level 2 分别使用 65% 和 45%" in trained_system_prompt
+    assert "level 3 分别使用 90% 和 65%" in trained_system_prompt
+    assert "左右轻摆可在适合台词和姿态时" in trained_system_prompt

@@ -23,8 +23,29 @@ _DESCRIPTIONS = {
     "Controls left-right mouth offset for asymmetric expressions.": "嘴形向哪一侧偏",
     "Controls brow raise-vs-frown bias.": "眉毛扬起或皱起的姿态",
     "Controls smiling-versus-tense brow form, not brow height.": "两侧眉形的紧张或舒展",
+    "Controls Mk6 eyebrow form through ParamBrowForm, separately from brow height.": (
+        "通过 Mk6 的 ParamBrowForm 控制两侧眉形，不控制眉毛高度"
+    ),
     "Controls the one-sided left brow down shape.": "左眉单侧下压",
     "Controls the one-sided right brow down shape.": "右眉单侧下压",
+    "Controls lowering of the left brow through Mk6's one-sided BrowL Down parameter. Its neutral position is relaxed, and it cannot raise the brow above neutral.": (
+        "通过 Mk6 单向 BrowL Down 参数控制左眉下压。中性位置为放松状态，此轴只能下压眉毛，不能将眉毛抬高到中性位以上"
+    ),
+    "Controls lowering of the right brow through Mk6's one-sided BrowR Down parameter. Its neutral position is relaxed, and it cannot raise the brow above neutral.": (
+        "通过 Mk6 单向 BrowR Down 参数控制右眉下压。中性位置为放松状态，此轴只能下压眉毛，不能将眉毛抬高到中性位以上"
+    ),
+}
+
+_USAGE_NOTES = {
+    "Bound directly to Mk6 ParamBrowForm. Use as a secondary brow-shape hint; brow height is controlled by the separate BrowL Down and BrowR Down parameters.": (
+        "直接绑定 Mk6 的 ParamBrowForm，用于补充眉形；眉毛下压由 BrowL Down 和 BrowR Down 分别控制。"
+    ),
+    "This parameter only lowers the brow. Neutral maps to 0, and negative axis levels increase BrowL Down toward 1; positive levels remain at neutral.": (
+        "此轴只会下压左眉。中性状态映射为 BrowL Down=0；沿 negative_semantics 方向会逐渐增加 BrowL Down，positive_semantics 方向保持中性。"
+    ),
+    "This parameter only lowers the brow. Neutral maps to 0, and negative axis levels increase BrowR Down toward 1; positive levels remain at neutral.": (
+        "此轴只会下压右眉。中性状态映射为 BrowR Down=0；沿 negative_semantics 方向会逐渐增加 BrowR Down，positive_semantics 方向保持中性。"
+    ),
 }
 
 _DIRECTIONS = {
@@ -64,6 +85,8 @@ _DIRECTIONS = {
     ("relax left brow down control",): "松开左眉的下压",
     ("lower right brow", "tense right brow down"): "右眉向下压",
     ("relax right brow down control",): "松开右眉的下压",
+    ("keep the left brow at its relaxed neutral position",): "保持左眉在自然放松位置",
+    ("keep the right brow at its relaxed neutral position",): "保持右眉在自然放松位置",
 }
 
 
@@ -84,6 +107,9 @@ def describe_expression_axis(axis: Mapping[str, Any]) -> dict[str, Any]:
     description = axis.get("description") or axis.get("label")
     if description:
         row["description"] = _DESCRIPTIONS.get(description, description)
+    usage_notes = row.get("usage_notes")
+    if usage_notes:
+        row["usage_notes"] = _USAGE_NOTES.get(usage_notes, usage_notes)
     for key in ("negative_semantics", "positive_semantics"):
         if key in axis:
             phrases = axis[key]

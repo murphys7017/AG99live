@@ -1,5 +1,8 @@
 # AI Operating Guide
 
+For Live2D model Profile authoring and motion-generation Prompt changes, follow
+[the action generation and Profile guide](action-generation-guide.md).
+
 ## Fast Path
 
 For low-risk local work: inspect relevant files, make the smallest correct change, review the real call path, run only essential static checks or basic boundary input/output smoke checks, and report runtime evidence gaps.

@@ -14,7 +14,7 @@
       ]
     },
     "brow_bias": {
-      "description": "Controls smiling-versus-tense brow form, not brow height.",
+      "description": "Controls Mk6 eyebrow form through ParamBrowForm, separately from brow height.",
       "positive_semantics": [
         "soften brow form",
         "smiling brow shape"
@@ -23,7 +23,7 @@
         "tense brow form",
         "frowning brow shape"
       ],
-      "usage_notes": "Mk6 VTube Studio maps MouthSmile to ParamBrowForm; use this as a brow-shape hint, not a brow-height control."
+      "usage_notes": "Bound directly to Mk6 ParamBrowForm. Use as a secondary brow-shape hint; brow height is controlled by the separate BrowL Down and BrowR Down parameters."
     },
     "eye_open_left": {
       "neutral": 50.0,
@@ -86,15 +86,15 @@
       ]
     },
     "brow_left_detail": {
-      "description": "Controls the one-sided left brow down shape.",
+      "description": "Controls lowering of the left brow through Mk6's one-sided BrowL Down parameter. Its neutral position is relaxed, and it cannot raise the brow above neutral.",
       "positive_semantics": [
-        "relax left brow down control"
+        "keep the left brow at its relaxed neutral position"
       ],
       "negative_semantics": [
         "lower left brow",
         "tense left brow down"
       ],
-      "usage_notes": "BrowL Down is one-sided: neutral is no down effect; negative levels lower the brow.",
+      "usage_notes": "This parameter only lowers the brow. Neutral maps to 0, and negative axis levels increase BrowL Down toward 1; positive levels remain at neutral.",
       "neutral": 100.0,
       "invert": true,
       "output_range": [
@@ -115,15 +115,15 @@
       ]
     },
     "brow_right_detail": {
-      "description": "Controls the one-sided right brow down shape.",
+      "description": "Controls lowering of the right brow through Mk6's one-sided BrowR Down parameter. Its neutral position is relaxed, and it cannot raise the brow above neutral.",
       "positive_semantics": [
-        "relax right brow down control"
+        "keep the right brow at its relaxed neutral position"
       ],
       "negative_semantics": [
         "lower right brow",
         "tense right brow down"
       ],
-      "usage_notes": "BrowR Down is one-sided: neutral is no down effect; negative levels lower the brow.",
+      "usage_notes": "This parameter only lowers the brow. Neutral maps to 0, and negative axis levels increase BrowR Down toward 1; positive levels remain at neutral.",
       "neutral": 100.0,
       "invert": true,
       "output_range": [
