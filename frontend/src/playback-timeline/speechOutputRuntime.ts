@@ -34,6 +34,7 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
   let preparedRevision = -1;
   let routeRevision = 0;
   let outputWarmed = false;
+  let speechBus: GainNode | null = null;
   let keepAliveSource: OscillatorNode | null = null;
   let keepAliveGain: GainNode | null = null;
   let disposed = false;
@@ -56,6 +57,7 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
     context.removeEventListener("statechange", onContextStateChange);
     context.removeEventListener("sinkchange", onRouteChange);
     audioContext = null;
+    speechBus = null;
     keepAliveSource = null;
     keepAliveGain = null;
     preparedRevision = -1;
@@ -113,6 +115,10 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
     // mediaDevices.devicechange also fires for microphone changes. Only the
     // AudioContext sink event belongs to the speech output route.
     audioContext.addEventListener("sinkchange", onRouteChange);
+    // Build the long-lived output path as soon as the renderer starts. The
+    // first speech segment must never be responsible for creating or waking
+    // the output graph.
+    ensureOutputKeepAlive(audioContext);
     return audioContext;
   }
 
@@ -129,7 +135,7 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
       samples[i] = Math.sin(2 * Math.PI * 50 * i / context.sampleRate) * SPEECH_OUTPUT_WAKE_GAIN;
     }
     source.buffer = buffer;
-    source.connect(context.destination);
+    source.connect(ensureSpeechBus(context));
 
     return new Promise<void>((resolve, reject) => {
       const startTime = context.currentTime;
@@ -179,10 +185,19 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
     source.frequency.value = SPEECH_OUTPUT_KEEPALIVE_FREQUENCY_HZ;
     gain.gain.value = SPEECH_OUTPUT_WAKE_GAIN;
     source.connect(gain);
-    gain.connect(context.destination);
+    gain.connect(ensureSpeechBus(context));
     source.start();
     keepAliveSource = source;
     keepAliveGain = gain;
+  }
+
+  function ensureSpeechBus(context: AudioContext): GainNode {
+    if (speechBus) return speechBus;
+    const bus = context.createGain();
+    bus.gain.value = 1;
+    bus.connect(context.destination);
+    speechBus = bus;
+    return bus;
   }
 
   async function prepareOutput(context: AudioContext, turnId?: string): Promise<void> {
@@ -253,7 +268,7 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
     outputGain.gain.value = 1;
     source.connect(outputGain);
     outputGain.connect(analyser);
-    analyser.connect(context.destination);
+    analyser.connect(ensureSpeechBus(context));
 
     let sessionDisposed = false;
     let outputStarted = false;
@@ -352,8 +367,10 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
         }
         keepAliveSource?.disconnect();
         keepAliveGain?.disconnect();
+        speechBus?.disconnect();
         keepAliveSource = null;
         keepAliveGain = null;
+        speechBus = null;
         await context.close();
       }
     },
