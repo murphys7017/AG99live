@@ -178,6 +178,8 @@ export class ActiveParameterRuntime {
     model: CubismModel | null;
     directPlan: ActiveDirectParameterFrameState | null;
     deltaTimeSeconds: number;
+    speechRemainingMs?: number | null;
+    externalContributions?: readonly ParameterContribution[];
     lipSyncEnabled: boolean;
     posture?: SpeechAudioFrame["posture"];
     lipSyncActive: boolean;
@@ -209,8 +211,9 @@ export class ActiveParameterRuntime {
         owner: "speech_posture",
         source: binding.axisId,
         priority: PARAMETER_MIX_PRIORITY.speechPosture,
-        value: binding.neutralValue + (endpoint - binding.neutralValue) * Math.abs(ratio),
+        value: (endpoint - binding.neutralValue) * Math.abs(ratio),
         weight: binding.weight * posture.strength,
+        operation: "offset",
         presentation: { node: binding.presentation, elapsedMs, timing: null },
       };
     }) : [];

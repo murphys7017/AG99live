@@ -20,6 +20,12 @@ export class ExpressionParameterValue {
   overwriteValue: number; // 上書き値
 }
 
+export interface ExpressionParameterUpdate {
+  parameterId: CubismIdHandle;
+  value: number;
+  weight: number;
+}
+
 /**
  * @brief 表情モーションの管理
  *
@@ -131,6 +137,21 @@ export class CubismExpressionMotionManager extends CubismMotionQueueManager {
    * @retval  false   更新されていない
    */
   public updateMotion(model: CubismModel, deltaTimeSeconds: number): boolean {
+    const result = this.updateMotionParameters(model, deltaTimeSeconds);
+    for (const parameter of result.parameters) {
+      model.setParameterValueById(
+        parameter.parameterId,
+        parameter.value,
+        parameter.weight,
+      );
+    }
+    return result.updated;
+  }
+
+  public updateMotionParameters(
+    model: CubismModel,
+    deltaTimeSeconds: number,
+  ): { updated: boolean; parameters: ExpressionParameterUpdate[] } {
     this._userTimeSeconds += deltaTimeSeconds;
     let updated = false;
     const motions = this.getCubismMotionQueueEntries();
@@ -267,16 +288,16 @@ export class CubismExpressionMotionManager extends CubismMotionQueueManager {
       expressionWeight = 1.0;
     }
 
-    // モデルに各値を適用
+    const parameters: ExpressionParameterUpdate[] = [];
     for (let i = 0; i < this._expressionParameterValues.getSize(); ++i) {
       const expressionParameterValue = this._expressionParameterValues.at(i);
-      model.setParameterValueById(
-        expressionParameterValue.parameterId,
-        (expressionParameterValue.overwriteValue +
-          expressionParameterValue.additiveValue) *
-          expressionParameterValue.multiplyValue,
-        expressionWeight
-      );
+      parameters.push({
+        parameterId: expressionParameterValue.parameterId,
+        value: (expressionParameterValue.overwriteValue
+          + expressionParameterValue.additiveValue)
+          * expressionParameterValue.multiplyValue,
+        weight: expressionWeight,
+      });
 
       expressionParameterValue.additiveValue =
         CubismExpressionMotion.DefaultAdditiveValue;
@@ -284,7 +305,7 @@ export class CubismExpressionMotionManager extends CubismMotionQueueManager {
         CubismExpressionMotion.DefaultMultiplyValue;
     }
 
-    return updated;
+    return { updated, parameters };
   }
 
   private _expressionParameterValues: csmVector<ExpressionParameterValue>; ///< モデルに適用する各パラメータの値

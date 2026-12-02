@@ -891,7 +891,10 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
         model: selectedModel,
         source: "manual_preview",
         settings: dependencies.getSettings(),
-        samplingIdentity: { turnId: "", messageId: requestId.trim() },
+        samplingIdentity: {
+          turnId: `manual-preview:${requestId.trim()}`,
+          messageId: requestId.trim(),
+        },
       },
     );
     state.lastCompileReason = result.reason;

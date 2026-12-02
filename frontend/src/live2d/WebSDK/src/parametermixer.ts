@@ -17,10 +17,15 @@ export const PARAMETER_MIX_PRIORITY = {
   ambientModelPassive: 32,
   preAction: 35,
   idleMotion: 20,
-  speechPosture: 45,
-  interactionSway: 50,
+  expression: 50,
+  drag: 60,
+  speechGaze: 70,
+  breath: 80,
+  speechPosture: 110,
+  interactionSway: 105,
   interactionGaze: 60,
   directPlan: 100,
+  automaticBlink: 180,
   lipSync: 200,
 } as const;
 
@@ -39,7 +44,19 @@ export function resolveIdlePlanPriority(source: string): number {
   }
 }
 
-export type ParameterContributionOwner = "idle_motion" | "speech_posture" | "interaction_sway" | "interaction_gaze" | "direct_plan" | "pose_release" | "lip_sync";
+export type ParameterContributionOwner =
+  | "idle_motion"
+  | "speech_posture"
+  | "interaction_sway"
+  | "interaction_gaze"
+  | "direct_plan"
+  | "pose_release"
+  | "lip_sync"
+  | "drag"
+  | "speech_gaze"
+  | "automatic_blink"
+  | "expression"
+  | "breath";
 export type ParameterFrameOwner = ParameterContributionOwner | "mixed";
 
 export interface DirectSemanticParameterBinding {
@@ -131,6 +148,7 @@ export interface ParameterContribution {
   value: number;
   weight: number;
   priority: number;
+  operation?: "blend" | "offset" | "multiply";
   presentation?: {
     node: ParameterPresentationNode;
     elapsedMs: number;
@@ -213,6 +231,7 @@ const EMPTY_PARAMETER_BASE_SNAPSHOTS: ReadonlyMap<number, ParameterBaseSnapshot>
 export interface ActiveParameterFrameInput {
   idlePlans?: readonly ActiveIdlePlan[];
   speechRemainingMs?: number | null;
+  externalContributions?: readonly ParameterContribution[];
   speechPosture?: readonly ParameterContribution[];
   model: CubismModel | null;
   directPlan: ActiveDirectParameterFrameState | null;
@@ -285,6 +304,7 @@ export class ActiveParameterMixer {
     if (
       input.directPlan === null
       && idleStates.length === 0
+      && !input.externalContributions?.length
       && input.interactionSway === null
       && input.interactionGaze === null
       && !input.speechPosture?.length
@@ -380,14 +400,21 @@ export class ActiveParameterMixer {
         ? smoothstep((frame.elapsedMs - claimedAt - 160) / 280)
         : smoothstep((frame.elapsedMs - claimedAt) / 240);
       const weight = remaining == null ? attack : attack * smoothstep(remaining / 320);
-      if (weight > 0) speechPosture.push({ ...contribution, weight: contribution.weight * weight });
+      if (weight > 0) {
+        speechPosture.push({
+          ...contribution,
+          weight: contribution.weight * weight,
+        });
+      }
     }
+
     const contributions = this.frameContributions;
     contributions.length = 0;
     for (const { collection } of idlePlanCollections) {
       contributions.push(...collection.contributions);
     }
     contributions.push(
+      ...(input.externalContributions ?? []),
       ...speechPosture,
       ...interactionSway.contributions,
       ...interactionGaze.contributions,
@@ -803,11 +830,13 @@ export class ActiveParameterMixer {
         parameterIndex: binding.parameterIndex,
         owner: "interaction_sway",
         source: `interaction_sway:${binding.axisId}`,
-        value: sway.targetRatio >= 0
+        value: (sway.targetRatio >= 0
           ? interpolate(binding.neutralValue, binding.positiveValue, sway.targetRatio)
-          : interpolate(binding.neutralValue, binding.negativeValue, -sway.targetRatio),
+          : interpolate(binding.neutralValue, binding.negativeValue, -sway.targetRatio))
+          - binding.neutralValue,
         weight: binding.weight * attackWeight,
         priority: PARAMETER_MIX_PRIORITY.interactionSway,
+        operation: "offset",
         presentation: {
           node: binding.presentation,
           elapsedMs: sway.elapsedMs,
@@ -1061,6 +1090,14 @@ function validateContribution(
   if (!Number.isFinite(contribution.priority)) {
     return `parameter_mixer_invalid_priority:${contribution.parameterIdRaw}:${contribution.source}`;
   }
+  if (
+    contribution.operation !== undefined
+    && contribution.operation !== "blend"
+    && contribution.operation !== "offset"
+    && contribution.operation !== "multiply"
+  ) {
+    return `parameter_mixer_invalid_operation:${contribution.parameterIdRaw}:${contribution.source}`;
+  }
   if (contribution.weight < 0 || contribution.weight > 1) {
     return `parameter_mixer_invalid_weight:${contribution.parameterIdRaw}:${contribution.source}`;
   }
@@ -1076,13 +1113,25 @@ function isParameterContributionOwner(
     || owner === "interaction_sway"
     || owner === "interaction_gaze"
     || owner === "direct_plan"
-    || owner === "lip_sync";
+    || owner === "lip_sync"
+    || owner === "drag"
+    || owner === "speech_gaze"
+    || owner === "automatic_blink"
+    || owner === "expression"
+    || owner === "breath";
 }
 
 function resolveContributionValue(
   currentValue: number,
   contribution: ParameterContribution,
 ): number {
+  if (contribution.operation === "offset") {
+    return currentValue + contribution.value * contribution.weight;
+  }
+  if (contribution.operation === "multiply") {
+    const factor = 1 + (contribution.value - 1) * contribution.weight;
+    return currentValue * factor;
+  }
   return currentValue * (1 - contribution.weight)
     + contribution.value * contribution.weight;
 }

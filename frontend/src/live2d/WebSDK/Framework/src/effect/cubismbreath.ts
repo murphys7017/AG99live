@@ -54,19 +54,32 @@ export class CubismBreath {
    * @param deltaTimeSeconds デルタ時間[秒]
    */
   public updateParameters(model: CubismModel, deltaTimeSeconds: number): void {
+    for (const parameter of this.updateParameterValues(deltaTimeSeconds)) {
+      model.addParameterValueById(
+        parameter.parameterId,
+        parameter.value,
+        parameter.weight,
+      );
+    }
+  }
+
+  public updateParameterValues(
+    deltaTimeSeconds: number,
+  ): BreathParameterUpdate[] {
     this._currentTime += deltaTimeSeconds;
 
     const t: number = this._currentTime * 2.0 * 3.14159;
+    const updates: BreathParameterUpdate[] = [];
 
     for (let i = 0; i < this._breathParameters.getSize(); ++i) {
       const data: BreathParameterData = this._breathParameters.at(i);
-
-      model.addParameterValueById(
-        data.parameterId,
-        data.offset + data.peak * Math.sin(t / data.cycle),
-        data.weight
-      );
+      updates.push({
+        parameterId: data.parameterId,
+        value: data.offset + data.peak * Math.sin(t / data.cycle),
+        weight: data.weight,
+      });
     }
+    return updates;
   }
 
   /**
@@ -111,6 +124,12 @@ export class BreathParameterData {
   peak: number; // 呼吸を正弦波としたときの、波の高さ
   cycle: number; // 呼吸を正弦波としたときの、波の周期
   weight: number; // パラメータへの重み
+}
+
+export interface BreathParameterUpdate {
+  parameterId: CubismIdHandle;
+  value: number;
+  weight: number;
 }
 
 // Namespace definition for compatibility.

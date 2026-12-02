@@ -54,10 +54,12 @@ import {
   type DirectParameterPlanTerminalStatus,
 } from "./directparameterplan";
 import {
+  PARAMETER_MIX_PRIORITY,
   type ActiveDirectParameterFrameState,
   type ActiveInteractionGazeState,
   type ActiveInteractionSwayState,
   type DirectSemanticParameterBinding,
+  type ParameterContribution,
 } from "./parametermixer";
 import type {
   GazeTarget, InteractionGazeInput, InteractionSwayInput, MotionResourceLifecycleCallbacks,
@@ -131,10 +133,10 @@ export class LAppModel extends CubismUserModel {
   private readonly _loadGeneration = getLive2DModelLoadState().generation;
   private _released = false;
   private readonly blinkParameters = new Set<string>();
-  private readonly blinkParameterIndices = new Set<number>();
-  private readonly poseBeforeBlink = new Map<number, number>();
+  private readonly blinkParametersByIndex = new Map<number, string>();
   private readonly gazeParameters = new Set(["ParamEyeBallX", "ParamEyeBallY"]);
   private readonly resourceParameters = new WeakMap<ACubismMotion, Set<string>>();
+  private readonly frameParameterContributions: ParameterContribution[] = [];
   private readonly speechGaze = new SpeechGaze();
   private _activeMotionResourceStop: ((reason: string) => void) | null = null;
   private _activeMotionResourceHandle = InvalidMotionQueueEntryHandleValue;
@@ -465,9 +467,12 @@ export class LAppModel extends CubismUserModel {
         this._eyeBlink.setParameterIds(this._eyeBlinkIds);
         for (let i = 0; i < this._eyeBlinkIds.getSize(); i++) {
           const id = this._eyeBlinkIds.at(i);
-          this.blinkParameters.add(id.getString().s);
-          const index = this._model.getParameterIndex(id);
-          if (this.isParameterIndexWritable(index)) this.blinkParameterIndices.add(index);
+          const parameterIdRaw = id.getString().s;
+          const parameterIndex = this._model.getParameterIndex(id);
+          this.blinkParameters.add(parameterIdRaw);
+          if (this.isParameterIndexWritable(parameterIndex)) {
+            this.blinkParametersByIndex.set(parameterIndex, parameterIdRaw);
+          }
         }
       }
       this._state = LoadStep.SetupLipSyncIds;
@@ -727,28 +732,84 @@ export class LAppModel extends CubismUserModel {
     this._model.saveParameters(); // 状態を保存
     //--------------------------------------------------------------------------
 
+    const frameContributions = this.frameParameterContributions;
+    frameContributions.length = 0;
     if (this._expressionManager != null) {
-      this._expressionManager.updateMotion(this._model, deltaTimeSeconds); // 表情でパラメータ更新（相対変化）
+      const expressionFrame = this._expressionManager.updateMotionParameters(
+        this._model,
+        deltaTimeSeconds,
+      );
+      for (const expression of expressionFrame.parameters) {
+        if (expression.weight <= 0) continue;
+        const parameterIdRaw = expression.parameterId.getString().s;
+        const parameterIndex = this._model.getParameterIndex(expression.parameterId);
+        if (!this.isParameterIndexWritable(parameterIndex)) continue;
+        frameContributions.push({
+          parameterIdRaw,
+          parameterIndex,
+          owner: "expression",
+          source: "cubism_expression",
+          value: expression.value,
+          weight: expression.weight,
+          priority: PARAMETER_MIX_PRIORITY.expression,
+        });
+      }
     }
 
     // ドラッグによる変化
     // ドラッグによる顔の向きの調整
-    this.addNormalizedParameterValue(this._idParamAngleX, this._dragX);
-    this.addNormalizedParameterValue(this._idParamAngleY, this._dragY);
-    this.addNormalizedParameterValue(
+    this.appendNormalizedParameterContribution(
+      frameContributions,
+      this._idParamAngleX,
+      this._dragX,
+      "drag",
+      "drag:angle_x",
+      PARAMETER_MIX_PRIORITY.drag,
+    );
+    this.appendNormalizedParameterContribution(
+      frameContributions,
+      this._idParamAngleY,
+      this._dragY,
+      "drag",
+      "drag:angle_y",
+      PARAMETER_MIX_PRIORITY.drag,
+    );
+    this.appendNormalizedParameterContribution(
+      frameContributions,
       this._idParamAngleZ,
       this._dragX * this._dragY * -1,
+      "drag",
+      "drag:angle_z",
+      PARAMETER_MIX_PRIORITY.drag,
     );
 
     // ドラッグによる体の向きの調整
-    this.addNormalizedParameterValue(
+    this.appendNormalizedParameterContribution(
+      frameContributions,
       this._idParamBodyAngleX,
       this._dragX,
+      "drag",
+      "drag:body_angle_x",
+      PARAMETER_MIX_PRIORITY.drag,
     );
 
     // ドラッグによる目の向きの調整
-    this.addNormalizedParameterValue(this._idParamEyeBallX, this._dragX);
-    this.addNormalizedParameterValue(this._idParamEyeBallY, this._dragY);
+    this.appendNormalizedParameterContribution(
+      frameContributions,
+      this._idParamEyeBallX,
+      this._dragX,
+      "drag",
+      "drag:eye_ball_x",
+      PARAMETER_MIX_PRIORITY.drag,
+    );
+    this.appendNormalizedParameterContribution(
+      frameContributions,
+      this._idParamEyeBallY,
+      this._dragY,
+      "drag",
+      "drag:eye_ball_y",
+      PARAMETER_MIX_PRIORITY.drag,
+    );
 
     const allowGlance = ambientMotionEnabled
       && Math.abs(this._dragX) + Math.abs(this._dragY) < 0.001
@@ -756,13 +817,60 @@ export class LAppModel extends CubismUserModel {
       && !this.eyesOwned(this.gazeParameters);
     this.speechGaze.advance(deltaTimeSeconds, allowGlance, audioSignals.sourceActive, audioSignals.voiced);
     if (this.speechGaze.x || this.speechGaze.y) {
-      this.addNormalizedParameterValue(this._idParamEyeBallX, this.speechGaze.x);
-      this.addNormalizedParameterValue(this._idParamEyeBallY, this.speechGaze.y);
+      this.appendNormalizedParameterContribution(
+        frameContributions,
+        this._idParamEyeBallX,
+        this.speechGaze.x,
+        "speech_gaze",
+        "speech_gaze:eye_ball_x",
+        PARAMETER_MIX_PRIORITY.speechGaze,
+      );
+      this.appendNormalizedParameterContribution(
+        frameContributions,
+        this._idParamEyeBallY,
+        this.speechGaze.y,
+        "speech_gaze",
+        "speech_gaze:eye_ball_y",
+        PARAMETER_MIX_PRIORITY.speechGaze,
+      );
     }
 
     // 呼吸など
     if (ambientMotionEnabled && this._breath != null) {
-      this._breath.updateParameters(this._model, deltaTimeSeconds);
+      for (const breath of this._breath.updateParameterValues(deltaTimeSeconds)) {
+        if (breath.weight <= 0) continue;
+        const parameterIdRaw = breath.parameterId.getString().s;
+        const parameterIndex = this._model.getParameterIndex(breath.parameterId);
+        if (!this.isParameterIndexWritable(parameterIndex)) continue;
+        frameContributions.push({
+          parameterIdRaw,
+          parameterIndex,
+          owner: "breath",
+          source: "cubism_breath",
+          value: breath.value,
+          weight: breath.weight,
+          priority: PARAMETER_MIX_PRIORITY.breath,
+          operation: "offset",
+        });
+      }
+    }
+    const eyeOpenness = this._eyeBlink?.advanceOpenness(
+      deltaTimeSeconds,
+      ambientMotionEnabled && !this.eyesOwned(this.blinkParameters),
+    ) ?? 1;
+    if (eyeOpenness < 1) {
+      for (const [parameterIndex, parameterIdRaw] of this.blinkParametersByIndex) {
+        frameContributions.push({
+          parameterIdRaw,
+          parameterIndex,
+          owner: "automatic_blink",
+          source: "automatic_blink",
+          value: eyeOpenness,
+          weight: 1,
+          priority: PARAMETER_MIX_PRIORITY.automaticBlink,
+          operation: "multiply",
+        });
+      }
     }
 
     // All AG99 active parameters are resolved once before Physics consumes them.
@@ -773,6 +881,7 @@ export class LAppModel extends CubismUserModel {
         model: this._model,
         directPlan: this._directParameterPlanState,
         deltaTimeSeconds,
+        externalContributions: frameContributions,
         lipSyncEnabled: this._lipsync === true,
         posture: this._motionManager.getCurrentPriority() > LAppDefine.PriorityIdle
           ? null : audioSignals.posture,
@@ -829,20 +938,6 @@ export class LAppModel extends CubismUserModel {
         this._activeParameterRuntime.disableLipSync(parameterMixerFailure.reason);
       } else if (parameterMixerFailure.owner === "mixed") {
         this._activeParameterRuntime.failActiveSource(parameterMixerFailure.reason);
-      }
-    }
-    // A new pose can defer the next blink, but an in-flight blink must finish.
-    this.poseBeforeBlink.clear();
-    if (this._eyeBlink) {
-      const openness = this._eyeBlink.advanceOpenness(
-        deltaTimeSeconds, ambientMotionEnabled && !this.eyesOwned(this.blinkParameters),
-      );
-      if (openness < 1) {
-        for (const index of this.blinkParameterIndices) {
-          const poseValue = this._model.getParameterValueByIndex(index);
-          this.poseBeforeBlink.set(index, poseValue);
-          this._model.setParameterValueByIndex(index, poseValue * openness);
-        }
       }
     }
     const simulationStartedAt = performance.now();
@@ -2054,8 +2149,7 @@ export class LAppModel extends CubismUserModel {
             value: Number(keyframe.target_value),
           }))
         : [];
-      // Anchor the ramp to the expression, even if a blink is currently closing it.
-      const initialValue = this.poseBeforeBlink.get(parameterIndex) ?? this._model.getParameterValueByIndex(parameterIndex);
+      const initialValue = this._model.getParameterValueByIndex(parameterIndex);
       if (keyframes.length >= 2 && keyframes[0].atMs === keyframes[1].atMs) {
         keyframes[0].value = initialValue;
       }
@@ -2451,9 +2545,13 @@ export class LAppModel extends CubismUserModel {
     return parameterIndex >= 0 && parameterIndex < this._model.getParameterCount();
   }
 
-  private addNormalizedParameterValue(
+  private appendNormalizedParameterContribution(
+    contributions: ParameterContribution[],
     parameterId: CubismIdHandle,
     normalizedValue: number,
+    owner: "drag" | "speech_gaze",
+    source: string,
+    priority: number,
   ): void {
     if (!this._model || !Number.isFinite(normalizedValue)) {
       return;
@@ -2469,7 +2567,17 @@ export class LAppModel extends CubismUserModel {
     const delta = clamped >= 0
       ? (maximum - defaultValue) * clamped
       : (defaultValue - minimum) * clamped;
-    this._model.addParameterValueById(parameterId, delta);
+    if (Math.abs(delta) < 0.000001) return;
+    contributions.push({
+      parameterIdRaw: parameterId.getString().s,
+      parameterIndex,
+      owner,
+      source,
+      value: delta,
+      weight: 1,
+      priority,
+      operation: "offset",
+    });
   }
 
   private resolveWritableParameterIndex(parameterName: string): number | null {
