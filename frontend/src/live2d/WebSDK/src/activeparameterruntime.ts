@@ -41,8 +41,8 @@ export interface ActiveParameterFrameResult {
 
 /**
  * Owns AG99's active parameter sources. Cubism lifecycle, Physics, and draw
- * remain in LAppModel; this runtime resolves multiple ambient plans and all
- * foreground sources into exactly one pre-Physics write.
+ * remain in LAppModel. It resolves ambient plans and foreground sources into
+ * the active frame workspace before Physics.
  */
 export class ActiveParameterRuntime {
   private readonly mixer = new ActiveParameterMixer();
@@ -172,6 +172,14 @@ export class ActiveParameterRuntime {
     includeLipSync: boolean,
   ) {
     return this.speechSignals.advanceFrame(deltaTimeSeconds, includeLipSync);
+  }
+
+  public commitFrame(model: CubismModel | null): ActiveParameterFrameFailure | null {
+    if (!model) {
+      return { owner: "mixed", reason: "parameter_mixer_model_unavailable" };
+    }
+    const reason = this.mixer.commitParameterFrame(model);
+    return reason ? { owner: "mixed", reason } : null;
   }
 
   public applyFrame(input: {

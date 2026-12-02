@@ -265,7 +265,8 @@ export type ActiveParameterFrameExecution =
 
 /**
  * Owns raw contribution collection, multi-source target synthesis, one response
- * pass, one frozen Cubism base snapshot, and the final pre-Physics parameter write.
+ * pass and one frozen Cubism base snapshot. It also owns the sole commit from
+ * the frame workspace into Cubism Core after all simulation stages complete.
  */
 export class ActiveParameterMixer {
   // Bindings are per audio attachment. A short tail can settle naturally
@@ -287,6 +288,7 @@ export class ActiveParameterMixer {
   private lastPresentations = new Map<number, {
     node: ParameterPresentationNode; elapsedMs: number;
   }>();
+  private committedValueBackup = new Float32Array(0);
 
   public reset(): void { this.lastPresentations.clear(); }
   public resolveActiveFrame(
@@ -556,6 +558,64 @@ export class ActiveParameterMixer {
       releasedIdlePlans,
       lipSyncContributionCount: lipSyncContributions.length,
     };
+  }
+
+  public commitParameterFrame(model: CubismModel): string | null {
+    let frameValues: Float32Array;
+    try {
+      frameValues = model.getParameterFrameValues();
+    } catch (error) {
+      return `parameter_mixer_frame_not_active:${error instanceof Error ? error.message : String(error)}`;
+    }
+
+    const parameterCount = model.getParameterCount();
+    const coreValues = model.getModel().parameters.values;
+    if (frameValues.length !== parameterCount || coreValues.length !== parameterCount) {
+      return "parameter_mixer_frame_size_mismatch";
+    }
+    if (this.committedValueBackup.length !== parameterCount) {
+      this.committedValueBackup = new Float32Array(parameterCount);
+    }
+    this.committedValueBackup.set(coreValues);
+
+    for (let index = 0; index < parameterCount; index += 1) {
+      const value = frameValues[index];
+      const minimumValue = model.getParameterMinimumValue(index);
+      const maximumValue = model.getParameterMaximumValue(index);
+      if (
+        !Number.isFinite(value)
+        || !Number.isFinite(minimumValue)
+        || !Number.isFinite(maximumValue)
+        || minimumValue > maximumValue
+      ) {
+        return `parameter_mixer_invalid_frame_value:${index}`;
+      }
+      frameValues[index] = clamp(value, minimumValue, maximumValue);
+    }
+
+    model.endParameterFrame();
+    try {
+      for (let index = 0; index < parameterCount; index += 1) {
+        model.setParameterValueByIndex(index, frameValues[index]);
+        if (Math.abs(model.getParameterValueByIndex(index) - frameValues[index]) > 0.001) {
+          throw new Error(`parameter_mixer_commit_mismatch:${index}`);
+        }
+      }
+    } catch (error) {
+      for (let index = 0; index < parameterCount; index += 1) {
+        try {
+          model.setParameterValueByIndex(index, this.committedValueBackup[index]);
+        } catch (restoreError) {
+          console.error("[ParameterMixer] Failed to restore a rejected frame commit.", {
+            parameterIndex: index,
+            error: restoreError,
+          });
+        }
+      }
+      return `parameter_mixer_frame_commit_failed:${error instanceof Error ? error.message : String(error)}`;
+    }
+
+    return null;
   }
 
   public resolveFrame(

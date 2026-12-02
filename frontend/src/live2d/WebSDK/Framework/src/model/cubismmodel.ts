@@ -138,14 +138,45 @@ export class CubismModel {
   public saveParameters(): void {
     const parameterCount: number = this._model.parameters.count;
     const savedParameterCount: number = this._savedParameters.getSize();
+    const parameterValues = this.getParameterValues();
 
     for (let i = 0; i < parameterCount; ++i) {
       if (i < savedParameterCount) {
-        this._savedParameters.set(i, this._parameterValues[i]);
+        this._savedParameters.set(i, parameterValues[i]);
       } else {
-        this._savedParameters.pushBack(this._parameterValues[i]);
+        this._savedParameters.pushBack(parameterValues[i]);
       }
     }
+  }
+
+  /**
+   * Start an isolated parameter frame. SDK effects can read and update this
+   * buffer while the Core model keeps the last committed pose.
+   */
+  public beginParameterFrame(): void {
+    if (this._parameterFrameValues !== null) {
+      throw new Error('cubism_parameter_frame_already_active');
+    }
+    if (this._parameterFrameValuesStorage.length !== this.getParameterCount()) {
+      this._parameterFrameValuesStorage = new Float32Array(this.getParameterCount());
+    }
+    this._parameterFrameValuesStorage.set(this._parameterValues);
+    this._parameterFrameValues = this._parameterFrameValuesStorage;
+  }
+
+  private getParameterValues(): Float32Array {
+    return this._parameterFrameValues ?? this._parameterValues;
+  }
+
+  public getParameterFrameValues(): Float32Array {
+    if (this._parameterFrameValues === null) {
+      throw new Error('cubism_parameter_frame_not_active');
+    }
+    return this._parameterFrameValues;
+  }
+
+  public endParameterFrame(): void {
+    this._parameterFrameValues = null;
   }
 
   /**
@@ -883,7 +914,7 @@ export class CubismModel {
       0 <= parameterIndex && parameterIndex < this.getParameterCount()
     );
 
-    return this._parameterValues[parameterIndex];
+    return this.getParameterValues()[parameterIndex];
   }
 
   /**
@@ -933,11 +964,12 @@ export class CubismModel {
       value = this._model.parameters.minimumValues[parameterIndex];
     }
 
-    this._parameterValues[parameterIndex] =
+    const parameterValues = this.getParameterValues();
+    parameterValues[parameterIndex] =
       weight == 1
         ? value
-        : (this._parameterValues[parameterIndex] =
-            this._parameterValues[parameterIndex] * (1 - weight) +
+        : (parameterValues[parameterIndex] =
+            parameterValues[parameterIndex] * (1 - weight) +
             value * weight);
   }
 
@@ -1382,13 +1414,14 @@ export class CubismModel {
   public loadParameters(): void {
     let parameterCount: number = this._model.parameters.count;
     const savedParameterCount: number = this._savedParameters.getSize();
+    const parameterValues = this.getParameterValues();
 
     if (parameterCount > savedParameterCount) {
       parameterCount = savedParameterCount;
     }
 
     for (let i = 0; i < parameterCount; ++i) {
-      this._parameterValues[i] = this._savedParameters.at(i);
+      parameterValues[i] = this._savedParameters.at(i);
     }
   }
 
@@ -1399,6 +1432,10 @@ export class CubismModel {
     CSM_ASSERT(this._model);
 
     this._parameterValues = this._model.parameters.values;
+    this._parameterFrameValues = null;
+    this._parameterFrameValuesStorage = new Float32Array(
+      this._model.parameters.count,
+    );
     this._partOpacities = this._model.parts.opacities;
     this._parameterMaximumValues = this._model.parameters.maximumValues;
     this._parameterMinimumValues = this._model.parameters.minimumValues;
@@ -1522,6 +1559,8 @@ export class CubismModel {
   public constructor(model: Live2DCubismCore.Model) {
     this._model = model;
     this._parameterValues = null;
+    this._parameterFrameValues = null;
+    this._parameterFrameValuesStorage = new Float32Array(0);
     this._parameterMaximumValues = null;
     this._parameterMinimumValues = null;
     this._partOpacities = null;
@@ -1552,6 +1591,8 @@ export class CubismModel {
    * デストラクタ相当の処理
    */
   public release(): void {
+    this._parameterFrameValues = null;
+    this._parameterFrameValuesStorage = new Float32Array(0);
     this._model.release();
     this._model = null;
   }
@@ -1575,6 +1616,8 @@ export class CubismModel {
   private _model: Live2DCubismCore.Model; // モデル
 
   private _parameterValues: Float32Array; // パラメータの値のリスト
+  private _parameterFrameValues: Float32Array | null;
+  private _parameterFrameValuesStorage: Float32Array;
   private _parameterMaximumValues: Float32Array; // パラメータの最大値のリスト
   private _parameterMinimumValues: Float32Array; // パラメータの最小値のリスト
 

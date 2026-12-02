@@ -277,7 +277,7 @@ export class CubismPhysics {
     let currentOutputs: CubismPhysicsOutput[];
     let currentParticles: CubismPhysicsParticle[];
 
-    const parameterValues: Float32Array = model.getModel().parameters.values;
+    const parameterValues: Float32Array = model.getParameterFrameValues();
     const parameterMaximumValues: Float32Array =
       model.getModel().parameters.maximumValues;
     const parameterMinimumValues: Float32Array =
@@ -484,7 +484,7 @@ export class CubismPhysics {
       return;
     }
 
-    const parameterValues: Float32Array = model.getModel().parameters.values;
+    const parameterValues: Float32Array = model.getParameterFrameValues();
     const parameterMaximumValues: Float32Array =
       model.getModel().parameters.maximumValues;
     const parameterMinimumValues: Float32Array =
@@ -692,7 +692,7 @@ export class CubismPhysics {
   public interpolate(model: CubismModel, weight: number): void {
     let currentOutputs: CubismPhysicsOutput[];
     let currentSetting: CubismPhysicsSubRig;
-    const parameterValues: Float32Array = model.getModel().parameters.values;
+    const parameterValues: Float32Array = model.getParameterFrameValues();
     const parameterMaximumValues: Float32Array =
       model.getModel().parameters.maximumValues;
     const parameterMinimumValues: Float32Array =

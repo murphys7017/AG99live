@@ -690,283 +690,306 @@ export class LAppModel extends CubismUserModel {
       this._lipsync === true,
     );
 
-    // モーションによるパラメータ更新の有無
-    let motionUpdated = false;
+    this.updateParameterFrame(
+      updateStartedAt,
+      deltaTimeSeconds,
+      ambientMotionEnabled,
+      audioSignals,
+    );
+  }
 
-    //--------------------------------------------------------------------------
-    // Read the preceding rendered pose before motion restores its base values.
-    this._activeParameterRuntime.observePresentedGaze(this._model);
-    this._model.loadParameters(); // 前回セーブされた状態をロード
-    if (this._motionManager.isFinished()) {
-      // モーションの再生がない場合、待機モーションの中からランダムで再生する
-      if (ambientMotionEnabled) {
-        this.startRandomMotion(
-          LAppDefine.MotionGroupIdle,
-          LAppDefine.PriorityIdle
+  private updateParameterFrame(
+    updateStartedAt: number,
+    deltaTimeSeconds: number,
+    ambientMotionEnabled: boolean,
+    audioSignals: ReturnType<ActiveParameterRuntime["advanceSpeechFrame"]>,
+  ): void {
+    this._model.beginParameterFrame();
+    try {
+      // モーションによるパラメータ更新の有無
+      let motionUpdated = false;
+
+      //--------------------------------------------------------------------------
+      // Read the preceding rendered pose before motion restores its base values.
+      this._activeParameterRuntime.observePresentedGaze(this._model);
+      this._model.loadParameters(); // 前回セーブされた状態をロード
+      if (this._motionManager.isFinished()) {
+        // モーションの再生がない場合、待機モーションの中からランダムで再生する
+        if (ambientMotionEnabled) {
+          this.startRandomMotion(
+            LAppDefine.MotionGroupIdle,
+            LAppDefine.PriorityIdle
+          );
+        }
+      } else {
+        const motionDeltaTimeSeconds = this.resolveMotionResourceDeltaTime(
+          deltaTimeSeconds,
         );
+        motionUpdated = this._motionManager.updateMotion(
+          this._model,
+          motionDeltaTimeSeconds
+        ); // モーションを更新
+        if (
+          this._activeMotionResourceHandle !== InvalidMotionQueueEntryHandleValue
+          && !this._activeMotionResourceFirstFrameLogged
+        ) {
+          this._activeMotionResourceFirstFrameLogged = true;
+          console.info("[LAppModel] motion resource first frame applied.", {
+            handle: this._activeMotionResourceHandle,
+            renderDeltaMs: Math.round(deltaTimeSeconds * 1000),
+            motionDeltaMs: Math.round(motionDeltaTimeSeconds * 1000),
+            motionUpdated,
+            currentPriority: this._motionManager.getCurrentPriority(),
+            reservePriority: this._motionManager.getReservePriority(),
+          });
+        }
+        this.completeActiveMotionResourceIfFinished();
       }
-    } else {
-      const motionDeltaTimeSeconds = this.resolveMotionResourceDeltaTime(
-        deltaTimeSeconds,
+      this._model.saveParameters(); // 状態を保存
+      //--------------------------------------------------------------------------
+
+      const frameContributions = this.frameParameterContributions;
+      frameContributions.length = 0;
+      if (this._expressionManager != null) {
+        const expressionFrame = this._expressionManager.updateMotionParameters(
+          this._model,
+          deltaTimeSeconds,
+        );
+        for (const expression of expressionFrame.parameters) {
+          if (expression.weight <= 0) continue;
+          const parameterIdRaw = expression.parameterId.getString().s;
+          const parameterIndex = this._model.getParameterIndex(expression.parameterId);
+          if (!this.isParameterIndexWritable(parameterIndex)) continue;
+          frameContributions.push({
+            parameterIdRaw,
+            parameterIndex,
+            owner: "expression",
+            source: "cubism_expression",
+            value: expression.value,
+            weight: expression.weight,
+            priority: PARAMETER_MIX_PRIORITY.expression,
+          });
+        }
+      }
+
+      // ドラッグによる変化
+      // ドラッグによる顔の向きの調整
+      this.appendNormalizedParameterContribution(
+        frameContributions,
+        this._idParamAngleX,
+        this._dragX,
+        "drag",
+        "drag:angle_x",
+        PARAMETER_MIX_PRIORITY.drag,
       );
-      motionUpdated = this._motionManager.updateMotion(
-        this._model,
-        motionDeltaTimeSeconds
-      ); // モーションを更新
-      if (
-        this._activeMotionResourceHandle !== InvalidMotionQueueEntryHandleValue
-        && !this._activeMotionResourceFirstFrameLogged
-      ) {
-        this._activeMotionResourceFirstFrameLogged = true;
-        console.info("[LAppModel] motion resource first frame applied.", {
-          handle: this._activeMotionResourceHandle,
-          renderDeltaMs: Math.round(deltaTimeSeconds * 1000),
-          motionDeltaMs: Math.round(motionDeltaTimeSeconds * 1000),
-          motionUpdated,
-          currentPriority: this._motionManager.getCurrentPriority(),
-          reservePriority: this._motionManager.getReservePriority(),
-        });
-      }
-      this.completeActiveMotionResourceIfFinished();
-    }
-    this._model.saveParameters(); // 状態を保存
-    //--------------------------------------------------------------------------
-
-    const frameContributions = this.frameParameterContributions;
-    frameContributions.length = 0;
-    if (this._expressionManager != null) {
-      const expressionFrame = this._expressionManager.updateMotionParameters(
-        this._model,
-        deltaTimeSeconds,
+      this.appendNormalizedParameterContribution(
+        frameContributions,
+        this._idParamAngleY,
+        this._dragY,
+        "drag",
+        "drag:angle_y",
+        PARAMETER_MIX_PRIORITY.drag,
       );
-      for (const expression of expressionFrame.parameters) {
-        if (expression.weight <= 0) continue;
-        const parameterIdRaw = expression.parameterId.getString().s;
-        const parameterIndex = this._model.getParameterIndex(expression.parameterId);
-        if (!this.isParameterIndexWritable(parameterIndex)) continue;
-        frameContributions.push({
-          parameterIdRaw,
-          parameterIndex,
-          owner: "expression",
-          source: "cubism_expression",
-          value: expression.value,
-          weight: expression.weight,
-          priority: PARAMETER_MIX_PRIORITY.expression,
-        });
-      }
-    }
+      this.appendNormalizedParameterContribution(
+        frameContributions,
+        this._idParamAngleZ,
+        this._dragX * this._dragY * -1,
+        "drag",
+        "drag:angle_z",
+        PARAMETER_MIX_PRIORITY.drag,
+      );
 
-    // ドラッグによる変化
-    // ドラッグによる顔の向きの調整
-    this.appendNormalizedParameterContribution(
-      frameContributions,
-      this._idParamAngleX,
-      this._dragX,
-      "drag",
-      "drag:angle_x",
-      PARAMETER_MIX_PRIORITY.drag,
-    );
-    this.appendNormalizedParameterContribution(
-      frameContributions,
-      this._idParamAngleY,
-      this._dragY,
-      "drag",
-      "drag:angle_y",
-      PARAMETER_MIX_PRIORITY.drag,
-    );
-    this.appendNormalizedParameterContribution(
-      frameContributions,
-      this._idParamAngleZ,
-      this._dragX * this._dragY * -1,
-      "drag",
-      "drag:angle_z",
-      PARAMETER_MIX_PRIORITY.drag,
-    );
+      // ドラッグによる体の向きの調整
+      this.appendNormalizedParameterContribution(
+        frameContributions,
+        this._idParamBodyAngleX,
+        this._dragX,
+        "drag",
+        "drag:body_angle_x",
+        PARAMETER_MIX_PRIORITY.drag,
+      );
 
-    // ドラッグによる体の向きの調整
-    this.appendNormalizedParameterContribution(
-      frameContributions,
-      this._idParamBodyAngleX,
-      this._dragX,
-      "drag",
-      "drag:body_angle_x",
-      PARAMETER_MIX_PRIORITY.drag,
-    );
-
-    // ドラッグによる目の向きの調整
-    this.appendNormalizedParameterContribution(
-      frameContributions,
-      this._idParamEyeBallX,
-      this._dragX,
-      "drag",
-      "drag:eye_ball_x",
-      PARAMETER_MIX_PRIORITY.drag,
-    );
-    this.appendNormalizedParameterContribution(
-      frameContributions,
-      this._idParamEyeBallY,
-      this._dragY,
-      "drag",
-      "drag:eye_ball_y",
-      PARAMETER_MIX_PRIORITY.drag,
-    );
-
-    const allowGlance = ambientMotionEnabled
-      && Math.abs(this._dragX) + Math.abs(this._dragY) < 0.001
-      && !this._activeParameterRuntime.hasInteractionGaze
-      && !this.eyesOwned(this.gazeParameters);
-    this.speechGaze.advance(deltaTimeSeconds, allowGlance, audioSignals.sourceActive, audioSignals.voiced);
-    if (this.speechGaze.x || this.speechGaze.y) {
+      // ドラッグによる目の向きの調整
       this.appendNormalizedParameterContribution(
         frameContributions,
         this._idParamEyeBallX,
-        this.speechGaze.x,
-        "speech_gaze",
-        "speech_gaze:eye_ball_x",
-        PARAMETER_MIX_PRIORITY.speechGaze,
+        this._dragX,
+        "drag",
+        "drag:eye_ball_x",
+        PARAMETER_MIX_PRIORITY.drag,
       );
       this.appendNormalizedParameterContribution(
         frameContributions,
         this._idParamEyeBallY,
-        this.speechGaze.y,
-        "speech_gaze",
-        "speech_gaze:eye_ball_y",
-        PARAMETER_MIX_PRIORITY.speechGaze,
+        this._dragY,
+        "drag",
+        "drag:eye_ball_y",
+        PARAMETER_MIX_PRIORITY.drag,
       );
-    }
 
-    // 呼吸など
-    if (ambientMotionEnabled && this._breath != null) {
-      for (const breath of this._breath.updateParameterValues(deltaTimeSeconds)) {
-        if (breath.weight <= 0) continue;
-        const parameterIdRaw = breath.parameterId.getString().s;
-        const parameterIndex = this._model.getParameterIndex(breath.parameterId);
-        if (!this.isParameterIndexWritable(parameterIndex)) continue;
-        frameContributions.push({
-          parameterIdRaw,
-          parameterIndex,
-          owner: "breath",
-          source: "cubism_breath",
-          value: breath.value,
-          weight: breath.weight,
-          priority: PARAMETER_MIX_PRIORITY.breath,
-          operation: "offset",
-        });
+      const allowGlance = ambientMotionEnabled
+        && Math.abs(this._dragX) + Math.abs(this._dragY) < 0.001
+        && !this._activeParameterRuntime.hasInteractionGaze
+        && !this.eyesOwned(this.gazeParameters);
+      this.speechGaze.advance(deltaTimeSeconds, allowGlance, audioSignals.sourceActive, audioSignals.voiced);
+      if (this.speechGaze.x || this.speechGaze.y) {
+        this.appendNormalizedParameterContribution(
+          frameContributions,
+          this._idParamEyeBallX,
+          this.speechGaze.x,
+          "speech_gaze",
+          "speech_gaze:eye_ball_x",
+          PARAMETER_MIX_PRIORITY.speechGaze,
+        );
+        this.appendNormalizedParameterContribution(
+          frameContributions,
+          this._idParamEyeBallY,
+          this.speechGaze.y,
+          "speech_gaze",
+          "speech_gaze:eye_ball_y",
+          PARAMETER_MIX_PRIORITY.speechGaze,
+        );
       }
-    }
-    const eyeOpenness = this._eyeBlink?.advanceOpenness(
-      deltaTimeSeconds,
-      ambientMotionEnabled && !this.eyesOwned(this.blinkParameters),
-    ) ?? 1;
-    if (eyeOpenness < 1) {
-      for (const [parameterIndex, parameterIdRaw] of this.blinkParametersByIndex) {
-        frameContributions.push({
-          parameterIdRaw,
-          parameterIndex,
-          owner: "automatic_blink",
-          source: "automatic_blink",
-          value: eyeOpenness,
-          weight: 1,
-          priority: PARAMETER_MIX_PRIORITY.automaticBlink,
-          operation: "multiply",
-        });
-      }
-    }
 
-    // All AG99 active parameters are resolved once before Physics consumes them.
-    const parameterMixStartedAt = performance.now();
-    let parameterMixerFailure: ActiveParameterFrameFailure | null = null;
-    try {
-      const frameResult = this._activeParameterRuntime.applyFrame({
-        model: this._model,
-        directPlan: this._directParameterPlanState,
-        deltaTimeSeconds,
-        externalContributions: frameContributions,
-        lipSyncEnabled: this._lipsync === true,
-        posture: this._motionManager.getCurrentPriority() > LAppDefine.PriorityIdle
-          ? null : audioSignals.posture,
-        lipSyncActive: audioSignals.lipSyncActive,
-        lipSyncIntensity: audioSignals.lipSyncIntensity,
-        mouthRound: audioSignals.mouthRound,
-        mouthWide: audioSignals.mouthWide,
-        lipSyncParameterIds: this._lipSyncIds,
-      });
-      parameterMixerFailure = frameResult.failure;
-      const plan = this._directParameterPlanState;
-      if (plan && !parameterMixerFailure) {
-        const elapsed = plan.presentationElapsedMs;
-        for (const p of frameResult.parameters) {
-          if (plan.presentation.firstSpeechPostureMs === null &&
-              p.contributions.some(c => c.owner === "speech_posture" && c.weight > 0)) {
-            plan.presentation.firstSpeechPostureMs = elapsed;
-          }
-          if (!p.contributions.some(c => c.owner === "direct_plan" && c.weight > 0)) continue;
-          const previous = plan.observedValues.get(p.parameterIndex) ?? p.baseValue;
-          if (!plan.observedValues.has(p.parameterIndex)) plan.observedValues.set(p.parameterIndex, previous);
-          if (p.range > 0 && Math.abs(p.value - previous) >= p.range * 0.01) {
-            plan.observedValues.set(p.parameterIndex, p.value);
-            plan.presentation.firstGuidedChangeMs ??= elapsed;
-            plan.presentation.lastGuidedChangeMs = elapsed;
-          }
+      // 呼吸など
+      if (ambientMotionEnabled && this._breath != null) {
+        for (const breath of this._breath.updateParameterValues(deltaTimeSeconds)) {
+          if (breath.weight <= 0) continue;
+          const parameterIdRaw = breath.parameterId.getString().s;
+          const parameterIndex = this._model.getParameterIndex(breath.parameterId);
+          if (!this.isParameterIndexWritable(parameterIndex)) continue;
+          frameContributions.push({
+            parameterIdRaw,
+            parameterIndex,
+            owner: "breath",
+            source: "cubism_breath",
+            value: breath.value,
+            weight: breath.weight,
+            priority: PARAMETER_MIX_PRIORITY.breath,
+            operation: "offset",
+          });
         }
       }
-      if (frameResult.directPlanReleased) {
-        console.info("[LAppModel] Direct parameter plan released after parameter mixing.");
-        this.stopDirectParameterPlan("", "completed");
+      const eyeOpenness = this._eyeBlink?.advanceOpenness(
+        deltaTimeSeconds,
+        ambientMotionEnabled && !this.eyesOwned(this.blinkParameters),
+      ) ?? 1;
+      if (eyeOpenness < 1) {
+        for (const [parameterIndex, parameterIdRaw] of this.blinkParametersByIndex) {
+          frameContributions.push({
+            parameterIdRaw,
+            parameterIndex,
+            owner: "automatic_blink",
+            source: "automatic_blink",
+            value: eyeOpenness,
+            weight: 1,
+            priority: PARAMETER_MIX_PRIORITY.automaticBlink,
+            operation: "multiply",
+          });
+        }
       }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      parameterMixerFailure = {
-        owner: "mixed",
-        reason: `parameter_mixer_frame_exception:${message || "unknown_error"}`,
-      };
-      console.error("[LAppModel] Active parameter frame execution failed.", error);
-    }
-    live2dFrameMetrics.record("parameter_mixing", performance.now() - parameterMixStartedAt);
-    if (parameterMixerFailure) {
-      console.error("[LAppModel] Active parameter frame rejected.", {
-        owner: parameterMixerFailure.owner,
-        reason: parameterMixerFailure.reason,
-      });
-      if (
-        parameterMixerFailure.owner !== "lip_sync"
-        && this.hasActiveDirectParameterPlan()
-      ) {
-        this.stopDirectParameterPlan(parameterMixerFailure.reason, "failed");
-      }
-      if (parameterMixerFailure.owner === "lip_sync") {
-        this._activeParameterRuntime.disableLipSync(parameterMixerFailure.reason);
-      } else if (parameterMixerFailure.owner === "mixed") {
-        this._activeParameterRuntime.failActiveSource(parameterMixerFailure.reason);
-      }
-    }
-    const simulationStartedAt = performance.now();
-    // 物理演算の設定
-    if (this._physics != null) {
-      const physicsStartedAt = performance.now();
-      const scalePhysicsResponse = this.capturePhysicsResponseBaseline();
-      this._physics.evaluate(this._model, deltaTimeSeconds);
-      if (scalePhysicsResponse) {
-        this.applyPhysicsResponseScale();
-      }
-      live2dFrameMetrics.record("physics", performance.now() - physicsStartedAt);
-    }
 
-    // ポーズの設定
-    if (this._pose != null) {
-      const poseStartedAt = performance.now();
-      this._pose.updateParameters(this._model, deltaTimeSeconds);
-      live2dFrameMetrics.record("pose", performance.now() - poseStartedAt);
-    }
+      // All AG99 active parameters are resolved once before Physics consumes them.
+      const parameterMixStartedAt = performance.now();
+      let parameterMixerFailure: ActiveParameterFrameFailure | null = null;
+      try {
+        const frameResult = this._activeParameterRuntime.applyFrame({
+          model: this._model,
+          directPlan: this._directParameterPlanState,
+          deltaTimeSeconds,
+          externalContributions: frameContributions,
+          lipSyncEnabled: this._lipsync === true,
+          posture: this._motionManager.getCurrentPriority() > LAppDefine.PriorityIdle
+            ? null : audioSignals.posture,
+          lipSyncActive: audioSignals.lipSyncActive,
+          lipSyncIntensity: audioSignals.lipSyncIntensity,
+          mouthRound: audioSignals.mouthRound,
+          mouthWide: audioSignals.mouthWide,
+          lipSyncParameterIds: this._lipSyncIds,
+        });
+        parameterMixerFailure = frameResult.failure;
+        const plan = this._directParameterPlanState;
+        if (plan && !parameterMixerFailure) {
+          const elapsed = plan.presentationElapsedMs;
+          for (const p of frameResult.parameters) {
+            if (plan.presentation.firstSpeechPostureMs === null &&
+                p.contributions.some(c => c.owner === "speech_posture" && c.weight > 0)) {
+              plan.presentation.firstSpeechPostureMs = elapsed;
+            }
+            if (!p.contributions.some(c => c.owner === "direct_plan" && c.weight > 0)) continue;
+            const previous = plan.observedValues.get(p.parameterIndex) ?? p.baseValue;
+            if (!plan.observedValues.has(p.parameterIndex)) plan.observedValues.set(p.parameterIndex, previous);
+            if (p.range > 0 && Math.abs(p.value - previous) >= p.range * 0.01) {
+              plan.observedValues.set(p.parameterIndex, p.value);
+              plan.presentation.firstGuidedChangeMs ??= elapsed;
+              plan.presentation.lastGuidedChangeMs = elapsed;
+            }
+          }
+        }
+        if (frameResult.directPlanReleased) {
+          console.info("[LAppModel] Direct parameter plan released after parameter mixing.");
+          this.stopDirectParameterPlan("", "completed");
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        parameterMixerFailure = {
+          owner: "mixed",
+          reason: `parameter_mixer_frame_exception:${message || "unknown_error"}`,
+        };
+        console.error("[LAppModel] Active parameter frame execution failed.", error);
+      }
+      live2dFrameMetrics.record("parameter_mixing", performance.now() - parameterMixStartedAt);
+      if (parameterMixerFailure) this.handleParameterMixerFailure(parameterMixerFailure);
+      const simulationStartedAt = performance.now();
+      // 物理演算の設定
+      if (this._physics != null) {
+        const physicsStartedAt = performance.now();
+        const scalePhysicsResponse = this.capturePhysicsResponseBaseline();
+        this._physics.evaluate(this._model, deltaTimeSeconds);
+        if (scalePhysicsResponse) {
+          this.applyPhysicsResponseScale();
+        }
+        live2dFrameMetrics.record("physics", performance.now() - physicsStartedAt);
+      }
 
-    const cubismModelUpdateStartedAt = performance.now();
-    this._model.update();
-    live2dFrameMetrics.record(
-      "cubism_model_update",
-      performance.now() - cubismModelUpdateStartedAt,
-    );
-    live2dFrameMetrics.record("simulation", performance.now() - simulationStartedAt);
-    live2dFrameMetrics.record("model_update", performance.now() - updateStartedAt);
+      // ポーズの設定
+      if (this._pose != null) {
+        const poseStartedAt = performance.now();
+        this._pose.updateParameters(this._model, deltaTimeSeconds);
+        live2dFrameMetrics.record("pose", performance.now() - poseStartedAt);
+      }
+
+      const commitFailure = this._activeParameterRuntime.commitFrame(this._model);
+      if (commitFailure) this.handleParameterMixerFailure(commitFailure);
+
+      const cubismModelUpdateStartedAt = performance.now();
+      this._model.update();
+      live2dFrameMetrics.record(
+        "cubism_model_update",
+        performance.now() - cubismModelUpdateStartedAt,
+      );
+      live2dFrameMetrics.record("simulation", performance.now() - simulationStartedAt);
+      live2dFrameMetrics.record("model_update", performance.now() - updateStartedAt);
+    } finally {
+      this._model.endParameterFrame();
+    }
+  }
+
+  private handleParameterMixerFailure(
+    failure: ActiveParameterFrameFailure,
+  ): void {
+    console.error("[LAppModel] Active parameter frame rejected.", {
+      owner: failure.owner,
+      reason: failure.reason,
+    });
+    if (failure.owner !== "lip_sync" && this.hasActiveDirectParameterPlan()) {
+      this.stopDirectParameterPlan(failure.reason, "failed");
+    }
+    if (failure.owner === "lip_sync") {
+      this._activeParameterRuntime.disableLipSync(failure.reason);
+    } else if (failure.owner === "mixed") {
+      this._activeParameterRuntime.failActiveSource(failure.reason);
+    }
   }
 
   public setPhysicsResponseScale(scale: number): void {
