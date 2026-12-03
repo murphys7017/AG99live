@@ -1,10 +1,10 @@
-"""Derive a prompt-only expression intensity tier from Persona tendency."""
+"""Derive expression intensity metadata from Persona tendency."""
 
 from collections.abc import Mapping
 from typing import Any
 
 DEFAULT_EXPRESSION_INTENSITY_SETTINGS = {
-    "neutral_max_score": 2,
+    "neutral_max_score": 0,
     "level_1_max_score": 5,
     "level_2_max_score": 7,
     "level_1_primary_travel_percent": 35,
@@ -55,7 +55,35 @@ def build_expression_intensity(
         level = 2
     else:
         level = 3
-    return {"level": level, "peak_score": peak_score}
+    if level == 0:
+        primary_travel_percent = 0
+        secondary_travel_percent = 0
+    else:
+        primary_travel_percent = normalized[
+            f"level_{level}_primary_travel_percent"
+        ]
+        secondary_travel_percent = normalized[
+            f"level_{level}_secondary_travel_percent"
+        ]
+    return {
+        "level": level,
+        "peak_score": peak_score,
+        "primary_travel_percent": primary_travel_percent,
+        "secondary_travel_percent": secondary_travel_percent,
+    }
+
+
+def attach_expression_intensity_metadata(
+    payload: Any,
+    tendency: Any,
+    settings: Any = None,
+) -> dict[str, Any] | None:
+    if not isinstance(payload, Mapping):
+        return None
+    return {
+        **payload,
+        "expression_intensity": build_expression_intensity(tendency, settings),
+    }
 
 
 def build_expression_intensity_guidance(settings: Any = None) -> str:
@@ -76,11 +104,14 @@ def build_expression_intensity_guidance(settings: Any = None) -> str:
         f"{level_1_max + 1}–{level_2_max} 为 level 2，"
         f"{level_2_max + 1}–10 为 level 3。"
         "这里的百分比表示从该轴 neutral 到对应语义端点的行程比例，不是统一的轴值。"
-        "level 0 表示没有明显情绪倾向，保持自然中性或只做轻微变化。"
+        f"level 0 对应最高有效 tendency 分值不超过 {neutral_max}；"
+        "等级只按 tendency 分值区间确定，不因台词措辞另行升降级。"
         f"level 1 的主要表情轴使用 {level_1_primary}% 行程，配合轴使用 {level_1_secondary}%；"
         f"level 2 分别使用 {level_2_primary}% 和 {level_2_secondary}%；"
         f"level 3 分别使用 {level_3_primary}% 和 {level_3_secondary}%。"
         "level 1 及以上按本级幅度执行，主轴和配合轴均不得低于对应行程。"
+        "情绪可以细微，但画面表现必须可辨；不要把轻微情绪、轻声说话或温和措辞解释成缩小参数行程。"
+        "level 0 使用 neutral；level 1 及以上按对应行程落实已选择的面部轴。"
         "配合轴与主要轴在同一步进入。"
         "表情以眼、眉、嘴的协同为单位：存在两个及以上互补的可用面部轴时，优先组合至少两个；"
         "例如微笑可协同笑眼、嘴形和眉形；惊讶可协同睁眼、眉形和视线；疑惑、悲伤、愤怒与眨眼按当前可用轴组合。"
@@ -98,6 +129,7 @@ EXPRESSION_INTENSITY_GUIDANCE = build_expression_intensity_guidance()
 __all__ = [
     "DEFAULT_EXPRESSION_INTENSITY_SETTINGS",
     "EXPRESSION_INTENSITY_GUIDANCE",
+    "attach_expression_intensity_metadata",
     "build_expression_intensity",
     "build_expression_intensity_guidance",
     "normalize_expression_intensity_settings",

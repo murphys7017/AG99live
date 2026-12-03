@@ -51,6 +51,7 @@ from ...prompts.trained_expression import (
     build_trained_expression_prompts, trained_expression_record, uses_trained_expression_prompt,
 )
 from ...prompts.expression_intensity import (
+    attach_expression_intensity_metadata,
     build_expression_intensity,
     build_expression_intensity_guidance,
 )
@@ -898,6 +899,17 @@ async def generate_independent_motion(
                     reason,
                 )
                 return
+            motion_payload = attach_expression_intensity_metadata(
+                motion_payload,
+                segment_intent.get("tendency"),
+                getattr(
+                    bundle.runtime_state,
+                    "expression_intensity_settings",
+                    None,
+                ),
+            )
+            if motion_payload is None:
+                return
             provider_update_index += 1
             record_sample(
                 stage="motion_candidate",
@@ -1248,6 +1260,21 @@ async def generate_independent_motion(
             return finish(
                 motion_payload=None,
                 reason=reason,
+                image_count=len(images),
+            )
+        motion_payload = attach_expression_intensity_metadata(
+            motion_payload,
+            segment_intent.get("tendency"),
+            getattr(
+                bundle.runtime_state,
+                "expression_intensity_settings",
+                None,
+            ),
+        )
+        if motion_payload is None:
+            return finish(
+                motion_payload=None,
+                reason="expression_intensity_metadata_unavailable",
                 image_count=len(images),
             )
         logger.debug(

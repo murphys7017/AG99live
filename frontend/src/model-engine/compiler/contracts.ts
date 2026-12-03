@@ -7,6 +7,7 @@ import type {
   CompileDiagnostics,
   CompiledSemanticMotion,
 } from "../../types/compiledSemanticMotion.js";
+import type { ExpressionIntensityMetadata } from "../../types/motion.js";
 import type { ModelEngineSettings } from "../settings.js";
 import type { ContinuityEnvelope } from "./performanceGovernor.js";
 
@@ -34,6 +35,7 @@ export interface CompileOptions {
   };
   allowNeutralAxisPose?: boolean;
   continuityEnvelope?: ContinuityEnvelope | null;
+  expressionIntensity?: ExpressionIntensityMetadata;
 }
 
 export interface MotionFeedback {

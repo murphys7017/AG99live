@@ -275,6 +275,9 @@ function prepareCompilableMotionPayload(
     source: context.startReason,
     motionSource: context.motionSource,
     settings: dependencies.getSettings(),
+    expressionIntensity: payload.kind === "semantic_intent"
+      ? payload.expressionIntensity
+      : undefined,
     continuityEnvelope: dependencies.getContinuityEnvelope?.() ?? null,
     runtimeWarnings,
     samplingIdentity: {

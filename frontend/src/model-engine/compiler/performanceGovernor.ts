@@ -10,8 +10,8 @@ const GOVERNOR_VERSION = "performance_governor.v1" as const;
 const ACTIVE_AXIS_THRESHOLD = 0.08;
 const DEFAULT_MAX_ACTIVE_AXES = 8;
 const DEFAULT_MAX_SEQUENCE_STEPS = MAX_MOTION_SEQUENCE_STEPS;
-const DEFAULT_REPEAT_DIRECTION_ATTENUATION = 0.68;
-const MIN_REPEAT_DIRECTION_ATTENUATION = 0.5;
+const DEFAULT_REPEAT_DIRECTION_ATTENUATION = 0.95;
+const MIN_REPEAT_DIRECTION_ATTENUATION = 0.9;
 
 export interface PerformanceBudget {
   readonly maxActiveAxes: number;
@@ -79,10 +79,13 @@ function attenuateAxis(
   axis: CompiledSemanticAxis,
   attenuation: number,
 ): CompiledSemanticAxis {
-  return clampAxisValue(
-    axis,
-    axis.neutralValue + (axis.value - axis.neutralValue) * attenuation,
+  const delta = axis.value - axis.neutralValue;
+  const attenuatedDistance = Math.abs(delta) * attenuation;
+  const distance = Math.max(
+    attenuatedDistance,
+    axis.minimumExpressionTravel ?? 0,
   );
+  return clampAxisValue(axis, axis.neutralValue + Math.sign(delta) * distance);
 }
 
 function selectBudgetedAxes(
@@ -96,7 +99,10 @@ function selectBudgetedAxes(
   }
   const retained = new Set(
     [...active]
-      .sort((left, right) => axisStrength(right) - axisStrength(left)
+      .sort((left, right) =>
+        Number(right.minimumExpressionTravel !== undefined)
+          - Number(left.minimumExpressionTravel !== undefined)
+        || axisStrength(right) - axisStrength(left)
         || left.axisId.localeCompare(right.axisId))
       .slice(0, maxActiveAxes)
       .map((axis) => axis.axisId),
@@ -131,12 +137,15 @@ function governAxes(
     }
     const repeatCount = (repeatCounts.get(axis.axisId) ?? 1) + 1;
     repeatCounts.set(axis.axisId, repeatCount);
-    repeatedDirectionAxisIds.push(axis.axisId);
     const attenuation = Math.max(
       MIN_REPEAT_DIRECTION_ATTENUATION,
       Math.pow(budget.repeatDirectionAttenuation, Math.min(repeatCount - 1, 3)),
     );
-    return attenuateAxis(axis, attenuation);
+    const attenuatedAxis = attenuateAxis(axis, attenuation);
+    if (Math.abs(attenuatedAxis.value - axis.value) > 0.0001) {
+      repeatedDirectionAxisIds.push(axis.axisId);
+    }
+    return attenuatedAxis;
   });
 }
 

@@ -38,6 +38,7 @@ export function runSemanticAxisRelationGraphStage(
       context.state.derivedValues,
       profile,
       context.state.axisById,
+      context.state.expressionIntensityMinimumValues,
     );
   } catch (error) {
     return {
@@ -77,6 +78,7 @@ function resolveSemanticAxisRelationGraph(
   initialDerivedValues: DynamicAxisValues,
   profile: SemanticAxisProfile,
   axisById: Map<string, SemanticAxisDefinition>,
+  minimumControlledValues: DynamicAxisValues,
 ): RelationGraphResolution {
   const explicitControlledValues = { ...initialControlledValues };
   let previousValues = {
@@ -125,6 +127,7 @@ function resolveSemanticAxisRelationGraph(
             derivedValues,
             allValues,
             axisById,
+            minimumControlledValues,
           );
       evaluationByRuleId.set(rule.id, result.evaluation);
       if (result.adjustment) {
@@ -215,6 +218,7 @@ function applyBoundedRatioRule(
   derivedValues: DynamicAxisValues,
   allValues: DynamicAxisValues,
   axisById: Map<string, SemanticAxisDefinition>,
+  minimumControlledValues: DynamicAxisValues,
 ): RelationRuleApplication {
   const axes = resolveRuleAxes(rule, axisById);
   const sourceValue = sourceValues[rule.source_axis_id];
@@ -256,11 +260,17 @@ function applyBoundedRatioRule(
       hardCap,
       Math.max(rule.deadzone, Math.abs(sourceDelta) * rule.scale + rule.deadzone),
     );
-  const constrainedValue = clamp(
+  const relationConstrainedValue = clamp(
     axes.target.neutral + clamp(targetDelta, -limit, limit),
     axes.target.value_range[0],
     axes.target.value_range[1],
   );
+  const minimumValue = minimumControlledValues[rule.target_axis_id];
+  const constrainedValue = minimumValue === undefined
+    ? relationConstrainedValue
+    : minimumValue > axes.target.neutral
+      ? Math.max(relationConstrainedValue, minimumValue)
+      : Math.min(relationConstrainedValue, minimumValue);
   if (Math.abs(constrainedValue - targetValue) <= 0.0001) {
     return {
       evaluation: {

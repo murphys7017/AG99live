@@ -201,11 +201,20 @@ function compileSemanticPoseContext(
       if (source !== "semantic_axis" && source !== "relation_graph") {
         throw new Error(`semantic_compile_axis_source_invalid:${axisId}:${source}`);
       }
+      const minimumExpressionValue =
+        context.state.expressionIntensityMinimumValues[axisId];
       return {
         axisId,
         value,
         neutralValue: axis.neutral,
         source,
+        ...(minimumExpressionValue === undefined
+          ? {}
+          : {
+              minimumExpressionTravel: Math.abs(
+                minimumExpressionValue - axis.neutral,
+              ),
+            }),
       };
     });
   if (axes.length === 0 && options.speechActive !== true) {

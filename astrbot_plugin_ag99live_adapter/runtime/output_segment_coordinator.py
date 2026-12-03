@@ -962,8 +962,11 @@ class OutputSegmentCoordinator:
                 return {"state": "failed", "reason": "motion_schedule_payload_missing"}
             return {"state": "absent"}
         payload = segment.motion_payload
+        expression_intensity = payload.get("expression_intensity")
         if resolve_motion_payload_schema_version(payload) == MOTION_INTENT_V4_SCHEMA_VERSION:
             payload = normalize_motion_intent_payload(payload)
+            if isinstance(expression_intensity, dict):
+                payload["expression_intensity"] = dict(expression_intensity)
         message_type = resolve_engine_motion_message_type(payload)
         if message_type != TYPE_ENGINE_MOTION_INTENT:
             raise ValueError("output_segment_motion_type_invalid")

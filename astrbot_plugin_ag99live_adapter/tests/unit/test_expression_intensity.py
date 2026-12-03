@@ -4,28 +4,47 @@ from astrbot_plugin_ag99live_adapter.prompts.expression_intensity import (
 
 
 def test_tendency_scores_map_to_neutral_and_three_intensity_tiers() -> None:
-    assert build_expression_intensity({"Joy": 2, "Trust": 1}) == {
+    assert build_expression_intensity({"Joy": 0, "Trust": 0}) == {
         "level": 0,
+        "peak_score": 0,
+        "primary_travel_percent": 0,
+        "secondary_travel_percent": 0,
+    }
+    assert build_expression_intensity({"Joy": 2, "Trust": 1}) == {
+        "level": 1,
         "peak_score": 2,
+        "primary_travel_percent": 35,
+        "secondary_travel_percent": 25,
     }
     assert build_expression_intensity({"Joy": 3, "Sadness": 5}) == {
         "level": 1,
         "peak_score": 5,
+        "primary_travel_percent": 35,
+        "secondary_travel_percent": 25,
     }
     assert build_expression_intensity({"Surprise": 6}) == {
         "level": 2,
         "peak_score": 6,
+        "primary_travel_percent": 65,
+        "secondary_travel_percent": 45,
     }
     assert build_expression_intensity({"Anger": 10}) == {
         "level": 3,
         "peak_score": 10,
+        "primary_travel_percent": 90,
+        "secondary_travel_percent": 65,
     }
 
 
 def test_invalid_tendency_values_do_not_raise_the_expression_tier() -> None:
     assert build_expression_intensity(
         {"Joy": True, "Trust": 11, "Fear": -1, "Surprise": "8"}
-    ) == {"level": 0, "peak_score": 0}
+    ) == {
+        "level": 0,
+        "peak_score": 0,
+        "primary_travel_percent": 0,
+        "secondary_travel_percent": 0,
+    }
 
 
 def test_motion_prompts_include_intensity_and_optional_sway_guidance(
@@ -68,10 +87,14 @@ def test_motion_prompts_include_intensity_and_optional_sway_guidance(
     assert json.loads(trained_prompt)["segment"]["expression_intensity"] == {
         "level": 1,
         "peak_score": 4,
+        "primary_travel_percent": 35,
+        "secondary_travel_percent": 25,
     }
     assert json.loads(generic_prompt)["segment"]["expression_intensity"] == {
         "level": 1,
         "peak_score": 4,
+        "primary_travel_percent": 35,
+        "secondary_travel_percent": 25,
     }
     assert "左右轻摆可在适合台词和姿态时" in system_prompt
     assert "自然省略即可" in system_prompt

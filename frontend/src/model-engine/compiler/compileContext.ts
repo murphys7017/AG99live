@@ -17,9 +17,20 @@ import type {
   MotionAxisValueSource,
 } from "./contracts.js";
 import type { ModelEngineSettings } from "../settings.js";
+import type { ExpressionIntensityMetadata } from "../../types/motion.js";
 
 export type DynamicAxisValues = Record<string, number>;
 export type MotionAxisValueSourceMap = Record<string, MotionAxisValueSource>;
+
+export interface ExpressionIntensityAxisTrace {
+  axisId: string;
+  controlRole: "primary" | "hint";
+  direction: "negative" | "positive";
+  inputValue: number;
+  candidateValue: number;
+  minimumTravelPercent: number;
+  minimumTravel: number;
+}
 
 export interface ResolvedAxisRoleBuckets {
   primaryAxes: string[];
@@ -46,6 +57,9 @@ export interface MotionCompileMutableState {
   relationAdjustments: MotionAxisRelationAdjustment[];
   relationEvaluations: MotionAxisRelationEvaluation[];
   axisSampling: MotionAxisSamplingTrace | null;
+  expressionIntensity: ExpressionIntensityMetadata | null;
+  expressionIntensityMinimumValues: DynamicAxisValues;
+  expressionIntensityAxes: ExpressionIntensityAxisTrace[];
 
   warnings: string[];
 
@@ -92,6 +106,9 @@ export function createInitialCompileState(): MotionCompileMutableState {
     relationAdjustments: [],
     relationEvaluations: [],
     axisSampling: null,
+    expressionIntensity: null,
+    expressionIntensityMinimumValues: {},
+    expressionIntensityAxes: [],
     warnings: [],
     resolvedMode: "idle",
     timing: null,

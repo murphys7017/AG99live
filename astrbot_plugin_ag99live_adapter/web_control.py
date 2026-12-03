@@ -388,6 +388,7 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
         label="情绪表情强度",
         description=(
             "按 tendency 最高分映射中性及三级表情强度，并分别设置主要表情轴与配合轴的行程。"
+            "默认仅分值为 0 时保持中性；任何正向情绪至少使用一级行程。"
             "行程按各轴 neutral 到对应语义端点计算，不影响桌面端 ModelEngine 动作强度倍率。"
         ),
         fields=(

@@ -8,6 +8,7 @@ from typing import Any
 from astrbot.api import logger
 
 from ...core_compatibility import get_interaction_capabilities
+from ...prompts.expression_intensity import attach_expression_intensity_metadata
 from ...motion.observation import (
     record_persona_motion_sample,
     resolve_persona_delivery_mode,
@@ -320,6 +321,16 @@ class AG99liveMotionResultContributor:
             for segment_index, motion_payload in sorted(
                 attempt.motion_payloads_by_segment.items()
             ):
+                motion_payload = _attach_segment_expression_intensity(
+                    motion_payload,
+                    view=view,
+                    segment_index=segment_index,
+                    settings=getattr(
+                        getattr(bundle, "runtime_state", None),
+                        "expression_intensity_settings",
+                        None,
+                    ),
+                )
                 client_objects.append(
                     {
                         "type": "ag99live.motion_payload",
@@ -331,10 +342,23 @@ class AG99liveMotionResultContributor:
                     }
                 )
         elif attempt is not None and attempt.motion_payload is not None:
+            motion_payload = attempt.motion_payload
+            persona_segments = getattr(view, "segments", None)
+            if isinstance(persona_segments, (list, tuple)) and len(persona_segments) == 1:
+                motion_payload = _attach_segment_expression_intensity(
+                    motion_payload,
+                    view=view,
+                    segment_index=0,
+                    settings=getattr(
+                        getattr(bundle, "runtime_state", None),
+                        "expression_intensity_settings",
+                        None,
+                    ),
+                )
             client_objects.append(
                 {
                     "type": "ag99live.motion_payload",
-                    "motion_payload": attempt.motion_payload,
+                    "motion_payload": motion_payload,
                     "mode": "preview",
                     "source": attempt.source or "persona_effect",
                 }
@@ -1558,6 +1582,31 @@ def _extract_persona_segments_for_observation(view: Any) -> list[dict[str, Any]]
             }
         )
     return result
+
+
+def _attach_segment_expression_intensity(
+    motion_payload: dict[str, Any],
+    *,
+    view: Any,
+    segment_index: int,
+    settings: Any,
+) -> dict[str, Any]:
+    segments = getattr(view, "segments", None)
+    if (
+        not isinstance(segments, (list, tuple))
+        or not 0 <= segment_index < len(segments)
+        or not isinstance(segments[segment_index], Mapping)
+    ):
+        return motion_payload
+    segment = segments[segment_index]
+    return (
+        attach_expression_intensity_metadata(
+            motion_payload,
+            segment.get("tendency"),
+            settings,
+        )
+        or motion_payload
+    )
 
 
 def _extract_persona_speech_segments(view: Any) -> list[str]:

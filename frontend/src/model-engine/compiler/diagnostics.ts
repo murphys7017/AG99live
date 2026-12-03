@@ -44,7 +44,10 @@ export function finalizeCompileDiagnostics(
     timingSource: state.timing?.timingSource ?? baseDiagnostics.timingSource,
     resolvedMode: state.resolvedMode,
     compiledParameterCount: 0,
-    warnings: [...state.warnings],
+    warnings: [
+      ...state.warnings,
+      ...buildExpressionIntensityDiagnostics(context),
+    ],
     primaryAxes: [...state.roleAxisIds.primaryAxes],
     hintAxes: [...state.roleAxisIds.hintAxes],
     derivedAxes: appliedDerivedAxes,
@@ -57,6 +60,30 @@ export function finalizeCompileDiagnostics(
     ...visibility,
     ...extra,
   };
+}
+
+function buildExpressionIntensityDiagnostics(
+  context: MotionCompileContext,
+): string[] {
+  const intensity = context.state.expressionIntensity;
+  if (!intensity) {
+    return [];
+  }
+  const diagnostics = [
+    `expression_intensity:level=${intensity.level}:peak_score=${intensity.peakScore}:primary_travel=${intensity.primaryTravelPercent}%:secondary_travel=${intensity.secondaryTravelPercent}%`,
+  ];
+  for (const axisTrace of context.state.expressionIntensityAxes) {
+    const axis = context.state.axisById.get(axisTrace.axisId);
+    const finalValue = context.state.allAxisValues[axisTrace.axisId]
+      ?? axisTrace.candidateValue;
+    const finalTravel = axis
+      ? Math.abs(finalValue - axis.neutral)
+      : 0;
+    diagnostics.push(
+      `expression_intensity_axis:axis=${axisTrace.axisId}:role=${axisTrace.controlRole}:direction=${axisTrace.direction}:minimum=${axisTrace.minimumTravelPercent}%(${roundDiagnosticNumber(axisTrace.minimumTravel)}):before=${roundDiagnosticNumber(axisTrace.candidateValue)}:after=${roundDiagnosticNumber(finalValue)}:final_travel=${roundDiagnosticNumber(finalTravel)}`,
+    );
+  }
+  return diagnostics;
 }
 
 function buildVisibilityDiagnostics(

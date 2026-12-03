@@ -120,7 +120,7 @@ def _build_motion_decision_contract_text(
         "头部、身体和视线用于补充表演，不要用转头或摆身体替代表情。"
         "数值必须落在每个轴自己的 value_range 内。"
         f"{build_expression_intensity_guidance(expression_intensity_settings)}"
-        "强烈表达可以接近端点，平静台词才使用 neutral 附近的小幅变化。"
+        "语速、音量或措辞平静不代表表情应贴近 neutral；只要存在可表达情绪，就按当前等级的最低行程执行。"
         "左右轻摆可以按台词和姿态作为补充，自然省略即可。"
         "示例只展示结构和数值，不要照抄示例内容或把示例的动作形状当作本轮必须复用的模板。"
     )

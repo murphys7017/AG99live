@@ -68,6 +68,9 @@ function isCompiledAxes(
       || axisIds.has(axis.axisId)
       || !isFiniteNumber(axis.value)
       || !isFiniteNumber(axis.neutralValue)
+      || (axis.minimumExpressionTravel !== undefined
+        && (!isFiniteNumber(axis.minimumExpressionTravel)
+          || axis.minimumExpressionTravel < 0))
       || (axis.source !== "semantic_axis" && axis.source !== "relation_graph")
     ) {
       return false;

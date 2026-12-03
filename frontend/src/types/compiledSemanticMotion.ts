@@ -276,6 +276,7 @@ export interface CompiledSemanticAxis {
   value: number;
   neutralValue: number;
   source: CompiledSemanticAxisSource;
+  minimumExpressionTravel?: number;
 }
 
 export interface CompiledSemanticMotionStep {

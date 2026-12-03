@@ -18,6 +18,7 @@ import {
 import type {
   MotionPayloadNormalizationResult,
   NormalizedMotionPayload,
+  ExpressionIntensityMetadata,
 } from "../types/motion.js";
 import type { ParseResult } from "./planParser.js";
 import {
@@ -313,12 +314,33 @@ export function normalizeMotionPayload(
 
   const schemaVersion = normalizeText(value.schema_version);
   if (schemaVersion === SCHEMA_MOTION_INTENT_V4) {
+    const hasExpressionIntensity = Object.prototype.hasOwnProperty.call(
+      value,
+      "expression_intensity",
+    );
+    const expressionIntensity = hasExpressionIntensity
+      ? normalizeExpressionIntensityMetadata(value.expression_intensity)
+      : null;
+    if (hasExpressionIntensity && !expressionIntensity) {
+      warnNormalizeFailure("motion_payload_expression_intensity_invalid", value);
+      return {
+        ok: false,
+        reason: "motion_payload_expression_intensity_invalid",
+      };
+    }
     const intent = parseSemanticMotionIntent(value);
     if (!intent.ok) {
       warnNormalizeFailure(intent.reason, value);
       return { ok: false, reason: intent.reason };
     }
-    return { ok: true, payload: { kind: "semantic_intent", intent: intent.value } };
+    return {
+      ok: true,
+      payload: {
+        kind: "semantic_intent",
+        intent: intent.value,
+        ...(expressionIntensity ? { expressionIntensity } : {}),
+      },
+    };
   }
 
   warnNormalizeFailure(
@@ -332,6 +354,48 @@ export function normalizeMotionPayload(
     reason: schemaVersion
       ? `unsupported_motion_payload:${schemaVersion}`
       : "invalid_motion_payload",
+  };
+}
+
+function normalizeExpressionIntensityMetadata(
+  value: unknown,
+): ExpressionIntensityMetadata | null {
+  if (!isObject(value)) {
+    return null;
+  }
+  const level = value.level;
+  const peakScore = value.peak_score;
+  const primaryTravelPercent = value.primary_travel_percent;
+  const secondaryTravelPercent = value.secondary_travel_percent;
+  if (
+    typeof level !== "number"
+    || !Number.isInteger(level)
+    || level < 0
+    || level > 3
+    || !isFiniteNumber(peakScore)
+    || !Number.isInteger(peakScore)
+    || peakScore < 0
+    || peakScore > 10
+    || !isFiniteNumber(primaryTravelPercent)
+    || !Number.isInteger(primaryTravelPercent)
+    || primaryTravelPercent < 0
+    || primaryTravelPercent > 100
+    || !isFiniteNumber(secondaryTravelPercent)
+    || !Number.isInteger(secondaryTravelPercent)
+    || secondaryTravelPercent < 0
+    || secondaryTravelPercent > 100
+    || (level === 0
+      && (primaryTravelPercent !== 0 || secondaryTravelPercent !== 0))
+    || (level > 0
+      && (primaryTravelPercent === 0 || secondaryTravelPercent === 0))
+  ) {
+    return null;
+  }
+  return {
+    level: level as ExpressionIntensityMetadata["level"],
+    peakScore,
+    primaryTravelPercent,
+    secondaryTravelPercent,
   };
 }
 
