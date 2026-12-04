@@ -11,6 +11,7 @@ import {
   type ActiveDirectParameterFrameState,
   type ActiveInteractionGazeState,
   type ActiveInteractionSwayState,
+  type MotionResourceParameterFrame,
   type ParameterFrameOwner,
 } from "./parametermixer";
 import {
@@ -69,6 +70,7 @@ export class ActiveParameterRuntime {
     if (this.idlePlans.size >= MAX_IDLE_PLAN_INSTANCES) return false;
     const instanceId = `${normalizedActionId}:${++this.idlePlanSequence}`;
     const normalizedSource = source?.trim() || "ambient";
+    state.sourceId = `idle:${normalizedSource}:${normalizedActionId}`;
     this.idlePlans.set(instanceId, {
       actionId: normalizedActionId,
       state,
@@ -173,8 +175,12 @@ export class ActiveParameterRuntime {
     return this.speechSignals.advanceFrame(deltaTimeSeconds, includeLipSync);
   }
 
-  public beginFrame(model: CubismModel): ActiveParameterFrameFailure | null {
-    const reason = this.mixer.beginParameterFrame(model);
+  public beginFrame(
+    model: CubismModel,
+    source: string,
+    deltaTimeSeconds: number,
+  ): ActiveParameterFrameFailure | null {
+    const reason = this.mixer.beginParameterFrame(model, source, deltaTimeSeconds);
     return reason ? { owner: "mixed", reason } : null;
   }
 
@@ -193,6 +199,7 @@ export class ActiveParameterRuntime {
   public applyFrame(input: {
     model: CubismModel | null;
     directPlan: ActiveDirectParameterFrameState | null;
+    motionResourceFrame?: MotionResourceParameterFrame;
     deltaTimeSeconds: number;
     speechRemainingMs?: number | null;
     externalContributions?: readonly ParameterContribution[];

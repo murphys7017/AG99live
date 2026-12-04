@@ -17,6 +17,7 @@ import { CubismIdHandle } from "@framework/id/cubismid";
 import { CubismFramework } from "@framework/live2dcubismframework";
 import { CubismMatrix44 } from "@framework/math/cubismmatrix44";
 import { CubismUserModel } from "@framework/model/cubismusermodel";
+import type { CubismModel } from "@framework/model/cubismmodel";
 import {
   ACubismMotion,
   FinishedMotionCallback,
@@ -59,6 +60,7 @@ import {
   type ActiveInteractionGazeState,
   type ActiveInteractionSwayState,
   type DirectSemanticParameterBinding,
+  type MotionResourceParameterFrame,
   type ParameterContribution,
 } from "./parametermixer";
 import type {
@@ -137,6 +139,8 @@ export class LAppModel extends CubismUserModel {
   private readonly gazeParameters = new Set(["ParamEyeBallX", "ParamEyeBallY"]);
   private readonly resourceParameters = new WeakMap<ACubismMotion, Set<string>>();
   private readonly frameParameterContributions: ParameterContribution[] = [];
+  private _motionResourceBaseValues: Float32Array<ArrayBufferLike> = new Float32Array(0);
+  private _motionResourceTargetValues: Float32Array<ArrayBufferLike> = new Float32Array(0);
   private readonly speechGaze = new SpeechGaze();
   private _activeMotionResourceStop: ((reason: string) => void) | null = null;
   private _activeMotionResourceHandle = InvalidMotionQueueEntryHandleValue;
@@ -704,7 +708,12 @@ export class LAppModel extends CubismUserModel {
     ambientMotionEnabled: boolean,
     audioSignals: ReturnType<ActiveParameterRuntime["advanceSpeechFrame"]>,
   ): void {
-    const frameStartFailure = this._activeParameterRuntime.beginFrame(this._model);
+    const motionResourceSource = this.resolveMotionResourceSource();
+    const frameStartFailure = this._activeParameterRuntime.beginFrame(
+      this._model,
+      motionResourceSource,
+      deltaTimeSeconds,
+    );
     if (frameStartFailure) {
       this.handleParameterMixerFailure(frameStartFailure);
       return;
@@ -712,11 +721,20 @@ export class LAppModel extends CubismUserModel {
     try {
       // モーションによるパラメータ更新の有無
       let motionUpdated = false;
+      let motionResourceBaseValues: Float32Array | null = null;
+      let motionResourceFrame: MotionResourceParameterFrame | undefined;
 
       //--------------------------------------------------------------------------
       // Read the preceding rendered pose before motion restores its base values.
       this._activeParameterRuntime.observePresentedGaze(this._model);
       this._model.loadParameters(); // 前回セーブされた状態をロード
+      if (motionResourceSource !== "model_base") {
+        this._motionResourceBaseValues = this.captureParameterValues(
+          this._model,
+          this._motionResourceBaseValues,
+        );
+        motionResourceBaseValues = this._motionResourceBaseValues;
+      }
       if (!this._motionManager.isFinished()) {
         const motionDeltaTimeSeconds = this.resolveMotionResourceDeltaTime(
           deltaTimeSeconds,
@@ -740,6 +758,17 @@ export class LAppModel extends CubismUserModel {
           });
         }
         this.completeActiveMotionResourceIfFinished();
+      }
+      if (motionUpdated && motionResourceBaseValues) {
+        this._motionResourceTargetValues = this.captureParameterValues(
+          this._model,
+          this._motionResourceTargetValues,
+        );
+        motionResourceFrame = {
+          source: motionResourceSource,
+          baseValues: motionResourceBaseValues,
+          targetValues: this._motionResourceTargetValues,
+        };
       }
       this._model.saveParameters(); // 状態を保存
       //--------------------------------------------------------------------------
@@ -892,6 +921,7 @@ export class LAppModel extends CubismUserModel {
         const frameResult = this._activeParameterRuntime.applyFrame({
           model: this._model,
           directPlan: this._directParameterPlanState,
+          motionResourceFrame,
           deltaTimeSeconds,
           externalContributions: frameContributions,
           lipSyncEnabled: this._lipsync === true,
@@ -1435,6 +1465,28 @@ export class LAppModel extends CubismUserModel {
     }
     this._activeMotionResourceClockElapsedMs = elapsedMs;
     return (elapsedMs - previousElapsedMs) / 1000;
+  }
+
+  private resolveMotionResourceSource(): string {
+    if (!this._motionManager || this._motionManager.isFinished()) {
+      return "model_base";
+    }
+    const handle = this._activeMotionResourceHandle;
+    return handle === InvalidMotionQueueEntryHandleValue
+      ? "motion_resource:untracked"
+      : `motion_resource:${handle}`;
+  }
+
+  private captureParameterValues(
+    model: CubismModel,
+    target: Float32Array,
+  ): Float32Array {
+    const parameterCount = model.getParameterCount();
+    const values = target.length === parameterCount
+      ? target
+      : new Float32Array(parameterCount);
+    model.copyParameterFrameValuesTo(values);
+    return values;
   }
 
   private completeActiveMotionResourceIfFinished(): void {
@@ -2129,6 +2181,8 @@ export class LAppModel extends CubismUserModel {
     onTerminal: DirectParameterPlanState["onTerminal"],
     playbackClockReader: { getElapsedMs: () => number | null },
   ): DirectParameterPlanCandidate {
+    const normalizedRunId = runId
+      || `direct-plan-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const semanticBindings: DirectSemanticParameterBinding[] = [];
     const seenParameterIndices = new Set<number>();
 
@@ -2253,6 +2307,7 @@ export class LAppModel extends CubismUserModel {
     return {
       ok: true,
       state: {
+      sourceId: normalizedRunId,
       mode: parsed.plan.mode,
       emotionLabel: parsed.plan.emotion_label,
       timing: parsed.timing,
@@ -2263,7 +2318,7 @@ export class LAppModel extends CubismUserModel {
       presentation: { firstGuidedChangeMs: null, lastGuidedChangeMs: null, firstSpeechPostureMs: null },
       diagnosticFrameCount: 0,
       releaseStartedAtMs: null,
-      runId: runId || ('direct-plan-' + Date.now() + '-' + Math.random().toString(36).slice(2)),
+      runId: normalizedRunId,
       onTerminal: onTerminal,
       expressionId: expressionId || null,
       terminalEmitted: false,

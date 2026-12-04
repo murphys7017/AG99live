@@ -15,6 +15,7 @@ import {
 } from "./parameterpresentation";
 
 export const PARAMETER_MIX_PRIORITY = {
+  motionResource: 0,
   ambientLocal: 20,
   ambientMaterial: 26,
   ambientModelPassive: 32,
@@ -48,6 +49,7 @@ export function resolveIdlePlanPriority(source: string): number {
 }
 
 export type ParameterContributionOwner =
+  | "motion_resource"
   | "idle_motion"
   | "speech_posture"
   | "interaction_sway"
@@ -92,6 +94,7 @@ export interface DirectSemanticParameterBinding {
 }
 
 export interface ActiveDirectParameterFrameState {
+  sourceId?: string;
   mode: "expressive" | "idle";
   emotionLabel: string;
   timing: DirectParameterExecutionPlan["timing"];
@@ -148,6 +151,7 @@ export interface ParameterContribution {
   parameterIndex: number;
   owner: ParameterContributionOwner;
   source: string;
+  handoffKey?: string;
   value: number;
   weight: number;
   priority: number;
@@ -156,7 +160,14 @@ export interface ParameterContribution {
     node: ParameterPresentationNode;
     elapsedMs: number;
     timing: DirectParameterExecutionPlan["timing"] | null;
+    retainAtZero?: boolean;
   };
+}
+
+export interface MotionResourceParameterFrame {
+  source: string;
+  baseValues: Float32Array;
+  targetValues: Float32Array;
 }
 
 export type ParameterBaseSnapshot =
@@ -233,6 +244,7 @@ const EMPTY_PARAMETER_BASE_SNAPSHOTS: ReadonlyMap<number, ParameterBaseSnapshot>
 
 export interface ActiveParameterFrameInput {
   idlePlans?: readonly ActiveIdlePlan[];
+  motionResourceFrame?: MotionResourceParameterFrame;
   speechRemainingMs?: number | null;
   externalContributions?: readonly ParameterContribution[];
   speechPosture?: readonly ParameterContribution[];
@@ -294,14 +306,30 @@ export class ActiveParameterMixer implements CubismParameterFrame {
   private parameterFrameValues = new Float32Array(0);
   private activeParameterFrameModel: CubismModel | null = null;
   private committedValueBackup = new Float32Array(0);
+  private readonly lastParameterFrameStates = new Map<number, {
+    source: string;
+    value: number;
+    velocity: number;
+  }>();
+  private readonly frameParameterSources = new Map<number, string>();
+  private activeParameterFrameSource = "model_base";
+  private activeParameterFrameDeltaSeconds = 0;
 
-  public reset(): void { this.lastPresentations.clear(); }
+  public reset(): void {
+    this.lastPresentations.clear();
+    this.lastParameterFrameStates.clear();
+    this.frameParameterSources.clear();
+  }
 
   public get parameterCount(): number {
     return this.parameterFrameValues.length;
   }
 
-  public beginParameterFrame(model: CubismModel): string | null {
+  public beginParameterFrame(
+    model: CubismModel,
+    source = "model_base",
+    deltaTimeSeconds = 0,
+  ): string | null {
     if (this.activeParameterFrameModel !== null) {
       return "parameter_mixer_frame_already_active";
     }
@@ -314,6 +342,11 @@ export class ActiveParameterMixer implements CubismParameterFrame {
       this.parameterFrameValues = new Float32Array(parameterCount);
     }
     this.parameterFrameValues.set(coreValues);
+    this.activeParameterFrameSource = source.trim() || "model_base";
+    this.activeParameterFrameDeltaSeconds = Number.isFinite(deltaTimeSeconds)
+      ? Math.max(0, Math.min(deltaTimeSeconds, 0.1))
+      : 0;
+    this.frameParameterSources.clear();
     try {
       model.beginParameterFrame(this);
     } catch (error) {
@@ -384,6 +417,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
     if (
       input.directPlan === null
       && idleStates.length === 0
+      && !input.motionResourceFrame
       && !input.externalContributions?.length
       && input.interactionSway === null
       && input.interactionGaze === null
@@ -410,6 +444,17 @@ export class ActiveParameterMixer implements CubismParameterFrame {
     );
     if (directPlan.failure) {
       return { ok: false, owner: "direct_plan", reason: directPlan.failure };
+    }
+    const motionResourceContributions = this.collectMotionResourceContributions(
+      input.motionResourceFrame,
+      model,
+    );
+    if (typeof motionResourceContributions === "string") {
+      return {
+        ok: false,
+        owner: "motion_resource",
+        reason: motionResourceContributions,
+      };
     }
     const claimedParameters = new Set(
       directPlan.releaseEligible ? [] : directPlan.contributions.map((contribution) => contribution.parameterIndex),
@@ -450,6 +495,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
             ...c,
             owner: "idle_motion",
             source: `idle_motion:${idlePlan.source}:${c.parameterIdRaw}`,
+            handoffKey: `idle_motion:${idlePlan.state.sourceId ?? idlePlan.actionId}`,
             priority: idlePlan.priority,
             weight: c.weight * attack,
           }));
@@ -490,6 +536,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
 
     const contributions = this.frameContributions;
     contributions.length = 0;
+    contributions.push(...motionResourceContributions);
     for (const { collection } of idlePlanCollections) {
       contributions.push(...collection.contributions);
     }
@@ -538,12 +585,14 @@ export class ActiveParameterMixer implements CubismParameterFrame {
           node: previous.node,
           elapsedMs: previous.elapsedMs + Math.max(0, input.deltaTimeSeconds) * 1000,
           timing: null,
+          retainAtZero: true,
         },
       });
     }
     const resolution = this.resolveFrame(
       contributions,
-      this.captureParameterBaseSnapshots(model, contributions),
+      this.captureParameterBaseSnapshots(model, contributions, input.motionResourceFrame),
+      this.activeParameterFrameSource,
     );
     if (resolution.ok === false) {
       return {
@@ -694,15 +743,30 @@ export class ActiveParameterMixer implements CubismParameterFrame {
       return `parameter_mixer_frame_commit_failed:${error instanceof Error ? error.message : String(error)}`;
     }
 
+    const deltaSeconds = this.activeParameterFrameDeltaSeconds;
+    for (let index = 0; index < parameterCount; index += 1) {
+      const value = frameValues[index];
+      const previousValue = this.committedValueBackup[index];
+      const previous = this.lastParameterFrameStates.get(index);
+      const velocity = deltaSeconds > 0
+        ? (value - previousValue) / deltaSeconds
+        : 0;
+      this.lastParameterFrameStates.set(index, {
+        source: this.frameParameterSources.get(index) ?? this.activeParameterFrameSource,
+        value,
+        velocity: Number.isFinite(velocity) ? velocity : previous?.velocity ?? 0,
+      });
+    }
     return null;
   }
 
   public resolveFrame(
     contributions: readonly ParameterContribution[],
     baseSnapshots: ReadonlyMap<number, ParameterBaseSnapshot>,
+    baseSource = "model_base",
   ): ActiveParameterMixerResolution {
     if (contributions.length === 0) {
-      this.reset();
+      this.lastPresentations.clear();
       return { ok: true, parameters: [], directPresentationSettled: true };
     }
 
@@ -746,6 +810,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
 
     const parameters: ResolvedParameterFrameEntry[] = [];
     const nextPresentations: typeof this.lastPresentations = new Map();
+    const nextParameterSources = new Map<number, string>();
     let directPresentationSettled = true;
     if (grouped.size !== this.parameterOrder.length || this.parameterOrder.some(index => !grouped.has(index))) {
       this.parameterOrder = Array.from(grouped.keys()).sort((a, b) => a - b);
@@ -819,10 +884,13 @@ export class ActiveParameterMixer implements CubismParameterFrame {
       // Lip sync is intentionally immediate; active response dynamics only
       // apply after all non-lip contributions have been synthesized.
       const presentationContributions = orderedContributions
-        .filter((contribution) => contribution.owner !== "lip_sync" && contribution.presentation);
+        .filter((contribution) => contribution.owner !== "lip_sync"
+          && contribution.presentation
+          && (contribution.weight > 0 || contribution.presentation.retainAtZero));
       const presentationContribution = presentationContributions.length > 0
         ? presentationContributions[presentationContributions.length - 1]
         : undefined;
+      const handoffKey = resolveParameterHandoffKey(orderedContributions, baseSource);
       let presentedValue = directOnlyTargetValue;
       if (presentationContribution?.presentation) {
         const node = presentationContribution.presentation.node;
@@ -831,6 +899,13 @@ export class ActiveParameterMixer implements CubismParameterFrame {
           node.drivenOffset = previous.presentedValue - baseValue;
           node.velocity = previous.node.velocity;
           node.lastElapsedMs = null;
+        } else {
+          const previousFrame = this.lastParameterFrameStates.get(parameterIndex);
+          if (previousFrame && previousFrame.source !== handoffKey) {
+            node.drivenOffset = previousFrame.value - baseValue;
+            node.velocity = previousFrame.velocity;
+            node.lastElapsedMs = null;
+          }
         }
         const presentation = resolveParameterPresentationFrame(
           presentationContribution.presentation.node,
@@ -849,6 +924,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
           directPresentationSettled &&= presentation.settled;
         }
       }
+      nextParameterSources.set(parameterIndex, handoffKey);
       // Speech uses the opening still available above the displayed expression.
       let finalValue = presentedValue;
       for (const contribution of orderedContributions) {
@@ -873,6 +949,10 @@ export class ActiveParameterMixer implements CubismParameterFrame {
     }
 
     this.lastPresentations = nextPresentations;
+    this.frameParameterSources.clear();
+    for (const [parameterIndex, source] of nextParameterSources) {
+      this.frameParameterSources.set(parameterIndex, source);
+    }
     return { ok: true, parameters, directPresentationSettled };
   }
 
@@ -925,6 +1005,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
         parameterIndex: item.parameterIndex,
         owner: "direct_plan",
         source: `direct_plan:${item.axisId}`,
+        handoffKey: `direct_plan:${planState.sourceId ?? item.axisId}`,
         value: rawFrameTargetValue,
         weight: item.weight * resolveParameterOwnershipWeight(
           elapsedMs,
@@ -936,6 +1017,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
           node: item.presentation,
           elapsedMs: planState.presentationElapsedMs,
           timing: planState.timing,
+          retainAtZero: planState.releaseStartedAtMs !== null,
         },
       });
     }
@@ -971,6 +1053,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
         parameterIndex: binding.parameterIndex,
         owner: "interaction_sway",
         source: `interaction_sway:${binding.axisId}`,
+        handoffKey: `interaction_sway:${sway.startedAtMs}:${binding.axisId}`,
         value: (sway.targetRatio >= 0
           ? interpolate(binding.neutralValue, binding.positiveValue, sway.targetRatio)
           : interpolate(binding.neutralValue, binding.negativeValue, -sway.targetRatio))
@@ -1013,6 +1096,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
         parameterIndex: binding.parameterIndex,
         owner: "interaction_gaze",
         source: `interaction_gaze:${binding.axisId}`,
+        handoffKey: `interaction_gaze:${gaze.startedAtMs}:${binding.axisId}`,
         value,
         weight: binding.weight,
         priority: PARAMETER_MIX_PRIORITY.interactionGaze,
@@ -1135,6 +1219,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
   private captureParameterBaseSnapshots(
     model: CubismModel,
     contributions: readonly ParameterContribution[],
+    motionResourceFrame?: MotionResourceParameterFrame,
   ): ReadonlyMap<number, ParameterBaseSnapshot> {
     if (contributions.length === 0) {
       return EMPTY_PARAMETER_BASE_SNAPSHOTS;
@@ -1150,16 +1235,54 @@ export class ActiveParameterMixer implements CubismParameterFrame {
         continue;
       }
       const parameterId = model.getParameterId(parameterIndex);
+      const motionBaseValue = motionResourceFrame?.baseValues[parameterIndex];
       snapshots.set(parameterIndex, {
         parameterId,
         parameterIdRaw: parameterId.getString().s,
         writable: true,
-        baseValue: model.getParameterValueByIndex(parameterIndex),
+        baseValue: motionBaseValue ?? model.getParameterValueByIndex(parameterIndex),
         minimumValue: model.getParameterMinimumValue(parameterIndex),
         maximumValue: model.getParameterMaximumValue(parameterIndex),
       });
     }
     return snapshots;
+  }
+
+  private collectMotionResourceContributions(
+    frame: MotionResourceParameterFrame | undefined,
+    model: CubismModel,
+  ): ParameterContribution[] | string {
+    if (!frame) return [];
+    const parameterCount = model.getParameterCount();
+    if (
+      !frame.source.trim()
+      || frame.baseValues.length !== parameterCount
+      || frame.targetValues.length !== parameterCount
+    ) {
+      return "parameter_mixer_motion_resource_frame_invalid";
+    }
+
+    const contributions: ParameterContribution[] = [];
+    for (let parameterIndex = 0; parameterIndex < parameterCount; parameterIndex += 1) {
+      const baseValue = frame.baseValues[parameterIndex];
+      const targetValue = frame.targetValues[parameterIndex];
+      if (!Number.isFinite(baseValue) || !Number.isFinite(targetValue)) {
+        return `parameter_mixer_motion_resource_value_invalid:${parameterIndex}`;
+      }
+      if (baseValue === targetValue) continue;
+      const parameterIdRaw = model.getParameterId(parameterIndex).getString().s;
+      contributions.push({
+        parameterIdRaw,
+        parameterIndex,
+        owner: "motion_resource",
+        source: frame.source,
+        handoffKey: frame.source,
+        value: targetValue,
+        weight: 1,
+        priority: PARAMETER_MIX_PRIORITY.motionResource,
+      });
+    }
+    return contributions;
   }
 }
 
@@ -1248,7 +1371,8 @@ function validateContribution(
 function isParameterContributionOwner(
   owner: unknown,
 ): owner is ParameterContributionOwner {
-  return owner === "idle_motion"
+  return owner === "motion_resource"
+    || owner === "idle_motion"
     || owner === "speech_posture"
     || owner === "pose_release"
     || owner === "interaction_sway"
@@ -1260,6 +1384,29 @@ function isParameterContributionOwner(
     || owner === "automatic_blink"
     || owner === "expression"
     || owner === "breath";
+}
+
+function resolveParameterHandoffKey(
+  contributions: readonly ParameterContribution[],
+  baseSource: string,
+): string {
+  let source = baseSource;
+  for (const contribution of contributions) {
+    if (
+      contribution.weight <= 0
+      || (contribution.owner !== "motion_resource"
+        && contribution.owner !== "idle_motion"
+        && contribution.owner !== "direct_plan"
+        && contribution.owner !== "speech_posture"
+        && contribution.owner !== "interaction_sway"
+        && contribution.owner !== "interaction_gaze")
+    ) {
+      continue;
+    }
+    source = contribution.handoffKey
+      || `${contribution.owner}:${contribution.source}`;
+  }
+  return source === baseSource ? baseSource : `${baseSource}|${source}`;
 }
 
 function resolveContributionValue(
