@@ -1,7 +1,10 @@
 import { CubismFramework } from "@framework/live2dcubismframework";
 import type { CubismIdHandle } from "@framework/id/cubismid";
 import type { GazeTarget } from "../../../types/live2d-runtime";
-import type { CubismModel } from "@framework/model/cubismmodel";
+import type {
+  CubismModel,
+  CubismParameterFrame,
+} from "@framework/model/cubismmodel";
 import type { csmVector } from "@framework/type/csmvector";
 import type { DirectParameterExecutionPlan } from "./directparameterplan";
 import {
@@ -268,7 +271,7 @@ export type ActiveParameterFrameExecution =
  * pass and one frozen Cubism base snapshot. It also owns the sole commit from
  * the frame workspace into Cubism Core after all simulation stages complete.
  */
-export class ActiveParameterMixer {
+export class ActiveParameterMixer implements CubismParameterFrame {
   // Bindings are per audio attachment. A short tail can settle naturally
   // before a longer voiced tail gradually takes back the released parameter.
   private parameterOrder: number[] = [];
@@ -286,11 +289,86 @@ export class ActiveParameterMixer {
   }>>();
   private speechClaimedAt = new WeakMap<ParameterPresentationNode, number>();
   private lastPresentations = new Map<number, {
-    node: ParameterPresentationNode; elapsedMs: number;
+    node: ParameterPresentationNode; elapsedMs: number; presentedValue: number;
   }>();
+  private parameterFrameValues = new Float32Array(0);
+  private activeParameterFrameModel: CubismModel | null = null;
   private committedValueBackup = new Float32Array(0);
 
   public reset(): void { this.lastPresentations.clear(); }
+
+  public get parameterCount(): number {
+    return this.parameterFrameValues.length;
+  }
+
+  public beginParameterFrame(model: CubismModel): string | null {
+    if (this.activeParameterFrameModel !== null) {
+      return "parameter_mixer_frame_already_active";
+    }
+    const parameterCount = model.getParameterCount();
+    const coreValues = model.getModel().parameters.values;
+    if (coreValues.length !== parameterCount) {
+      return "parameter_mixer_frame_size_mismatch";
+    }
+    if (this.parameterFrameValues.length !== parameterCount) {
+      this.parameterFrameValues = new Float32Array(parameterCount);
+    }
+    this.parameterFrameValues.set(coreValues);
+    try {
+      model.beginParameterFrame(this);
+    } catch (error) {
+      return `parameter_mixer_frame_start_failed:${error instanceof Error ? error.message : String(error)}`;
+    }
+    this.activeParameterFrameModel = model;
+    return null;
+  }
+
+  public endParameterFrame(model: CubismModel): void {
+    if (this.activeParameterFrameModel !== model) {
+      return;
+    }
+    model.endParameterFrame();
+    this.activeParameterFrameModel = null;
+  }
+
+  public getValue(parameterIndex: number): number {
+    if (
+      this.activeParameterFrameModel === null
+      || parameterIndex < 0
+      || parameterIndex >= this.parameterFrameValues.length
+    ) {
+      throw new RangeError("parameter_mixer_frame_index_out_of_range");
+    }
+    return this.parameterFrameValues[parameterIndex];
+  }
+
+  public setValue(
+    parameterIndex: number,
+    value: number,
+    weight: number,
+  ): void {
+    if (
+      this.activeParameterFrameModel === null
+      || parameterIndex < 0
+      || parameterIndex >= this.parameterFrameValues.length
+    ) {
+      throw new RangeError("parameter_mixer_frame_index_out_of_range");
+    }
+    this.parameterFrameValues[parameterIndex] = weight === 1
+      ? value
+      : this.parameterFrameValues[parameterIndex] * (1 - weight) + value * weight;
+  }
+
+  public copyValuesTo(target: Float32Array): void {
+    if (
+      this.activeParameterFrameModel === null
+      || target.length !== this.parameterFrameValues.length
+    ) {
+      throw new RangeError("parameter_mixer_frame_copy_size_mismatch");
+    }
+    target.set(this.parameterFrameValues);
+  }
+
   public resolveActiveFrame(
     input: ActiveParameterFrameInput,
   ): ActiveParameterFrameExecution {
@@ -561,14 +639,14 @@ export class ActiveParameterMixer {
   }
 
   public commitParameterFrame(model: CubismModel): string | null {
-    let frameValues: Float32Array;
-    try {
-      frameValues = model.getParameterFrameValues();
-    } catch (error) {
-      return `parameter_mixer_frame_not_active:${error instanceof Error ? error.message : String(error)}`;
-    }
-
     const parameterCount = model.getParameterCount();
+    if (
+      this.activeParameterFrameModel !== model
+      || this.parameterFrameValues.length !== parameterCount
+    ) {
+      return "parameter_mixer_frame_not_active";
+    }
+    const frameValues = this.parameterFrameValues;
     const coreValues = model.getModel().parameters.values;
     if (frameValues.length !== parameterCount || coreValues.length !== parameterCount) {
       return "parameter_mixer_frame_size_mismatch";
@@ -594,6 +672,7 @@ export class ActiveParameterMixer {
     }
 
     model.endParameterFrame();
+    this.activeParameterFrameModel = null;
     try {
       for (let index = 0; index < parameterCount; index += 1) {
         model.setParameterValueByIndex(index, frameValues[index]);
@@ -749,13 +828,10 @@ export class ActiveParameterMixer {
         const node = presentationContribution.presentation.node;
         const previous = this.lastPresentations.get(parameterIndex);
         if (previous && previous.node !== node) {
-          node.drivenOffset = previous.node.drivenOffset;
+          node.drivenOffset = previous.presentedValue - baseValue;
           node.velocity = previous.node.velocity;
           node.lastElapsedMs = null;
         }
-        nextPresentations.set(parameterIndex, {
-          node, elapsedMs: presentationContribution.presentation.elapsedMs,
-        });
         const presentation = resolveParameterPresentationFrame(
           presentationContribution.presentation.node,
           directOnlyTargetValue,
@@ -764,6 +840,11 @@ export class ActiveParameterMixer {
           presentationContribution.presentation.timing,
         );
         presentedValue = presentation.drivenValue;
+        nextPresentations.set(parameterIndex, {
+          node,
+          elapsedMs: presentationContribution.presentation.elapsedMs,
+          presentedValue: clamp(presentedValue, minValue, maxValue),
+        });
         if (presentationContribution.owner === "direct_plan") {
           directPresentationSettled &&= presentation.settled;
         }

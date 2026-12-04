@@ -77,8 +77,8 @@ PASSIVE_BEHAVIOR_SYSTEM_PROMPT = (
 - motion_steps 只放当前动作需要变化的轴，数值必须位于该轴给出的 value_range。
 - motion_steps 最多使用 """
     + str(MAX_IDLE_MOTION_STEPS)
-    + """ 个步骤，后台动作优先保持短小、缓慢和低频。
-- duration_hint_ms 使用 3000 到 10000 的整数，通常选择 4000 到 6000。动作应缓慢进入、平缓回位，克制、轻微、自然，避免突然转头、快速摆动或连续重复同一动作。
+    + """ 个步骤，后台动作保持低频、节奏舒展。
+- duration_hint_ms 使用 3000 到 10000 的整数，通常选择 4000 到 6000。动作应缓慢进入、平缓回位，表现平静不等于参数偏移要小；emit 的非中性动作至少移动 neutral 到 strong_range 所选语义方向端点行程的 35%，让小画面中也能清楚看见。避免突然转头、快速摆动或连续重复同一动作。
 """
 )
 
@@ -104,6 +104,7 @@ def build_passive_behavior_prompt(
                 "usage_notes": _short_text(axis.get("usage_notes"), 160),
                 "description": _short_text(axis.get("description"), 160),
                 "value_range": value_range,
+                "strong_range": axis.get("strong_range"),
                 "neutral": axis.get("neutral"),
             }
         )

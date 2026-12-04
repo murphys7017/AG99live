@@ -7,8 +7,8 @@ import { createPcmOutputSession, type PcmOutputSession } from "./pcmOutputSessio
 const SPEECH_OUTPUT_FADE_INITIAL_GAIN = 0;
 const SPEECH_OUTPUT_FADE_DURATION_SECONDS = 0.003;
 const SPEECH_OUTPUT_PRIMER_DURATION_SECONDS = 0.12;
-// The wake signal must survive conversion to a 16-bit output mix.
-const SPEECH_OUTPUT_WAKE_GAIN = 2 / 32768;
+// Keep enough headroom to survive 16-bit quantization and downstream attenuation.
+const SPEECH_OUTPUT_WAKE_GAIN = 32 / 32768;
 const SPEECH_OUTPUT_KEEPALIVE_FREQUENCY_HZ = 20;
 
 export interface SpeechOutputSession {

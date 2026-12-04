@@ -15,6 +15,13 @@ import { csmMap } from '../type/csmmap';
 import { csmVector } from '../type/csmvector';
 import { CSM_ASSERT } from '../utils/cubismdebug';
 
+export interface CubismParameterFrame {
+  readonly parameterCount: number;
+  getValue(parameterIndex: number): number;
+  setValue(parameterIndex: number, value: number, weight: number): void;
+  copyValuesTo(target: Float32Array): void;
+}
+
 /**
  * SDK側から与えられたDrawableの乗算色・スクリーン色上書きフラグと
  * その色を保持する構造体
@@ -138,45 +145,42 @@ export class CubismModel {
   public saveParameters(): void {
     const parameterCount: number = this._model.parameters.count;
     const savedParameterCount: number = this._savedParameters.getSize();
-    const parameterValues = this.getParameterValues();
-
     for (let i = 0; i < parameterCount; ++i) {
+      const value = this.getParameterValueByIndex(i);
       if (i < savedParameterCount) {
-        this._savedParameters.set(i, parameterValues[i]);
+        this._savedParameters.set(i, value);
       } else {
-        this._savedParameters.pushBack(parameterValues[i]);
+        this._savedParameters.pushBack(value);
       }
     }
   }
 
   /**
-   * Start an isolated parameter frame. SDK effects can read and update this
-   * buffer while the Core model keeps the last committed pose.
+   * Route parameter access through the frame owner while Core retains the
+   * last committed pose.
    */
-  public beginParameterFrame(): void {
-    if (this._parameterFrameValues !== null) {
+  public beginParameterFrame(frame: CubismParameterFrame): void {
+    if (this._parameterFrame !== null) {
       throw new Error('cubism_parameter_frame_already_active');
     }
-    if (this._parameterFrameValuesStorage.length !== this.getParameterCount()) {
-      this._parameterFrameValuesStorage = new Float32Array(this.getParameterCount());
+    if (frame.parameterCount !== this.getParameterCount()) {
+      throw new Error('cubism_parameter_frame_size_mismatch');
     }
-    this._parameterFrameValuesStorage.set(this._parameterValues);
-    this._parameterFrameValues = this._parameterFrameValuesStorage;
+    this._parameterFrame = frame;
   }
 
-  private getParameterValues(): Float32Array {
-    return this._parameterFrameValues ?? this._parameterValues;
-  }
-
-  public getParameterFrameValues(): Float32Array {
-    if (this._parameterFrameValues === null) {
+  public copyParameterFrameValuesTo(target: Float32Array): void {
+    if (this._parameterFrame === null) {
       throw new Error('cubism_parameter_frame_not_active');
     }
-    return this._parameterFrameValues;
+    if (target.length !== this.getParameterCount()) {
+      throw new RangeError('cubism_parameter_frame_copy_size_mismatch');
+    }
+    this._parameterFrame.copyValuesTo(target);
   }
 
   public endParameterFrame(): void {
-    this._parameterFrameValues = null;
+    this._parameterFrame = null;
   }
 
   /**
@@ -914,7 +918,8 @@ export class CubismModel {
       0 <= parameterIndex && parameterIndex < this.getParameterCount()
     );
 
-    return this.getParameterValues()[parameterIndex];
+    return this._parameterFrame?.getValue(parameterIndex)
+      ?? this._parameterValues[parameterIndex];
   }
 
   /**
@@ -964,13 +969,15 @@ export class CubismModel {
       value = this._model.parameters.minimumValues[parameterIndex];
     }
 
-    const parameterValues = this.getParameterValues();
-    parameterValues[parameterIndex] =
+    if (this._parameterFrame !== null) {
+      this._parameterFrame.setValue(parameterIndex, value, weight);
+      return;
+    }
+    this._parameterValues[parameterIndex] =
       weight == 1
         ? value
-        : (parameterValues[parameterIndex] =
-            parameterValues[parameterIndex] * (1 - weight) +
-            value * weight);
+        : this._parameterValues[parameterIndex] * (1 - weight) +
+          value * weight;
   }
 
   /**
@@ -1414,14 +1421,12 @@ export class CubismModel {
   public loadParameters(): void {
     let parameterCount: number = this._model.parameters.count;
     const savedParameterCount: number = this._savedParameters.getSize();
-    const parameterValues = this.getParameterValues();
-
     if (parameterCount > savedParameterCount) {
       parameterCount = savedParameterCount;
     }
 
     for (let i = 0; i < parameterCount; ++i) {
-      parameterValues[i] = this._savedParameters.at(i);
+      this.setParameterValueByIndex(i, this._savedParameters.at(i));
     }
   }
 
@@ -1432,10 +1437,7 @@ export class CubismModel {
     CSM_ASSERT(this._model);
 
     this._parameterValues = this._model.parameters.values;
-    this._parameterFrameValues = null;
-    this._parameterFrameValuesStorage = new Float32Array(
-      this._model.parameters.count,
-    );
+    this._parameterFrame = null;
     this._partOpacities = this._model.parts.opacities;
     this._parameterMaximumValues = this._model.parameters.maximumValues;
     this._parameterMinimumValues = this._model.parameters.minimumValues;
@@ -1559,8 +1561,7 @@ export class CubismModel {
   public constructor(model: Live2DCubismCore.Model) {
     this._model = model;
     this._parameterValues = null;
-    this._parameterFrameValues = null;
-    this._parameterFrameValuesStorage = new Float32Array(0);
+    this._parameterFrame = null;
     this._parameterMaximumValues = null;
     this._parameterMinimumValues = null;
     this._partOpacities = null;
@@ -1591,8 +1592,7 @@ export class CubismModel {
    * デストラクタ相当の処理
    */
   public release(): void {
-    this._parameterFrameValues = null;
-    this._parameterFrameValuesStorage = new Float32Array(0);
+    this._parameterFrame = null;
     this._model.release();
     this._model = null;
   }
@@ -1616,8 +1616,7 @@ export class CubismModel {
   private _model: Live2DCubismCore.Model; // モデル
 
   private _parameterValues: Float32Array; // パラメータの値のリスト
-  private _parameterFrameValues: Float32Array | null;
-  private _parameterFrameValuesStorage: Float32Array;
+  private _parameterFrame: CubismParameterFrame | null;
   private _parameterMaximumValues: Float32Array; // パラメータの最大値のリスト
   private _parameterMinimumValues: Float32Array; // パラメータの最小値のリスト
 

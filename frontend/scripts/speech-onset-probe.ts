@@ -43,6 +43,11 @@ export async function run() {
       }
     })`,
   ], { type: "text/javascript" }));
+  let fixtureOnset: {
+    firstNonzeroMs: number;
+    firstAboveThresholdMs: number;
+    threshold: number;
+  } | null = null;
   try {
     await context.audioWorklet.addModule(worklet);
     const wav = (window as Window & {fixtureWav?: string}).fixtureWav;
@@ -52,15 +57,25 @@ export async function run() {
       const bytes = Uint8Array.from(atob(wav), c => c.charCodeAt(0));
       fileUrl = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
       const decoded = (await context.decodeAudioData(bytes.buffer)).getChannelData(0);
-      const onset = decoded.findIndex(sample => Math.abs(sample) >= 0.02);
-      check(onset >= 0, "Fixture needs a voiced onset");
-      pcm = decoded.slice(onset, onset + 16000);
+      const firstNonzero = decoded.findIndex(sample => sample !== 0);
+      const firstAboveThreshold = decoded.findIndex(sample => Math.abs(sample) >= 0.02);
+      check(firstNonzero >= 0 && firstAboveThreshold >= 0, "Fixture needs a non-silent onset");
+      fixtureOnset = {
+        firstNonzeroMs: firstNonzero * 1000 / context.sampleRate,
+        firstAboveThresholdMs: firstAboveThreshold * 1000 / context.sampleRate,
+        threshold: 0.02,
+      };
+      // Preserve sample zero so leading silence or a weak initial phoneme is
+      // measured instead of silently trimmed out of the fixture.
+      pcm = decoded.slice(0, Math.min(decoded.length, 16000));
     }
     async function verify(session: typeof cold, input: Float32Array, interruptBeforeFlush = false) {
       const tap = new AudioWorkletNode(context, "capture");
       const frames: number[] = [];
+      let firstCapturedFrame: number | null = null;
       let voicedFrame = -1;
       tap.port.onmessage = ({ data }) => {
+        if (firstCapturedFrame === null) firstCapturedFrame = data.frame;
         if (voicedFrame < 0) {
           const sample = data.samples.findIndex((v: number) => v !== 0);
           if (sample >= 0) voicedFrame = data.frame + sample;
@@ -80,14 +95,27 @@ export async function run() {
       await session.completed;
       const positionAtEndMs = session.clock.getCurrentTimeMs();
       await wait(50);
-      const first = frames.findIndex(sample => sample === input[0]);
-      check(first >= 0 && input.every((v, i) => frames[first + i] === v), "Speech samples lost or changed");
+      const firstInputSignal = input.findIndex(sample => sample !== 0);
+      let startErrorMs: number | null = null;
+      if (firstInputSignal >= 0) {
+        const first = voicedFrame - firstInputSignal - (firstCapturedFrame ?? 0);
+        const mismatch = first >= 0
+          ? input.findIndex((sample, index) => frames[first + index] !== sample)
+          : -1;
+        check(first >= 0 && first + input.length <= frames.length && mismatch < 0,
+          `Speech samples lost or changed: input=${input.length}, captured=${frames.length}, `
+          + `firstInputSignal=${firstInputSignal}, voicedFrame=${voicedFrame}, mismatch=${mismatch}`);
+        // Compare the public start event against the first nonzero AudioWorklet
+        // frame, mapped independently through Chromium's device timestamp.
+        const startFrame = voicedFrame - firstInputSignal;
+        startErrorMs = stamp.performanceTime! + (startFrame / context.sampleRate - stamp.contextTime!) * 1000 - at;
+        check(!!stamp.performanceTime && Math.abs(startErrorMs) <= 12,
+          "Audio timeline start differs from output waveform by " + startErrorMs + " ms");
+      } else {
+        check(input.every(sample => sample === 0) && frames.every(sample => sample === 0),
+          "Silent PCM generated non-silent output");
+      }
       check(positionAtEndMs === input.length / context.sampleRate * 1000, "Truncated presentation clock");
-      // Compare the public start event against the first nonzero AudioWorklet frame,
-      // mapped independently through Chromium's device timestamp at notification.
-      const startErrorMs = stamp.performanceTime! + (voicedFrame / context.sampleRate - stamp.contextTime!) * 1000 - at;
-      check(voicedFrame >= 0 && !!stamp.performanceTime && Math.abs(startErrorMs) <= 12,
-        "Audio timeline start differs from output waveform by " + startErrorMs + " ms");
       tap.port.close();
       tap.disconnect();
       session.dispose();
@@ -142,7 +170,10 @@ export async function run() {
     const cancelled = runtime.prepare("cancelled").then(() => false, error => error.name === "AbortError");
     await runtime.dispose();
     check(await cancelled, "Disposed output reported ready");
-    return { startupMs, idleOutputMs, coldStart, continuous, afterIdle, afterSuspend, primers: primers(), fileDurationMs };
+    return {
+      startupMs, idleOutputMs, coldStart, continuous, afterIdle, afterSuspend,
+      primers: primers(), fileDurationMs, fixtureOnset,
+    };
   } finally {
     URL.revokeObjectURL(worklet);
     await runtime.dispose();

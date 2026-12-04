@@ -277,7 +277,7 @@ export class CubismPhysics {
     let currentOutputs: CubismPhysicsOutput[];
     let currentParticles: CubismPhysicsParticle[];
 
-    const parameterValues: Float32Array = model.getParameterFrameValues();
+    const parameterValues = this.copyModelParameters(model);
     const parameterMaximumValues: Float32Array =
       model.getModel().parameters.maximumValues;
     const parameterMinimumValues: Float32Array =
@@ -426,6 +426,8 @@ export class CubismPhysics {
         }
       }
     }
+
+    this.applyParameterValues(model, parameterValues);
   }
 
   /**
@@ -484,7 +486,7 @@ export class CubismPhysics {
       return;
     }
 
-    const parameterValues: Float32Array = model.getParameterFrameValues();
+    const parameterValues = this.copyModelParameters(model);
     const parameterMaximumValues: Float32Array =
       model.getModel().parameters.maximumValues;
     const parameterMinimumValues: Float32Array =
@@ -692,7 +694,7 @@ export class CubismPhysics {
   public interpolate(model: CubismModel, weight: number): void {
     let currentOutputs: CubismPhysicsOutput[];
     let currentSetting: CubismPhysicsSubRig;
-    const parameterValues: Float32Array = model.getParameterFrameValues();
+    const parameterValues = this.copyModelParameters(model);
     const parameterMaximumValues: Float32Array =
       model.getModel().parameters.maximumValues;
     const parameterMinimumValues: Float32Array =
@@ -745,6 +747,24 @@ export class CubismPhysics {
         }
       }
     }
+
+    this.applyParameterValues(model, parameterValues);
+  }
+
+  private copyModelParameters(model: CubismModel): Float32Array {
+    if ((this._parameterValues?.length ?? 0) !== model.getParameterCount()) {
+      this._parameterValues = new Float32Array(model.getParameterCount());
+    }
+    model.copyParameterFrameValuesTo(this._parameterValues);
+    return this._parameterValues;
+  }
+
+  private applyParameterValues(model: CubismModel, values: Float32Array): void {
+    for (let parameterIndex = 0; parameterIndex < values.length; ++parameterIndex) {
+      if (model.getParameterValueByIndex(parameterIndex) !== values[parameterIndex]) {
+        model.setParameterValueByIndex(parameterIndex, values[parameterIndex]);
+      }
+    }
   }
 
   /**
@@ -778,6 +798,7 @@ export class CubismPhysics {
     this._currentRigOutputs = new csmVector<PhysicsOutput>();
     this._previousRigOutputs = new csmVector<PhysicsOutput>();
     this._currentRemainTime = 0.0;
+    this._parameterValues = null;
     this._parameterCaches = null;
     this._parameterInputCaches = null;
   }
@@ -788,6 +809,9 @@ export class CubismPhysics {
   public release(): void {
     this._physicsRig = void 0;
     this._physicsRig = null;
+    this._parameterValues = null;
+    this._parameterCaches = null;
+    this._parameterInputCaches = null;
   }
 
   /**
@@ -849,6 +873,7 @@ export class CubismPhysics {
 
   _currentRemainTime: number; ///< 物理演算が処理していない時間
 
+  _parameterValues: Float32Array; ///< 一時的なパラメータ読み書き領域
   _parameterCaches: Float32Array; ///< Evaluateで利用するパラメータのキャッシュ
   _parameterInputCaches: Float32Array; ///< UpdateParticlesが動くときの入力をキャッシュ
 }

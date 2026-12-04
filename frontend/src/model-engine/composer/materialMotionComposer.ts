@@ -66,7 +66,7 @@ export const MATERIAL_COMPOSITION_RECIPES: Readonly<
     overlayChannels: ["breath", "gaze_x", "gaze_y"],
     maxOverlays: 2,
     durationMs: [4200, 6000],
-    intensityScale: 0.42,
+    intensityScale: 0.72,
     preferredTags: ["idle", "calm", "soft", "companion"],
   },
   quiet_thinking: {
@@ -76,7 +76,7 @@ export const MATERIAL_COMPOSITION_RECIPES: Readonly<
     overlayChannels: ["body_yaw", "body_roll", "breath"],
     maxOverlays: 2,
     durationMs: [1000, 2800],
-    intensityScale: 0.34,
+    intensityScale: 0.64,
     preferredTags: ["think", "thinking", "idle", "wait"],
   },
   gentle_acknowledge: {
@@ -86,7 +86,7 @@ export const MATERIAL_COMPOSITION_RECIPES: Readonly<
     overlayChannels: ["gaze_x", "gaze_y", "breath"],
     maxOverlays: 2,
     durationMs: [700, 1900],
-    intensityScale: 0.38,
+    intensityScale: 0.7,
     preferredTags: ["nod", "agree", "gentle", "soft"],
   },
   tired_waiting: {
@@ -96,7 +96,7 @@ export const MATERIAL_COMPOSITION_RECIPES: Readonly<
     overlayChannels: ["breath", "gaze_x"],
     maxOverlays: 2,
     durationMs: [1400, 3400],
-    intensityScale: 0.28,
+    intensityScale: 0.58,
     preferredTags: ["tired", "rest", "idle", "wait"],
   },
   speech_gap: {
@@ -106,7 +106,7 @@ export const MATERIAL_COMPOSITION_RECIPES: Readonly<
     overlayChannels: ["breath"],
     maxOverlays: 1,
     durationMs: [3600, 4800],
-    intensityScale: 0.24,
+    intensityScale: 0.62,
     preferredTags: ["idle", "soft", "pause"],
   },
 };
@@ -349,16 +349,29 @@ function buildAxisValues(
     if (direction === 0) {
       continue;
     }
-    const magnitude = Math.round(strengthToMagnitude(atom.strength) * intensityScale);
     for (const axisId of materialAtom.axis_ids) {
       const axis = axisById.get(axisId);
       if (!axis || values[axisId] !== undefined) {
         continue;
       }
-      const target = axis.neutral + direction * magnitude;
-      const [softMin, softMax] = axis.soft_range;
       const [valueMin, valueMax] = axis.value_range;
-      values[axisId] = clamp(target, Math.max(valueMin, softMin), Math.min(valueMax, softMax));
+      const strongMin = Math.max(valueMin, axis.strong_range[0]);
+      const strongMax = Math.min(valueMax, axis.strong_range[1]);
+      const room = direction > 0
+        ? strongMax - axis.neutral
+        : axis.neutral - strongMin;
+      if (room <= 0) {
+        continue;
+      }
+      const magnitude = Math.max(
+        1,
+        Math.round(room * strengthToRatio(atom.strength) * intensityScale),
+      );
+      values[axisId] = clamp(
+        axis.neutral + direction * magnitude,
+        strongMin,
+        strongMax,
+      );
     }
   }
   return values;
@@ -411,16 +424,16 @@ function resolveDirection(polarity: string, index: number): -1 | 0 | 1 {
   return 0;
 }
 
-function strengthToMagnitude(strength: string): number {
+function strengthToRatio(strength: string): number {
   switch (strength) {
     case "low":
-      return 9;
+      return 0.45;
     case "medium":
-      return 16;
+      return 0.7;
     case "high":
-      return 22;
+      return 0.9;
     default:
-      return 6;
+      return 0.35;
   }
 }
 

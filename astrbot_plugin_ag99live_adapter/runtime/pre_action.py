@@ -206,11 +206,27 @@ class PreActionRuntime:
         if not isinstance(neutral, (int, float)) or isinstance(neutral, bool):
             neutral = (low + high) / 2
         neutral = max(low, min(high, float(neutral)))
-        excursion = max((high - low) * 0.08, 1.0)
-        target = neutral + excursion
-        if target > high:
-            target = neutral - excursion
-        target = max(low, min(high, target))
+        strong_range = axis.get("strong_range")
+        if (
+            not isinstance(strong_range, (list, tuple))
+            or len(strong_range) != 2
+            or not all(
+                isinstance(value, (int, float)) and not isinstance(value, bool)
+                for value in strong_range
+            )
+        ):
+            strong_range = value_range
+        strong_low = max(low, float(strong_range[0]))
+        strong_high = min(high, float(strong_range[1]))
+        positive_room = max(0.0, strong_high - neutral)
+        negative_room = max(0.0, neutral - strong_low)
+        if positive_room <= 0 and negative_room <= 0:
+            return None
+        if positive_room >= negative_room:
+            target = neutral + max(1.0, positive_room * 0.35)
+        else:
+            target = neutral - max(1.0, negative_room * 0.35)
+        target = max(strong_low, min(strong_high, target))
         return normalize_motion_intent_v4_payload(
             {
                 "intent_tags": ["输入反应"],
@@ -314,6 +330,7 @@ class PreActionRuntime:
                         "positive": a.get("positive_semantics", []),
                         "value_range": a.get("value_range", [0.0, 100.0]),
                         "neutral": a.get("neutral"),
+                        "strong_range": a.get("strong_range"),
                     }
                     for a in profile_prompt_axes(profile)
                 ]

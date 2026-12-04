@@ -49,7 +49,7 @@ proactive_output_followup_20261118:
 
 state_meta:
   schema_version: 3
-  updated_at: '2026-11-15'
+  updated_at: '2026-12-04'
   purpose: 当前架构计划、所有权边界、不变量和验收缺口。历史里程碑保留在 Git 历史，不在此重复。
   baseline: AG99live 1.0.0
   code_checkpoint: 337aa0b5
@@ -187,9 +187,9 @@ architecture:
     - unsupported settings remain canonical and are not silently accepted
 
   code_status:
-    architecture: Phase 1-4 source migration complete; ambient action mixing follow-up is in the working tree
+    architecture: Phase 1-4 source migration complete; ambient action mixing and mixer-owned parameter frame follow-ups are implemented, with TypeScript live acceptance pending
     native_runtime: coordinator, transport, input, playback and model boundaries present
-    typescript_runtime: foundation, desktop host port and SessionStore port present; AmbientActionDirector/Scheduler, multi-source idle plans, bounded release overlap and foreground/thinking parameter mixing present
+    typescript_runtime: foundation, desktop host port and SessionStore port present; AmbientActionDirector/Scheduler, multi-source idle plans, bounded release overlap and foreground/thinking parameter mixing present; ActiveParameterMixer owns the parameter-frame buffer and sole Core commit
     motion_compiler: Native semantic-axis budget, repeated-direction attenuation and parameter-plan execution present
     pre_action: output.pre_action protocol and isolated Native reaction slot present
     idle_motion: output.idle_motion protocol, expiry enforcement and multi-source TypeScript idle parameter plans with gradual release present
@@ -203,6 +203,7 @@ architecture:
       - render-core Release build
       - 3/3 CTest smoke targets
       - frontend renderer/WebSDK/Node typecheck
+      - TypeScript mixer-owned parameter frame and Physics private-copy source review
       - TypeScript ambient multi-source mixing source review
       - product version consistency check across Desktop, Adapter and CMake
       - YAML parse and git diff check
@@ -220,6 +221,7 @@ live_acceptance:
   required:
     - Adapter canonical settings replay and Native reconnect
     - visible Mk6 model, motion, Physics and lip-sync quality
+    - TypeScript parameter-frame regression across idle, speech, motion, expression, blink, Physics and Pose
     - WAV/OLV waveOut timing, interruption and drain
     - real microphone enumeration, switching and capture
     - cancel, reconnect, late motion and unique receipt behavior

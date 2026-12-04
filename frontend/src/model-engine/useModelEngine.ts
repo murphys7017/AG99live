@@ -293,7 +293,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
           })
         : null;
       if (event.playbackOrigin === "conversation") {
-        blockPreAction(event.turnId);
+        handoffPreAction(event.turnId);
       }
       activePlaybackRun = {
         runId: event.runId,
@@ -509,12 +509,19 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     if (!prepared || prepared.kind !== "parameter_plan") {
       return false;
     }
+    const previousRequestId = activePreActionRequests.get(turnId);
+    if (previousRequestId === requestId) {
+      return false;
+    }
     const started = dependencies.startIdlePlan?.(
       prepared.plan,
       requestId,
       "pre_action",
     ) ?? false;
     if (started) {
+      if (previousRequestId) {
+        dependencies.releaseIdlePlan?.(previousRequestId);
+      }
       activePreActionRequests.set(turnId, requestId);
       while (activePreActionRequests.size > 256) {
         const oldestTurnId = activePreActionRequests.keys().next().value;
@@ -551,10 +558,19 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     }
   }
 
-  function handoffPreAction(turnId: string): void {
-    blockPreAction(turnId);
+  function handoffPreAction(turnId: string | null): void {
+    const normalizedTurnId = normalizeTurnId(turnId);
+    blockPreAction(normalizedTurnId);
+    const requestId = normalizedTurnId
+      ? activePreActionRequests.get(normalizedTurnId)
+      : undefined;
+    if (requestId && normalizedTurnId) {
+      dependencies.releaseIdlePlan?.(requestId);
+      activePreActionRequests.delete(normalizedTurnId);
+    }
     console.info("[ModelEngine] pre-action candidate handed off to conversation.", {
-      turnId,
+      turnId: normalizedTurnId,
+      releasedRequestId: requestId ?? null,
     });
   }
 

@@ -99,8 +99,11 @@ const AMBIENT_ACTION_MIN_DURATION_MS = 300;
 const AMBIENT_ACTION_DEFAULT_DURATION_MS = 3_000;
 const AMBIENT_ACTION_MAX_DURATION_MS = MAX_MOTION_DURATION_MS;
 const AMBIENT_ACTION_RELEASE_GRACE_MS = 750;
-// Keep the contribution graph bounded while allowing one active plan per source.
-const MAX_ACTIVE_AMBIENT_ACTIONS = 3;
+const AMBIENT_SOURCE_PRIORITY: Record<AmbientActionSource, number> = {
+  local: 20,
+  material_composition: 26,
+  model_passive: 32,
+};
 
 export function createAmbientActionDirector(
   dependencies: AmbientActionDirectorDependencies,
@@ -250,10 +253,14 @@ export function createAmbientActionDirector(
       return reject(candidate, contextReason);
     }
 
+    if (active.has(candidateId)) {
+      return reject(candidate, "ambient_action_already_active");
+    }
+    const activeEntry = active.values().next().value as ActiveAmbientAction | undefined;
     if (
-      active.has(candidateId)
-      || active.size >= MAX_ACTIVE_AMBIENT_ACTIONS
-      || [...active.values()].some((entry) => entry.candidate.source === candidate.source)
+      activeEntry
+      && AMBIENT_SOURCE_PRIORITY[candidate.source]
+        <= AMBIENT_SOURCE_PRIORITY[activeEntry.candidate.source]
     ) {
       return reject(candidate, "ambient_action_already_active");
     }
@@ -276,6 +283,9 @@ export function createAmbientActionDirector(
       return reject(normalizedCandidate, "ambient_action_start_failed");
     }
 
+    if (activeEntry) {
+      releaseAll("ambient_action_preempted_by_higher_priority");
+    }
     const durationMs = clampDuration(started.durationMs);
     active.set(candidateId, {
       candidate: normalizedCandidate,

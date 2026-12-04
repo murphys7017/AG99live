@@ -23,9 +23,8 @@ import type { ResolvedParameterFrameEntry } from "./parametermixer";
 
 export type { ExternalAudioSignalSourceOptions, ExternalAudioSignalValues };
 
-// The director admits at most three concurrent sources. Keep a small release
-// overlap budget so repeated model/profile changes cannot grow the runtime map
-// without bound while old parameter plans fade out.
+// The director admits one ambient candidate at a time. Keep a bounded release
+// overlap budget so source handoffs can fade out without growing the runtime map.
 const MAX_IDLE_PLAN_INSTANCES = 6;
 
 export interface ActiveParameterFrameFailure {
@@ -172,6 +171,15 @@ export class ActiveParameterRuntime {
     includeLipSync: boolean,
   ) {
     return this.speechSignals.advanceFrame(deltaTimeSeconds, includeLipSync);
+  }
+
+  public beginFrame(model: CubismModel): ActiveParameterFrameFailure | null {
+    const reason = this.mixer.beginParameterFrame(model);
+    return reason ? { owner: "mixed", reason } : null;
+  }
+
+  public endFrame(model: CubismModel): void {
+    this.mixer.endParameterFrame(model);
   }
 
   public commitFrame(model: CubismModel | null): ActiveParameterFrameFailure | null {

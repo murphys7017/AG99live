@@ -382,8 +382,8 @@ function buildTargetValue(
   direction: 1 | -1,
   intensityScale: number,
 ): number | null {
-  const lower = Math.max(axis.value_range[0], axis.soft_range[0]);
-  const upper = Math.min(axis.value_range[1], axis.soft_range[1]);
+  const lower = Math.max(axis.value_range[0], axis.strong_range[0]);
+  const upper = Math.min(axis.value_range[1], axis.strong_range[1]);
   const room = direction > 0 ? upper - axis.neutral : axis.neutral - lower;
   if (!Number.isFinite(room) || room <= 0) {
     return null;

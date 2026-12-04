@@ -704,7 +704,11 @@ export class LAppModel extends CubismUserModel {
     ambientMotionEnabled: boolean,
     audioSignals: ReturnType<ActiveParameterRuntime["advanceSpeechFrame"]>,
   ): void {
-    this._model.beginParameterFrame();
+    const frameStartFailure = this._activeParameterRuntime.beginFrame(this._model);
+    if (frameStartFailure) {
+      this.handleParameterMixerFailure(frameStartFailure);
+      return;
+    }
     try {
       // モーションによるパラメータ更新の有無
       let motionUpdated = false;
@@ -713,15 +717,7 @@ export class LAppModel extends CubismUserModel {
       // Read the preceding rendered pose before motion restores its base values.
       this._activeParameterRuntime.observePresentedGaze(this._model);
       this._model.loadParameters(); // 前回セーブされた状態をロード
-      if (this._motionManager.isFinished()) {
-        // モーションの再生がない場合、待機モーションの中からランダムで再生する
-        if (ambientMotionEnabled) {
-          this.startRandomMotion(
-            LAppDefine.MotionGroupIdle,
-            LAppDefine.PriorityIdle
-          );
-        }
-      } else {
+      if (!this._motionManager.isFinished()) {
         const motionDeltaTimeSeconds = this.resolveMotionResourceDeltaTime(
           deltaTimeSeconds,
         );
@@ -971,7 +967,7 @@ export class LAppModel extends CubismUserModel {
       live2dFrameMetrics.record("simulation", performance.now() - simulationStartedAt);
       live2dFrameMetrics.record("model_update", performance.now() - updateStartedAt);
     } finally {
-      this._model.endParameterFrame();
+      this._activeParameterRuntime.endFrame(this._model);
     }
   }
 
