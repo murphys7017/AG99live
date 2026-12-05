@@ -1,8 +1,8 @@
 # OLV 增量输出事件与生命周期契约
 
-更新：2026-11-15。本文是当前事件、容量与生命周期契约；实施状态和职责见 [12 实施计划](12-OLV全生命周期流式实施计划.md)，跨仓库剩余工作见 Core 的 `docs/Yakumo/dev/structured-persona-output/14-olv-remaining-work-and-acceptance.md`。
+更新：2026-12-05。本文是当前事件、容量与生命周期契约；实施状态和职责见 [12 实施计划](12-OLV全生命周期流式实施计划.md)，跨仓库剩余工作见 Core 的 `docs/Yakumo/dev/structured-persona-output/14-olv-remaining-work-and-acceptance.md`。
 
-Core、Adapter 和桌面已接通增量文本/PCM/动作 update，并实现双端信用、动作特殊状态及期限；已有局部验证，真实 Provider、Electron 播放和 Live2D 尚待联合验收。沿用现有 Turn/时间线，能力由既有 OLV 设置门控，增量输出尚未登记为独立公开能力。动作小记录/revision/anchor/融合仍是后续设计。
+Core、Adapter 和桌面已接通增量文本/PCM/动作 update，并实现双端信用、动作特殊状态及期限；已有局部验证，真实 Provider、Electron 播放和 Live2D 尚待联合验收。沿用现有 Turn/时间线，能力由既有 OLV 设置门控，增量输出尚未登记为独立公开能力。动作 Provider 当前可逐步发布计时动作数组的累计前缀；独立动作小记录和桌面端修订/锚点语义仍未完成。
 
 ## 下行音频容量契约（olv.audio_credit.v1）
 
@@ -111,18 +111,18 @@ Core 语音服务入口为 `synthesize_pcm_stream(context, event, PCMTextPart �
 | 类型 | 特有字段 | 语义 |
 | --- | --- | --- |
 | `output.motion_stream_start` | 无 | 为该段打开动作输入，不将 pending 当作 absent/failed |
-| `output.motion_stream_update` | `motion_payload` | 已通过 Adapter/桌面动作契约校验入口的完整动作 payload；使用该 motion 流自己的 `seq`，允许在文本或 PCM 已开始后到达 |
+| `output.motion_stream_update` | `motion_payload`、`motion_revision`、`motion_anchor` | 已通过 Adapter/桌面动作契约校验入口的动作 payload；使用该 motion 流自己的 `seq`，允许在文本或 PCM 已开始后到达。当前 Adapter 对每次不同 payload 递增 revision 并附加 anchor，桌面目前不消费这两个字段的语义 |
 | `output.motion_stream_end` | `status`、`reason` | 动作生产结束，可选动作失败不覆盖已成功交付的核心文本/音频 |
 
 `payload` 使用现有可执行动作契约，由 ModelEngine 校验/编译，不直接写未经校验的 Live2D 参数。`profile_revision` 仍表示模型资源版本，不能替代这里的动作修订号。
 
-Adapter 的 Persona 动作 Future 完成后发送 update，再发送 motion end；无结果或超时以带原因的 failed end 收口。update 仅用于已 start 且仍 open 的流，复用公共身份，推进该 motion 流的 seq；不能改写已结束流。桌面经 `normalizeMotionPayload` 校验后交给现有 PlaybackTimeline/ModelEngine；是否实际启动还取决于当前音频/独立动作时间线及有效窗口，不保证先于首音频。
+动作 Provider 输出计时数组时，`ExpressionPrefixDecoder` 会在收到一个或多个完整数组元素后返回累计的合法前缀；Adapter 对有效前缀发布 `output.motion_stream_update`，不等待 Provider EOF。Provider EOF 后仍运行最终解析路径，并以最终结果完成 motion stream 收口。最终 payload 与已发布前缀相同时只结束流，不再重复发送同一动作。
 
-后续 T6 的 `anchor` 设计候选为 `audio_sample` 或 `segment_now`，尚不是当前 update 的已实现字段。前者应携带目标采样位置，后者表示当前姿态上的短预览；不能使用两个进程各自的 monotonic 时间进行比较。后续修订与预览融合必须先定义同一参数控制权，不能把候选字段直接塞入旧 payload。
+桌面经 `normalizeMotionPayload` 校验后更新该段动作事实。`watchStreamedExpression` 只接受模型/Profile/资源身份相同、已应用动作点完全一致且后续新增动作点的累计计划，再通过原运行身份扩展当前参数计划。它不应用任意动作替换。是否实际更新还取决于动作仍可播放、当前音频/独立动作时间线和有效窗口。
 
-桌面当前按单一 motion 流的 `seq` 接受更新；流结束后拒绝迟到更新，Turn 终止后忽略旧身份。动作 payload 由 `normalizeMotionPayload` 校验，再交给现有 PlaybackTimeline/ModelEngine；实际动作融合、revision/anchor 细粒度替换和过期窗口仍属于后续扩展，不应把当前 update 接线误认为完整动作融合。
+当前 Adapter 会写入 `motion_revision` 和 `motion_anchor`，其中现有发布路径使用 `segment_start`；桌面 parser 和动作计划扩展逻辑没有据此执行修订仲裁或时间锚点计算。字段存在不代表修订替换或锚点融合已经实现。桌面仍按单一 motion 流的 `seq` 接受更新；流结束后拒绝迟到更新，Turn 终止后忽略旧身份。
 
-动作小记录是 T6 待实施目标。当前 reader 仍在 EOF 后解析完整 JSON，桌面已释放的 payload 不会被后续 update 替换。改造前需同步正式输出契约、增量解析、revision/anchor 和身体执行入口；不能只截取旧 JSON 前缀并声称逐条执行。聊天 Provider 在途请求不支持追加 prompt 时，应另行定义有界意图请求与合并规则，不每个字重启模型。
+后续动作流工作聚焦于独立闭合动作记录的格式与失败语义，以及 `motion_revision`、锚点、更新/替换和参数所有权如何形成正式契约。需要在 producer、Adapter 与桌面间同步实现，保留累计前缀校验和最终收口去重；不能把旧 JSON 的半截内容当作闭合记录，也不能每个文本增量重新请求动作模型。
 
 ## 结束、期限与背压
 

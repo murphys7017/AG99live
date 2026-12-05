@@ -2,6 +2,7 @@ import type {
   DirectParameterPlanInput,
   DirectParameterPlanStartOptions,
   DirectParameterPlanTerminalStatus,
+  IdleParameterPlanTerminalCallback,
 } from "./direct-parameter-plan";
 
 export type {
@@ -9,6 +10,8 @@ export type {
   DirectParameterPlanStartOptions,
   DirectParameterPlanTerminalEvent,
   DirectParameterPlanTerminalStatus,
+  IdleParameterPlanTerminalCallback,
+  IdleParameterPlanTerminalEvent,
 } from "./direct-parameter-plan";
 
 export type MotionPlaybackStartResult =
@@ -109,8 +112,9 @@ declare global {
         plan: DirectParameterPlanInput,
         actionId?: string,
         source?: string | null,
+        onTerminal?: IdleParameterPlanTerminalCallback,
       ) => boolean;
-      releaseIdleParameterPlan?: (actionId?: string) => void;
+      releaseIdleParameterPlan?: (actionId?: string, reason?: string) => void;
       stopDirectParameterPlan?: (reason?: string, status?: DirectParameterPlanTerminalStatus) => void;
       releaseActiveMotion?: () => boolean;
       getDirectParameterPlanError?: () => string;

@@ -44,11 +44,25 @@ export interface MaterialMotionCompositionMetadata {
   diagnostics: string[];
 }
 
+export interface MaterialMotionCurveTrackReference {
+  atomId: string;
+  parameterId: string;
+  axisId: string;
+  sourceFragmentId: string;
+  sourceFile: string;
+  sourceDurationMs: number;
+  activeWindow: {
+    startRatio: number;
+    endRatio: number;
+  };
+}
+
 export type MaterialMotionCompositionResult =
   | {
     ok: true;
     intent: Extract<NormalizedSemanticMotionIntent, { motion_steps: MotionAxisValueStep[] }>;
     metadata: MaterialMotionCompositionMetadata;
+    curveTracks: MaterialMotionCurveTrackReference[];
   }
   | {
     ok: false;
@@ -267,6 +281,34 @@ export function composeMaterialMotion(
       `duration_ms:${durationHintMs}`,
     ],
   };
+  const materialAtomById = new Map(catalog.atoms.map((atom) => [atom.id, atom]));
+  const fragmentById = new Map(catalog.fragments.map((item) => [item.id, item]));
+  const curveTracks: MaterialMotionCurveTrackReference[] = [];
+  for (const atom of selectedAtoms) {
+    const materialAtom = materialAtomById.get(atom.id);
+    const sourceFragment = materialAtom
+      ? fragmentById.get(materialAtom.source_fragment_id)
+      : undefined;
+    const matchedAxisIds = materialAtom?.axis_ids.filter((axisId) => axisIds.has(axisId)) ?? [];
+    if (!materialAtom || !sourceFragment || matchedAxisIds.length !== 1) {
+      return failComposition("composition_curve_reference_invalid", {
+        ...metadata,
+        diagnostics: [...metadata.diagnostics, `atom:${atom.id}`],
+      });
+    }
+    curveTracks.push({
+      atomId: atom.id,
+      parameterId: materialAtom.parameter_id,
+      axisId: matchedAxisIds[0],
+      sourceFragmentId: sourceFragment.id,
+      sourceFile: sourceFragment.source_file,
+      sourceDurationMs: sourceFragment.duration_ms,
+      activeWindow: {
+        startRatio: materialAtom.active_window.start_ratio,
+        endRatio: materialAtom.active_window.end_ratio,
+      },
+    });
+  }
   return {
     ok: true,
     intent: {
@@ -281,6 +323,7 @@ export function composeMaterialMotion(
       motion_steps: steps,
     },
     metadata,
+    curveTracks,
   };
 }
 

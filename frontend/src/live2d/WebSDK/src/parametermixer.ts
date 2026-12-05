@@ -112,6 +112,12 @@ export interface ActiveIdlePlan {
   state: ActiveDirectParameterFrameState;
   source: string;
   priority: number;
+  releaseReason: string | null;
+  onTerminal?: (event: {
+    actionId: string;
+    status: "completed" | "stopped" | "failed" | "rejected";
+    reason?: string;
+  }) => void;
 }
 
 export interface ActiveInteractionSwayBinding {
@@ -210,6 +216,7 @@ export type ActiveParameterMixerResolution =
       ok: true;
       parameters: ResolvedParameterFrameEntry[];
       directPresentationSettled: boolean;
+      idlePresentationSettledByHandoff: ReadonlyMap<string, boolean>;
     }
   | {
       ok: false;
@@ -611,7 +618,9 @@ export class ActiveParameterMixer implements CubismParameterFrame {
     };
     const releasedIdlePlans: ActiveDirectParameterFrameState[] = [];
     const idlePlanExecutions = idlePlanCollections.map(({ state, collection }) => {
-      const released = collection.releaseEligible;
+      const sourceKey = `idle_motion:${state.sourceId ?? ""}`;
+      const presentationSettled = resolution.idlePresentationSettledByHandoff.get(sourceKey) ?? true;
+      const released = collection.releaseEligible && presentationSettled;
       if (released) {
         releasedIdlePlans.push(state);
       }
@@ -767,7 +776,12 @@ export class ActiveParameterMixer implements CubismParameterFrame {
   ): ActiveParameterMixerResolution {
     if (contributions.length === 0) {
       this.lastPresentations.clear();
-      return { ok: true, parameters: [], directPresentationSettled: true };
+      return {
+        ok: true,
+        parameters: [],
+        directPresentationSettled: true,
+        idlePresentationSettledByHandoff: new Map(),
+      };
     }
 
     for (const group of this.frameGroups.values()) {
@@ -811,6 +825,7 @@ export class ActiveParameterMixer implements CubismParameterFrame {
     const parameters: ResolvedParameterFrameEntry[] = [];
     const nextPresentations: typeof this.lastPresentations = new Map();
     const nextParameterSources = new Map<number, string>();
+    const idlePresentationSettledByHandoff = new Map<string, boolean>();
     let directPresentationSettled = true;
     if (grouped.size !== this.parameterOrder.length || this.parameterOrder.some(index => !grouped.has(index))) {
       this.parameterOrder = Array.from(grouped.keys()).sort((a, b) => a - b);
@@ -922,6 +937,14 @@ export class ActiveParameterMixer implements CubismParameterFrame {
         });
         if (presentationContribution.owner === "direct_plan") {
           directPresentationSettled &&= presentation.settled;
+        } else if (presentationContribution.owner === "idle_motion") {
+          const source = presentationContribution.handoffKey
+            || `idle_motion:${presentationContribution.source}`;
+          idlePresentationSettledByHandoff.set(
+            source,
+            (idlePresentationSettledByHandoff.get(source) ?? true)
+              && presentation.settled,
+          );
         }
       }
       nextParameterSources.set(parameterIndex, handoffKey);
@@ -953,7 +976,12 @@ export class ActiveParameterMixer implements CubismParameterFrame {
     for (const [parameterIndex, source] of nextParameterSources) {
       this.frameParameterSources.set(parameterIndex, source);
     }
-    return { ok: true, parameters, directPresentationSettled };
+    return {
+      ok: true,
+      parameters,
+      directPresentationSettled,
+      idlePresentationSettledByHandoff,
+    };
   }
 
   private collectDirectPlanContributions(

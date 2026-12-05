@@ -2,7 +2,7 @@
 
 > **状态：源码对照完成；产品定位与命名已确认，能力拆分顺序待定。**
 >
-> 本文是三份相关文档中的主文档：它记录两个仓库的真实职责、所有权边界和建议顺序。产品定位与名称归属见 [AG99 与 AG99live 产品定位与项目职责讨论稿](11-产品定位与项目职责讨论稿.md)；参考项目的抽象原则见 [参考项目与能力契约](08-参考项目与能力契约.md)，N.E.K.O 的产品功能见 [N.E.K.O 功能学习与 AG99live 边界扩展](06-N.E.K.O功能学习与AG99live边界扩展.md)。
+> 本文是三份相关文档中的主文档：它记录两个仓库的真实职责、所有权边界和建议顺序。产品定位与名称归属见 [AG99 与 AG99live 产品定位与项目职责](11-产品定位与项目职责.md)；参考项目的抽象原则见 [参考项目与能力契约](08-参考项目与能力契约.md)，N.E.K.O 的产品功能见 [N.E.K.O 功能学习与 AG99live 边界扩展](06-N.E.K.O功能学习与AG99live边界扩展.md)。
 >
 > 本文中 “AG99” 指以桌面体验为中心的智能体主应用及其内部运行时；AstrBot 是上游来源。代码标识如 `astrbot` 包、`astrbot_plugin_` 前缀仍保留原样。
 
@@ -91,7 +91,7 @@ TypeScript 的 `usePetDesktopRuntime` 是 Vue 进程内的组合根，负责组�
 | `ag99live.motion` | Adapter + Desktop | 动作语义、profile、参数计划 |
 | `ag99live.desktop.playback` | Desktop / Native | Timeline、音频、字幕、动作终态 |
 | `ag99live.desktop.model` | Desktop / Native | 模型发现、加载和卸载 |
-| `ag99live.scene` | Adapter + Desktop（候选） | 目标是承载低频场景事实和桌宠交互信号；当前无对应协议消息或 Adapter→AG99 Observation 接线 |
+| `ag99live.scene` | Adapter + Desktop（候选） | 统一场景能力仍是目标。桌面截图和 Presence 已通过现有采集协议进入 Core `SnapshotHub`，桌面感知插件据此提交 `desktop_changed`、`desktop_returned`；触摸、桌面忙闲等场景尚未接入 |
 | `ag99live.surface` | AG99 Web + Desktop bridge | snapshot、action 和最小权限 |
 
 第一阶段这些 capability 都是静态导入。每个 capability 至少声明 ID、版本、依赖、启动/停止入口、输入输出、失败策略和诊断。
@@ -100,12 +100,12 @@ TypeScript 的 `usePetDesktopRuntime` 是 Vue 进程内的组合根，负责组�
 
 ## 6. 待设计的纵向切片：桌面主动性分层
 
-主动表达策略由 AG99 负责；AG99live 只发布桌面状态和运行时播放事实。桌面仍主要接收 AG99 的主动输出：`send_by_session()` 建立桌面 Turn 并发送播放内容。桌面观察由独立的 `astrbot_plugin_ag99_desktop_awareness` 消费 Core SnapshotHub 中的帧和状态，在插件内完成变化比较与返回检测，再通过受限 Runtime Observation Sensor 提交给 Personal Runtime。
+主动表达策略由 AG99 负责；AG99live 发布桌面截图、Presence 状态和运行时播放事实。桌面仍接收 AG99 的主动输出：`send_by_session()` 建立桌面 Turn 并发送播放内容。Adapter 通过截图采集与 Presence 请求/结果协议取得桌面数据，由 `DesktopStateStore` 将带平台作用域的 `desktop_state` 快照和短期帧附件发布到 Core `SnapshotHub`。独立的 `astrbot_plugin_ag99_desktop_awareness` 订阅该快照，在插件内完成画面变化比较和返回事实识别，再通过受限 Runtime Observation Sensor 提交给 Personal Runtime。
 
-AG99 的 `Context.register_runtime_observation_sensor()` 可注册受限的事实来源，返回的 `RuntimeObservationSensorHandle.submit()` 可向现有 Personal Runtime Inbox 推送事实。`astrbot_plugin_ag99_desktop_awareness` 注册桌面变化 sensor，并通过 Core SnapshotHub 读取 AG99live 提供的帧和状态。`personal_action` 和 `proactive_output` 是被校验器拒绝的保留 kind，不能作为插件 Observation 提交。
-桌面变化 Observation 只传递短期帧引用、修订号和连接代际；Personal 在构建支持视觉的策略请求时按当前 `SnapshotScope` 解析图片并放入本次 `ProviderRequest`，状态订阅、普通对话和历史记录都不直接携带原始截图。返回事实使用独立的可撤销令牌，在禁用、断连、客户端输入恢复或新一轮返回事件到达时撤销旧事实，避免过期的主动表达继续排队。
+AG99 的 `Context.register_runtime_observation_sensor()` 注册受限事实来源，返回的 `RuntimeObservationSensorHandle.submit()` 向现有 Personal Runtime Inbox 推送事实。桌面感知插件注册桌面变化和返回电脑两个 Sensor，并从 Core `SnapshotHub` 读取 AG99live 发布的帧和状态。`personal_action` 和 `proactive_output` 是被校验器拒绝的保留 kind，不能作为插件 Observation 提交。
+桌面变化 Observation 只传递短期帧引用、修订号和连接代际；Personal 在构建支持视觉的策略请求时按当前 `SnapshotScope` 解析图片并放入本次 `ProviderRequest`，状态订阅、普通对话和历史记录都不直接携带原始截图。变化和返回事实都带有效期及来源管理的撤销信号；当前没有把 AstrBot 聊天输入直接连接到桌面事实撤销信号。Personal Runtime Gate 会检查会话忙碌状态，暂缓事实仍可能在有效期内重新评估。
 
-当前桌面→Adapter 已有文本/可选截图、麦克风流、打断与播放回执、设置和历史操作、Profile/动作调校及 Motion Lab 等消息。桌面返回已在独立感知插件中作为 `desktop_returned` Observation 实现，但仍没有“触摸宠物”“桌面忙闲”等统一场景事实。因此以下仍是候选事件：
+当前桌面→Adapter 已有文本/可选截图、麦克风流、打断与播放回执、设置和历史操作、Profile/动作调校及 Motion Lab 等消息。桌面变化和返回电脑已通过共享 `desktop_state` 快照及独立感知插件进入 Personal Runtime；仍未接入的是触摸互动、桌面忙闲等其他场景事实。因此以下仍是候选事件：
 
 ```text
 pet_interaction
@@ -117,7 +117,7 @@ desktop_busy_or_available
 
 1. **语义决策**：是否有值得表达的内容、说什么、是否进入长对话，仍由 AG99 的 Observation Inbox、Gate、Policy 和 Persona/Output 决定。
 2. **本地时机/输出准入**：桌面端根据当前交互、播放、安静模式和窗口状态，决定主动表达此刻可直接呈现、短暂延后还是抑制。该层只判断“现在适不适合开口”，不决定表达内容或创建第二套主动策略；目前这层尚未定义或实现。
-3. **事实传递**：若 AG99 的 Policy 需要桌面事实，桌面端只发送经过授权、去抖/合并的低频事件，经新增协议消息进入 Adapter，再调用已注册的 Runtime Observation handle；不发送每帧、鼠标轨迹或连续设备状态。
+3. **事实传递**：已实现的桌面变化和返回事实沿 `AG99live → Core SnapshotHub → 桌面感知插件 → Runtime Observation Sensor` 流转。新增事实先确定由本地表现消费、发布到共享状态，还是作为离散 Observation 提交；只有现有边界无法承载且确有跨进程传输需要时才增加协议消息。高频帧、鼠标轨迹和连续设备状态不直接提交给 Policy。
 4. **输出与收口**：获准的内容继续走现有 `send_by_session()`、`output.segment.v6`、PlaybackTimeline 和 Turn 终态；桌面本地准入需要能延后/抑制输出并保持终态正确，不应伪造播放成功。
 
 时机层的实现位置仍待选择：可以从现有桌面 turn/playback 状态与本地状态机扩展，也可以独立成小型 Admission Policy；不应先假定需要新的 AG99 scheduler。
@@ -145,7 +145,7 @@ desktop_busy_or_available
 
 ### Phase 2：明确主动表达的本地准入边界
 
-先从 AG99 和 AG99live 真实调用链确认语义决策、桌面事实输入、本地输出准入及终态 owner；再决定新增何种最小协议消息和 Adapter sensor 提交路径。复用 AG99 主动对话、记忆和 Provider，不另建主动策略。MotionLab 继续作为诊断 surface。
+现有桌面变化和返回事实的采集、快照发布、Sensor 提交及 Personal Policy 调用链已经明确。后续先确定本地输出准入与语义表达终态的边界，再针对触摸或桌面忙闲等具体场景确定事实来源和最小接入方式；不为已接通的事实重复设计协议或 Adapter Sensor。复用 AG99 主动对话、记忆和 Provider，不另建主动策略。MotionLab 继续作为诊断 surface。
 
 ### Phase 3：逐步拆分组合根
 
@@ -181,7 +181,7 @@ desktop_busy_or_available
 仍需后续实现和真实运行验收：
 
 - capability registry 的实际代码契约；
-- 桌面场景事实到 AG99 Observation Inbox 的协议与 Adapter 接线；
+- 触摸互动、桌面忙闲等新增场景事实的来源、共享状态或 Observation 接入方式；
 - 本地即时开口准入与 AG99 主动策略的行为边界及终态收口；
 - 插件重载与存活平台实例之间的完整清理/重绑定行为；
 - TypeScript 与 Native 对同一组协议样本的行为一致性；

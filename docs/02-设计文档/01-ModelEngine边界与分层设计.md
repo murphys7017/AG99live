@@ -39,7 +39,7 @@ ModelEngine 不接收原始 Persona 文本，不修改后端输出，不读取 W
 
 ## 运行与参数融合
 
-ModelEngine 在 Timeline 已建立段时钟后开始动作。Live2D runtime 的 `ActiveParameterMixer` 以 Cubism 当前基值为基础融合 Direct Plan、思考随动、语音随动和合法运行贡献；`ParameterPresentation` 对结果应用响应策略。前景动作只接管重叠参数，口型保持最高优先级，不通过启动动作时清空其他贡献来完成切换。
+ModelEngine 在 Timeline 已建立段时钟后开始动作。Live2D runtime 的 `ActiveParameterMixer` 以 Cubism 当前基值为基础融合 Direct Plan、Cubism motion resource 帧、思考随动、语音随动和合法运行贡献；`ParameterPresentation` 对结果应用响应策略。混合器按参数保存上一帧的来源、呈现值和速度，来源切换从当前呈现状态开始衔接。前景动作只接管重叠参数，口型保持最高优先级，不通过启动动作时清空其他贡献来完成切换。
 
 计划自然结束时，Direct Plan 的所有权按既有收束规则回到当前 Cubism 基值。这个过程不冻结环境动作，也不依赖额外 timeout。
 

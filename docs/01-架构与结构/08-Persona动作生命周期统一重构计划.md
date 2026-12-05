@@ -1,7 +1,7 @@
 # Persona 动作生命周期统一重构计划
 
-更新：2026-10-28
-状态：阶段 1-5 已完成源码实施与复核；阶段 6 的目标环境验收尚未开始。
+更新：2026-12-05
+状态：阶段 1-5 已完成源码实施与复核；阶段 6 尚未形成满足完成标准的目标环境联合验收记录。局部边界验证不替代 Core、Provider、TTS、桌面播放和 Live2D 的联合验收。
 
 ## 目标
 
@@ -153,7 +153,7 @@ M0、M1、M2 是交付模式；persona_effect 和 independent_motion 是动作�
 
 2026-10-28 执行记录：归约器把采集状态 `open/closed/incomplete` 与质量状态 `reviewable/blocked` 分开；仅无终态事实保持 `open`，成功 Provider/Effect 结果为 `closed`，失败、超时、明确取消和终态冲突为 `incomplete`。未发现终态的取消不会被猜测，仍记录为 open 并附 `no_terminal_motion_result`。训练导出仅接受闭合样本；审核 schema v2 会校验数据库版本、筛选器、样本计数、诊断列表、采集状态、质量/审核字段和不可变摘要。缺失或无效 `sample_id`、非法 JSON、非对象 JSON、错误样本 schema 的事件保留 event ID/type/reason 诊断，不伪造样本。身份、来源、模式、Persona 意图、动作终态、payload 及互相矛盾的客户端播放终态保留冲突值和来源 event IDs，并阻断质量审核。训练 schema v1、raw-event schema v3 和桌面协议未变。Python 编译、CLI help、YAML parse 和 diff whitespace 检查通过；未运行测试或读取真实 Motion Lab 数据库，故不构成目标环境采集验收。
 
-### 阶段 6：分层验收并删除旧路径（未开始）
+### 阶段 6：分层验收并删除旧路径（未完成）
 
 工作内容：
 
@@ -187,4 +187,4 @@ M0、M1、M2 是交付模式；persona_effect 和 independent_motion 是动作�
 
 ## 下一步决策点
 
-阶段 0-5 已完成源码实施与复核；下一步进入阶段 6，先做最小边界验证，再在目标环境确认新采集、Core/Provider/TTS、M0/M1 v6、M2 OLV、桌面播放及 Live2D 的联合行为。当前没有目标数据库事实证明需要扩展 raw-event schema；代码未改变训练 schema、Core 输出结构或 WebSocket/OLV 协议。
+阶段 0-5 已完成源码实施与复核。阶段 6 的剩余工作是在目标环境确认新采集、Core/Provider/TTS、M0/M1 v6、M2 OLV、桌面播放及 Live2D 的联合行为，并按事实所有权表复核是否仍有应删除的旧路径。当前没有目标数据库事实证明需要扩展 raw-event schema；代码未改变训练 schema、Core 输出结构或 WebSocket/OLV 协议。阶段 6 完成前，不将本计划标记为整体完成。

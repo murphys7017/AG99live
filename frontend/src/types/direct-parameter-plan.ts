@@ -17,6 +17,16 @@ export interface DirectParameterPlanTerminalEvent {
   };
 }
 
+export interface IdleParameterPlanTerminalEvent {
+  actionId: string;
+  status: DirectParameterPlanTerminalStatus;
+  reason?: string;
+}
+
+export type IdleParameterPlanTerminalCallback = (
+  event: IdleParameterPlanTerminalEvent,
+) => void;
+
 export interface DirectParameterPlanStartOptions {
   runId?: string;
   playbackClockReader?: { getElapsedMs: () => number | null };

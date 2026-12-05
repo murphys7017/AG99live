@@ -23,6 +23,7 @@ import type { ContinuityEnvelope } from "../compiler/performanceGovernor.js";
 import type { ModelEngineSettings } from "../settings.js";
 import type { SpeechOnlyMotionRequest } from "./speechOnlyMotion.js";
 import type { InteractionSwayInput } from "../../types/live2d-runtime.d.ts";
+import type { IdleParameterPlanTerminalCallback } from "../../types/live2d-runtime.d.ts";
 
 export type ModelEngineStatus =
   | "idle"
@@ -172,8 +173,13 @@ export interface MotionRuntimeStateController {
 }
 
 export interface ModelEngineDependencies extends MotionStartDependencies {
-  startIdlePlan?: (plan: MotionPlanPayload, actionId?: string, source?: string) => boolean;
-  releaseIdlePlan?: (actionId?: string) => void;
+  startIdlePlan?: (
+    plan: MotionPlanPayload,
+    actionId?: string,
+    source?: string,
+    onTerminal?: IdleParameterPlanTerminalCallback,
+  ) => boolean;
+  releaseIdlePlan?: (actionId?: string, reason?: string) => void;
   stopPlan: (reason?: string) => void;
   releasePlan: () => boolean;
   startInteractionSway: (input: InteractionSwayInput) => boolean;

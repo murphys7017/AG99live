@@ -6,6 +6,7 @@ import type {
   InteractionGazeInput,
   InteractionSwayInput,
   ExternalAudioSignalSourceOptions,
+  IdleParameterPlanTerminalCallback,
   MotionResourceLifecycleCallbacks,
 } from "../types/live2d-runtime.d.ts";
 
@@ -30,8 +31,9 @@ export interface Live2dRuntimePort {
     plan: DirectParameterPlanInput,
     actionId?: string,
     source?: string | null,
+    onTerminal?: IdleParameterPlanTerminalCallback,
   ): boolean;
-  releaseIdleParameterPlan(actionId?: string): void;
+  releaseIdleParameterPlan(actionId?: string, reason?: string): void;
   startMotion(
     group: string,
     no: number,
@@ -89,11 +91,11 @@ export function createWindowLive2dRuntimePort(
     getDirectParameterPlanError() {
       return getAdapter()?.getDirectParameterPlanError?.().trim() ?? "";
     },
-    startIdleParameterPlan(plan, actionId, source) {
-      return getAdapter()?.startIdleParameterPlan?.(plan, actionId, source) ?? false;
+    startIdleParameterPlan(plan, actionId, source, onTerminal) {
+      return getAdapter()?.startIdleParameterPlan?.(plan, actionId, source, onTerminal) ?? false;
     },
-    releaseIdleParameterPlan(actionId) {
-      getAdapter()?.releaseIdleParameterPlan?.(actionId);
+    releaseIdleParameterPlan(actionId, reason) {
+      getAdapter()?.releaseIdleParameterPlan?.(actionId, reason);
     },
     startMotion(group, no, priority, callbacks) {
       return getAdapter()?.startMotion?.(group, no, priority, callbacks) ?? -1;

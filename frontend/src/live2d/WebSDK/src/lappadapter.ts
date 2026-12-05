@@ -12,7 +12,12 @@ import type {
   DirectParameterPlanTerminalStatus,
 } from "./directparameterplan";
 import type {
-  ExternalAudioSignalSourceOptions, GazeTarget, InteractionGazeInput, InteractionSwayInput, MotionResourceLifecycleCallbacks,
+  ExternalAudioSignalSourceOptions,
+  GazeTarget,
+  IdleParameterPlanTerminalCallback,
+  InteractionGazeInput,
+  InteractionSwayInput,
+  MotionResourceLifecycleCallbacks,
 } from "../../../types/live2d-runtime";
 
 let s_adapter_instance: LAppAdapter | null | undefined = null;
@@ -157,12 +162,13 @@ export class LAppAdapter {
     plan: DirectParameterPlanInput,
     actionId?: string,
     source?: string | null,
+    onTerminal?: IdleParameterPlanTerminalCallback,
   ): boolean {
-    return this.getModel()?.startIdleParameterPlan(plan, actionId, source) ?? false;
+    return this.getModel()?.startIdleParameterPlan(plan, actionId, source, onTerminal) ?? false;
   }
 
-  public releaseIdleParameterPlan(actionId?: string): void {
-    this.getModel()?.releaseIdleParameterPlan(actionId);
+  public releaseIdleParameterPlan(actionId?: string, reason?: string): void {
+    this.getModel()?.releaseIdleParameterPlan(actionId, reason);
   }
 
   public stopInteractionSway(): void {

@@ -1,10 +1,10 @@
 # Adapter、Interaction Orchestrator 与 Provider 重构计划
 
-> **状态：设计/计划**
+> **状态：设计/实施计划**
 >
-> **复核日期：2026-11-14**
+> **复核日期：2026-12-05**
 >
-> **当前进度：Phase 0/1 的中立契约、黄金事件序列、AstrBot callback bridge、TTS/Motion 生命周期事件适配和首条文本/Avatar Output 垂直切片已建立；Interaction Orchestrator 已承接 Provider 事件订阅、STT/TTS/Motion 主动请求入口、前端协议解析与 Turn 行为分发、活动事件 owner、连接清理、AstrBot event stop 调度、SegmentAssembler 与增量输出入口、Turn/Segment 事实快照、Conversation 事实回流、取消注册、terminal registry、终态提交/回滚、`control.turn_started`/`control.turn_finished` 和 timing 状态；`output.segment.v6` 与 `control.synth_finished` 已统一通过 AvatarOutputPort 发布。AstrBot TTS/Motion/STT capability binding、生命周期事实转换、Provider Registry 和 Provider 组合根已收敛到 `adapters/astrbot`。**
+> **当前进度：**中立 Provider 契约、`InteractionOrchestrator`、SegmentAssembler、AvatarOutputPort、AstrBot Provider bridge/registry 和 capability binding 均已进入源码。当前计划的主要缺口是目标 AstrBot、Provider、TTS、Electron 与 Live2D 环境中的联合验收；进一步迁移 `main.py`、平台事件和 RuntimeState 的 AstrBot 专属逻辑，应在验收结果确认具体边界问题后决定。独立进程化仍是条件性评估项，不是当前实施阶段的交付要求。
 >
 
 ## 1. 目标
@@ -336,17 +336,11 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 
 进程化不是本计划的前置条件，也不能改变唯一的 Turn/Segment 和播放终态规则。
 
-## 7. 删除与清理项
+## 7. 历史兼容路径清理状态
 
-以下内容属于一次性清理，不应保留第二条旧路径：
+`<@anim>` 文本动作路径已从当前生产生成和解析流程移除，不属于本计划后续实施项。审计快照中保留的说明用于还原当时状态，不作为当前兼容入口或恢复该路径的依据。
 
-- `<@anim>` 生成、解析、Prompt 要求和 fallback；
-- 文本清洗中针对动作标记的特殊分支；
-- 文档中把 `<@anim>` 描述为官方兼容动作入口的旧说明；
-- 只为旧传输路径存在的测试断言；
-- Adapter 内部把文本标记重新解释为动作的隐式逻辑。
-
-测试中若需要验证“普通文本不会被当作动作协议”，应改成明确的拒绝或原样保留边界测试，而不是继续把旧标记当作有效传输样例。
+后续发现生产路径仍有相关逻辑时，按实际调用关系判断是否删除；不新增兼容 wrapper、fallback 或第二条动作传输路径。
 
 ## 8. 验证策略
 
@@ -417,11 +411,11 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 
 ## 12. 当前下一步
 
-后续代码变更应围绕真实宿主验收和边界收窄：
+后续工作先围绕现有源码边界完成真实宿主验收：
 
 1. 在真实 AstrBot 配置中验证主动 TTS、主动 Motion、STT stream 和取消顺序；
-2. 将 `main.py` 的宿主 hooks 继续收窄到 `adapters/astrbot`，保持现有生命周期事实和输出协议；
-3. 保持 `output.segment.v6`、前端和现有 AstrBot 行为不变，并记录真实延迟与迟到 Provider 结果；
-4. 只有真实验收完成后，才评估是否需要移动 `runtime/state.py` 或进程化 Provider。
+2. 使用同一身份链路核验 Persona 结果、M0/M1 v6、M2 OLV、TTS、动作 update、前端播放和 Motion Lab 终态；
+3. 记录真实延迟、迟到 Provider 结果、取消、断连与重连行为，并依据结果判断是否存在需要继续收窄的宿主边界；
+4. 只有具体现实问题支持时，才移动 `main.py`、`platform_event.py` 或 `runtime/state.py` 中的 AstrBot 专属逻辑；进程化仍须由延迟、资源和部署数据支撑。
 
-只有这一步稳定后，才开始移动 `main.py`、`platform_event.py` 和 `runtime/state.py` 中的 AstrBot 专属逻辑。
+真实验收是当前阶段的主要缺口。进一步目录迁移不是当前验收的前置步骤。

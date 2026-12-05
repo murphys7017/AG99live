@@ -21,6 +21,10 @@ import {
   type SpeechAudioFrame,
 } from "./speechsignalruntime";
 import type { ResolvedParameterFrameEntry } from "./parametermixer";
+import type {
+  IdleParameterPlanTerminalCallback,
+  IdleParameterPlanTerminalEvent,
+} from "../../../types/direct-parameter-plan";
 
 export type { ExternalAudioSignalSourceOptions, ExternalAudioSignalValues };
 
@@ -59,6 +63,7 @@ export class ActiveParameterRuntime {
     state: ActiveDirectParameterFrameState,
     actionId?: string,
     source?: string,
+    onTerminal?: IdleParameterPlanTerminalCallback,
   ): boolean {
     const normalizedActionId = actionId?.trim()
       || `ambient:${++this.idlePlanSequence}`;
@@ -76,12 +81,17 @@ export class ActiveParameterRuntime {
       state,
       source: normalizedSource,
       priority: resolveIdlePlanPriority(normalizedSource),
+      releaseReason: null,
+      onTerminal,
     });
     return true;
   }
 
   /** Marks one or all ambient plans for parameter-level release. */
-  public releaseIdlePlan(actionId?: string): void {
+  public releaseIdlePlan(
+    actionId?: string,
+    reason = "idle_parameter_plan_released",
+  ): void {
     const normalizedActionId = actionId?.trim() ?? "";
     const states = normalizedActionId
       ? [...this.idlePlans.values()].filter((plan) => plan.actionId === normalizedActionId)
@@ -89,11 +99,19 @@ export class ActiveParameterRuntime {
     for (const plan of states) {
       if (plan.state.releaseStartedAtMs === null) {
         plan.state.releaseStartedAtMs = plan.state.presentationElapsedMs;
+        plan.releaseReason = reason;
       }
     }
   }
 
   public reset(): void {
+    for (const plan of [...this.idlePlans.values()]) {
+      this.removeIdlePlanState(plan.state, {
+        actionId: plan.actionId,
+        status: "stopped",
+        reason: "active_parameter_runtime_reset",
+      });
+    }
     this.speechSignals.reset();
     this.speechBindings = [];
     this.interactionSway = null;
@@ -252,7 +270,12 @@ export class ActiveParameterRuntime {
     if (execution.ok === false && execution.owner === "idle_motion") {
       console.warn("[IdleMotion] mixer source rejected.", execution.reason);
       for (const state of execution.failedIdlePlans ?? []) {
-        this.removeIdlePlanState(state);
+        const plan = [...this.idlePlans.values()].find((item) => item.state === state);
+        this.removeIdlePlanState(state, {
+          actionId: plan?.actionId ?? "",
+          status: "failed",
+          reason: execution.reason,
+        });
       }
       execution = this.mixer.resolveActiveFrame({
         ...input,
@@ -276,7 +299,13 @@ export class ActiveParameterRuntime {
       };
     }
     for (const state of execution.releasedIdlePlans) {
-      this.removeIdlePlanState(state);
+      const plan = [...this.idlePlans.values()].find((item) => item.state === state);
+      if (!plan) continue;
+      this.removeIdlePlanState(state, {
+        actionId: plan.actionId,
+        status: plan.releaseReason ? "stopped" : "completed",
+        ...(plan.releaseReason ? { reason: plan.releaseReason } : {}),
+      });
     }
 
     const planState = input.directPlan;
@@ -332,10 +361,21 @@ export class ActiveParameterRuntime {
     };
   }
 
-  private removeIdlePlanState(state: ActiveDirectParameterFrameState): void {
+  private removeIdlePlanState(
+    state: ActiveDirectParameterFrameState,
+    event: IdleParameterPlanTerminalEvent,
+  ): void {
     for (const [instanceId, current] of this.idlePlans) {
       if (current.state === state) {
         this.idlePlans.delete(instanceId);
+        try {
+          current.onTerminal?.(event);
+        } catch (error) {
+          console.warn("[ActiveParameterRuntime] idle plan terminal observer failed.", {
+            ...event,
+            error,
+          });
+        }
         return;
       }
     }

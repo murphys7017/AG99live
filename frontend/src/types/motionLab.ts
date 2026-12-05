@@ -10,8 +10,11 @@ export function readMotionLabPreview(raw: Record<string, unknown>): MotionLabPre
   const record = asRecord(raw.record);
   const plan = asRecord(record?.plan ?? raw.plan);
   const semanticMotion = asRecord(record?.semanticMotion ?? raw.semanticMotion);
-  if (plan?.schema_version === SCHEMA_PARAMETER_PLAN_V3 && semanticMotion) {
-    return { motion: plan, semantic_motion: semanticMotion };
+  if (plan?.schema_version === SCHEMA_PARAMETER_PLAN_V3) {
+    return {
+      motion: plan,
+      ...(semanticMotion ? { semantic_motion: semanticMotion } : {}),
+    };
   }
   const intent = asRecord(raw.intent ?? raw.motion);
   return intent?.schema_version === SCHEMA_MOTION_INTENT_V4 ? { motion: intent } : null;

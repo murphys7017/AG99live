@@ -1,4 +1,7 @@
 import type { NormalizedMotionPayload } from "../../types/motion.js";
+import type { IdleParameterPlanTerminalEvent } from "../../types/direct-parameter-plan.js";
+import type { MotionPlanPayload } from "../../types/protocol.js";
+import { parseSemanticParameterPlan } from "../planParser.js";
 import { MAX_IDLE_MOTION_STEPS, MAX_MOTION_DURATION_MS } from "../constants.js";
 
 export type AmbientActionSource = "local" | "material_composition" | "model_passive";
@@ -27,6 +30,7 @@ export interface AmbientActionCandidate {
   id: string;
   source: AmbientActionSource;
   motion: NormalizedMotionPayload;
+  parameterPlan?: MotionPlanPayload;
   expiresAt: number;
   metadata?: AmbientActionMetadata;
 }
@@ -37,6 +41,7 @@ export type AmbientActionRejectionReason =
   | "ambient_action_kind_invalid"
   | "ambient_action_resource_forbidden"
   | "ambient_action_steps_invalid"
+  | "ambient_action_parameter_plan_invalid"
   | "ambient_action_disconnected"
   | "ambient_action_model_unavailable"
   | "ambient_action_disabled"
@@ -63,20 +68,25 @@ export type AmbientActionDecision =
   };
 
 export type AmbientActionLifecycleEvent = {
-  phase: "admitted" | "released" | "rejected";
+  phase: "admitted" | "released" | "failed" | "rejected";
   candidateId: string;
   source: AmbientActionSource;
   atMs: number;
   durationMs?: number;
   reason?: string;
+  terminalStatus?: IdleParameterPlanTerminalEvent["status"];
   metadata?: AmbientActionMetadata;
   emotionLabel?: string;
   motion?: NormalizedMotionPayload;
+  parameterPlan?: MotionPlanPayload;
 };
 
 export interface AmbientActionDirectorDependencies {
   getContext: () => AmbientActionContext;
-  start: (candidate: AmbientActionCandidate) => { durationMs: number } | null;
+  start: (
+    candidate: AmbientActionCandidate,
+    onTerminal: (event: IdleParameterPlanTerminalEvent) => void,
+  ) => { durationMs: number } | null;
   release: (candidateId: string, reason: string) => void;
   now?: () => number;
   onDecision?: (decision: AmbientActionDecision) => void;
@@ -92,13 +102,14 @@ export interface AmbientActionDirector {
 
 interface ActiveAmbientAction {
   candidate: AmbientActionCandidate;
-  releaseAt: number;
+  startedAtMs: number;
+  releaseRequested: boolean;
+  releaseReason: string | null;
 }
 
 const AMBIENT_ACTION_MIN_DURATION_MS = 300;
 const AMBIENT_ACTION_DEFAULT_DURATION_MS = 3_000;
 const AMBIENT_ACTION_MAX_DURATION_MS = MAX_MOTION_DURATION_MS;
-const AMBIENT_ACTION_RELEASE_GRACE_MS = 750;
 const AMBIENT_SOURCE_PRIORITY: Record<AmbientActionSource, number> = {
   local: 20,
   material_composition: 26,
@@ -157,9 +168,10 @@ export function createAmbientActionDirector(
   }
 
   function releaseAll(reason: string): void {
-    const entries = [...active.entries()];
-    active.clear();
-    for (const [candidateId, entry] of entries) {
+    for (const [candidateId, entry] of active) {
+      if (entry.releaseRequested) continue;
+      entry.releaseRequested = true;
+      entry.releaseReason = reason;
       try {
         dependencies.release(candidateId, reason);
       } catch (error) {
@@ -169,16 +181,46 @@ export function createAmbientActionDirector(
           error,
         });
       }
-      emitLifecycle({
-        phase: "released",
-        candidateId,
-        source: entry.candidate.source,
-        atMs: now(),
-        reason,
-        metadata: entry.candidate.metadata,
-        emotionLabel: getEmotionLabel(entry.candidate),
-      });
     }
+  }
+
+  function finish(
+    candidateId: string,
+    terminal: IdleParameterPlanTerminalEvent,
+  ): void {
+    const entry = active.get(candidateId);
+    if (!entry) return;
+    if (terminal.actionId !== candidateId) {
+      console.error("[AmbientActionDirector] idle plan terminal identity mismatch.", {
+        candidateId,
+        terminalActionId: terminal.actionId,
+      });
+      terminal = {
+        ...terminal,
+        actionId: candidateId,
+        status: "failed",
+        reason: "ambient_action_terminal_identity_mismatch",
+      };
+    }
+    active.delete(candidateId);
+    const stoppedReason = terminal.reason || entry.releaseReason || "ambient_action_stopped";
+    emitLifecycle({
+      phase: terminal.status === "failed" || terminal.status === "rejected"
+        ? "failed"
+        : "released",
+      candidateId,
+      source: entry.candidate.source,
+      atMs: now(),
+      durationMs: Math.max(0, now() - entry.startedAtMs),
+      reason: terminal.status === "completed"
+        ? "ambient_action_completed"
+        : stoppedReason,
+      terminalStatus: terminal.status,
+      metadata: entry.candidate.metadata,
+      emotionLabel: getEmotionLabel(entry.candidate),
+      motion: entry.candidate.motion,
+      parameterPlan: entry.candidate.parameterPlan,
+    });
   }
 
   function reconcile(): void {
@@ -192,30 +234,6 @@ export function createAmbientActionDirector(
     // previews can still blend with an existing ambient contribution.
     if (shouldReleaseForContext(contextReason) && active.size > 0) {
       releaseAll(contextReason === "ambient_action_microphone_active" ? contextReason : "ambient_context_changed");
-    }
-    const currentTime = now();
-    for (const [candidateId, entry] of active) {
-      if (currentTime < entry.releaseAt) {
-        continue;
-      }
-      active.delete(candidateId);
-      try {
-        dependencies.release(candidateId, "ambient_action_completed");
-      } catch (error) {
-        console.warn("[AmbientActionDirector] completion release failed.", {
-          candidateId,
-          error,
-        });
-      }
-      emitLifecycle({
-        phase: "released",
-        candidateId,
-        source: entry.candidate.source,
-        atMs: currentTime,
-        reason: "ambient_action_completed",
-        metadata: entry.candidate.metadata,
-        emotionLabel: getEmotionLabel(entry.candidate),
-      });
     }
   }
 
@@ -247,6 +265,27 @@ export function createAmbientActionDirector(
     ) {
       return reject(candidate, "ambient_action_steps_invalid");
     }
+    if (
+      (candidate.source === "material_composition" && !candidate.parameterPlan)
+      || (candidate.source !== "material_composition" && candidate.parameterPlan)
+    ) {
+      return reject(candidate, "ambient_action_parameter_plan_invalid");
+    }
+    if (candidate.parameterPlan) {
+      const plan = parseSemanticParameterPlan(candidate.parameterPlan);
+      if (
+        candidate.source !== "material_composition"
+        || !plan.ok
+        || plan.value.mode !== "idle"
+        || plan.value.model_id !== intent.model_id
+        || plan.value.profile_id !== intent.profile_id
+        || plan.value.profile_revision !== intent.profile_revision
+        || !plan.value.parameters.some((parameter) =>
+          (parameter.keyframes?.length ?? 0) > 2)
+      ) {
+        return reject(candidate, "ambient_action_parameter_plan_invalid");
+      }
+    }
 
     const contextReason = getContextRejectionReason(dependencies.getContext());
     if (contextReason) {
@@ -256,7 +295,7 @@ export function createAmbientActionDirector(
     if (active.has(candidateId)) {
       return reject(candidate, "ambient_action_already_active");
     }
-    const activeEntry = active.values().next().value as ActiveAmbientAction | undefined;
+    const activeEntry = [...active.values()].find((entry) => !entry.releaseRequested);
     if (
       activeEntry
       && AMBIENT_SOURCE_PRIORITY[candidate.source]
@@ -270,8 +309,16 @@ export function createAmbientActionDirector(
       id: candidateId,
     };
     let started: { durationMs: number } | null = null;
+    let registered = false;
+    let pendingTerminal: IdleParameterPlanTerminalEvent | null = null;
     try {
-      started = dependencies.start(normalizedCandidate);
+      started = dependencies.start(normalizedCandidate, (event) => {
+        if (!registered) {
+          pendingTerminal = event;
+          return;
+        }
+        finish(candidateId, event);
+      });
     } catch (error) {
       console.warn("[AmbientActionDirector] candidate start failed.", {
         candidateId,
@@ -283,24 +330,42 @@ export function createAmbientActionDirector(
       return reject(normalizedCandidate, "ambient_action_start_failed");
     }
 
-    if (activeEntry) {
-      releaseAll("ambient_action_preempted_by_higher_priority");
-    }
     const durationMs = clampDuration(started.durationMs);
+    const startedAtMs = now();
     active.set(candidateId, {
       candidate: normalizedCandidate,
-      releaseAt: now() + durationMs + AMBIENT_ACTION_RELEASE_GRACE_MS,
+      startedAtMs,
+      releaseRequested: false,
+      releaseReason: null,
     });
+    registered = true;
     emitLifecycle({
       phase: "admitted",
       candidateId,
       source: normalizedCandidate.source,
-      atMs: now(),
+      atMs: startedAtMs,
       durationMs,
       metadata: normalizedCandidate.metadata,
       emotionLabel: getEmotionLabel(normalizedCandidate),
       motion: normalizedCandidate.motion,
+      parameterPlan: normalizedCandidate.parameterPlan,
     });
+    if (activeEntry) {
+      activeEntry.releaseRequested = true;
+      activeEntry.releaseReason = "ambient_action_preempted_by_higher_priority";
+      try {
+        dependencies.release(
+          activeEntry.candidate.id,
+          "ambient_action_preempted_by_higher_priority",
+        );
+      } catch (error) {
+        console.warn("[AmbientActionDirector] preempted action release failed.", {
+          candidateId: activeEntry.candidate.id,
+          error,
+        });
+      }
+    }
+    if (pendingTerminal) finish(candidateId, pendingTerminal);
     return emit({
       accepted: true,
       candidateId,

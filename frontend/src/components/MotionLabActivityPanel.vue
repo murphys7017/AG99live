@@ -75,10 +75,19 @@ const activeRuns = computed<MotionRun[]>(() => {
       });
       continue;
     }
-    if (event.event_type === "ambient.action_released" || event.event_type === "ambient.action_rejected") {
+    if (
+      event.event_type === "ambient.action_released"
+      || event.event_type === "ambient.action_failed"
+      || event.event_type === "ambient.action_rejected"
+    ) {
       const current = runs.get(runId);
       if (!current) continue;
-      current.status = event.event_type === "ambient.action_released" ? "completed" : "failed";
+      current.status = event.event_type === "ambient.action_failed"
+        || event.event_type === "ambient.action_rejected"
+        ? "failed"
+        : stringValue(raw.terminalStatus) === "completed"
+          ? "completed"
+          : "stopped";
       current.reason = stringValue(raw.reason);
       continue;
     }
@@ -173,7 +182,10 @@ const segments = computed<MotionSegment[]>(() => {
     if (event.event_type === "motion.playback_completed") current.status = "已完成";
     if (event.event_type === "motion.playback_failed") current.status = "失败";
     if (event.event_type === "ambient.action_started") current.status = "播放中";
-    if (event.event_type === "ambient.action_released") current.status = "已完成";
+    if (event.event_type === "ambient.action_released") {
+      current.status = stringValue(raw.terminalStatus) === "completed" ? "已完成" : "已释放";
+    }
+    if (event.event_type === "ambient.action_failed") current.status = "执行失败";
     if (event.event_type === "ambient.action_rejected") current.status = "未执行";
     groups.set(key, current);
   }

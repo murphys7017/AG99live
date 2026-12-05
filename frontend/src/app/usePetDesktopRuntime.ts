@@ -453,9 +453,10 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     }
   }
   const modelEngine = useModelEngine({
-    startIdlePlan: (plan, actionId, source) =>
-      live2dRuntime.startIdleParameterPlan(plan, actionId, source),
-    releaseIdlePlan: (actionId) => live2dRuntime.releaseIdleParameterPlan(actionId),
+    startIdlePlan: (plan, actionId, source, onTerminal) =>
+      live2dRuntime.startIdleParameterPlan(plan, actionId, source, onTerminal),
+    releaseIdlePlan: (actionId, reason) =>
+      live2dRuntime.releaseIdleParameterPlan(actionId, reason),
     getSelectedModel: () => selectedModel.value,
     getSettings: () => cloneModelEngineSettings(motionEngineSettings),
     playPlan: (plan, model, options) => motionPlayer.playPlan(plan, model, {
@@ -580,7 +581,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   };
   const ambientActionDirector = createAmbientActionDirector({
     getContext: getAmbientActionContext,
-    start: (candidate) => modelEngine.startIdleMotion(
+    start: (candidate, onTerminal) => modelEngine.startIdleMotion(
       candidate.motion,
       candidate.expiresAt,
       {
@@ -589,6 +590,8 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
         motionSource: candidate.source === "model_passive"
           ? "neurobrain_passive_stream"
           : candidate.source,
+        parameterPlan: candidate.parameterPlan,
+        onTerminal,
       },
     ),
     release: (candidateId, reason) => {
@@ -596,7 +599,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
         candidateId,
         reason,
       });
-      modelEngine.releaseIdleMotion(candidateId);
+      modelEngine.releaseIdleMotion(candidateId, reason);
     },
     onDecision: (decision) => {
       if (!decision.accepted) {
@@ -608,7 +611,9 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
         ? "ambient.action_started"
         : event.phase === "released"
           ? "ambient.action_released"
-          : "ambient.action_rejected";
+          : event.phase === "failed"
+            ? "ambient.action_failed"
+            : "ambient.action_rejected";
       sendMotionLabEvent({
         event_type: eventType,
         message_id: event.candidateId || undefined,
@@ -621,10 +626,12 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
           source: event.source,
           phase: event.phase,
           reason: event.reason ?? "",
+          terminalStatus: event.terminalStatus ?? null,
           durationMs: event.durationMs ?? null,
           emotionLabel: event.emotionLabel ?? "",
           metadata: event.metadata ? cloneJson(event.metadata) : null,
           ...(event.motion?.kind === "semantic_intent" ? { motion: cloneJson(event.motion.intent) } : {}),
+          ...(event.parameterPlan ? { plan: cloneJson(event.parameterPlan) } : {}),
           occurredAtMs: event.atMs,
           runId: event.candidateId,
         },
@@ -634,6 +641,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   const ambientActionScheduler = createAmbientActionScheduler({
     getContext: getAmbientActionContext,
     getModel: () => selectedModel.value,
+    getSettings: () => cloneModelEngineSettings(motionEngineSettings),
     director: ambientActionDirector,
   });
   reconcileAmbientAction = () => {

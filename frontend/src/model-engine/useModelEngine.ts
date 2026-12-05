@@ -16,6 +16,7 @@ import type {
   MotionPlanPayload,
   OutputSegmentSpeechCue,
 } from "../types/protocol.js";
+import type { IdleParameterPlanTerminalCallback } from "../types/live2d-runtime.d.ts";
 import type {
   CompileDiagnostics,
   CompiledSemanticMotion,
@@ -454,6 +455,8 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
       motionSource?: string | null;
       actionId?: string | null;
       actionSource?: string | null;
+      parameterPlan?: MotionPlanPayload;
+      onTerminal?: IdleParameterPlanTerminalCallback;
     } = {},
   ): IdleMotionStartResult | null {
     if (activePlaybackRun || thinkingSwayTurnId || state.pendingCount > 0
@@ -467,6 +470,30 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     if (!model) return null;
     const actionId = options.actionId?.trim()
       || `ambient:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+    if (options.parameterPlan) {
+      const parsed = parseSemanticParameterPlan(options.parameterPlan);
+      const profile = model.semantic_axis_profile;
+      if (
+        !parsed.ok
+        || !profile
+        || parsed.value.mode !== "idle"
+        || parsed.value.model_id !== profile.model_id
+        || parsed.value.profile_id !== profile.profile_id
+        || parsed.value.profile_revision !== profile.revision
+        || Date.now() >= expiresAt
+      ) {
+        return null;
+      }
+      if (!dependencies.startIdlePlan?.(
+        parsed.value,
+        actionId,
+        options.actionSource ?? undefined,
+        options.onTerminal,
+      )) {
+        return null;
+      }
+      return { durationMs: parsed.value.timing.duration_ms };
+    }
     const result = compileParameterMotionIntent(payload.intent, {
       model, source: "idle_motion",
       motionSource: options.motionSource ?? "neurobrain_passive_stream",
@@ -479,14 +506,19 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     });
     if (!result.ok || !result.plan || Date.now() >= expiresAt) return null;
     // Idle playback owns no Turn, public engine state, history or timeline.
-    if (!dependencies.startIdlePlan?.(result.plan, actionId, options.actionSource ?? undefined)) {
+    if (!dependencies.startIdlePlan?.(
+      result.plan,
+      actionId,
+      options.actionSource ?? undefined,
+      options.onTerminal,
+    )) {
       return null;
     }
     return { durationMs: result.plan.timing.duration_ms };
   }
 
-  function releaseIdleMotion(actionId?: string): void {
-    dependencies.releaseIdlePlan?.(actionId);
+  function releaseIdleMotion(actionId?: string, reason?: string): void {
+    dependencies.releaseIdlePlan?.(actionId, reason);
   }
 
   function startPreAction(

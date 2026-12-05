@@ -65,6 +65,7 @@ import {
 } from "./parametermixer";
 import type {
   GazeTarget, InteractionGazeInput, InteractionSwayInput, MotionResourceLifecycleCallbacks,
+  IdleParameterPlanTerminalCallback,
 } from "../../../types/live2d-runtime";
 import {
   ActiveParameterRuntime,
@@ -1968,6 +1969,7 @@ export class LAppModel extends CubismUserModel {
     plan: DirectParameterPlanInput,
     actionId?: string,
     source?: string | null,
+    onTerminal?: IdleParameterPlanTerminalCallback,
   ): boolean {
     if (!this._model || this._state !== LoadStep.CompleteSetup || plan.resource) return false;
     const candidate = this.buildDirectParameterPlanState(
@@ -1975,11 +1977,16 @@ export class LAppModel extends CubismUserModel {
       { getElapsedMs: () => null },
     );
     if (!candidate.ok) return false;
-    return this._activeParameterRuntime.startIdlePlan(candidate.state, actionId, source ?? undefined);
+    return this._activeParameterRuntime.startIdlePlan(
+      candidate.state,
+      actionId,
+      source ?? undefined,
+      onTerminal,
+    );
   }
 
-  public releaseIdleParameterPlan(actionId?: string): void {
-    this._activeParameterRuntime.releaseIdlePlan(actionId);
+  public releaseIdleParameterPlan(actionId?: string, reason?: string): void {
+    this._activeParameterRuntime.releaseIdlePlan(actionId, reason);
   }
 
   public updateDirectParameterStream(runId: string, open: boolean, plan?: DirectParameterPlanInput, fromMs = 0): boolean {

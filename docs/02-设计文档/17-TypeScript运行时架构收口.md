@@ -36,13 +36,15 @@ Adapter 在 WebSocket 初始化期间先回放 canonical desktop settings，完�
 
 桌面组合根在连接后等待该就绪信号，再安装 Push-to-Talk 和启动 Bilibili Live。重连或断线会清除就绪状态；超时或未完成同步不会启动依赖本机配置的功能。Adapter 仍是桌面设置的唯一持久化 owner，localStorage 只保留客户端缓存。
 
-## 尚未完成的边界
+## 待评估的结构候选
 
-- `useAdapterConnection.ts` 仍是较大的连接组合模块，下一步可按 transport、inbound dispatch、desktop settings 和 lifecycle coordinator 拆分，但必须保持一个 WebSocket 与一个 PlaybackTimeline。
-- `usePetDesktopRuntime.ts` 仍负责较多跨域观察器和桌面桥接回调，后续可提取 `DesktopRuntimeObservers`，不应重新引入全局 Live2D 访问。
-- SessionStore、Timeline Runtime 和 ModelEngine 的状态写入仍有跨层回调；下一阶段应先用显式 `SegmentRuntimeState` port 收口，再考虑更大范围 reducer 化。
-- Live2D 端口目前是 Window Adapter 的适配层，真实 Cubism/C++ 双实现等价仍需要模型、音频和设备上的运行验收。
-- 素材组合器、`AmbientActionDirector` 准入基线和 `AmbientActionScheduler` 自动来源基线已经进入源码；真实模型上的配方选择、回中、重复度、打断行为和调度间隔仍需运行验收。
+以下项目是后续结构评估方向。只有实际调用链或维护问题能说明收益时，才将具体改动排入实施计划。
+
+- `useAdapterConnection.ts` 仍是较大的连接组合模块。可评估按 transport、inbound dispatch、desktop settings 和 lifecycle coordinator 划分职责，同时保持一个 WebSocket 与一个 PlaybackTimeline。
+- `usePetDesktopRuntime.ts` 仍负责多个跨域观察器和桌面桥接回调。可结合实际变更需求评估是否提取观察器模块。
+- SessionStore、Timeline Runtime 和 ModelEngine 之间仍通过跨层回调传递部分状态。可先检查明确的重复写入或隐式状态依赖，再决定是否需要显式 `SegmentRuntimeState` port。
+- Live2D 端口目前是 Window Adapter 适配层；真实模型、音频和设备运行验收仍属于当前运行验证缺口。
+- 素材组合器、`AmbientActionDirector` 准入基线和 `AmbientActionScheduler` 自动来源基线已进入源码；配方表现、回中、重复度、打断行为和调度间隔仍需真实模型验收，具体项目见[当前状态与验收边界](../01-架构与结构/06-当前状态与验收边界.md)。
 
 ## 验证
 

@@ -375,12 +375,12 @@ async def generate_independent_motion_for_segments(
     prepared_context: IndependentMotionContext | None = None,
     shadow_tasks: set[asyncio.Task[Any]] | None = None,
 ) -> dict[int, IndependentMotionResult]:
-    """Generate one Provider result for each speech or explicit intent segment."""
+    """Generate one Provider result for each non-empty speech segment."""
     started = perf_counter()
     inputs = [
         (index, speech)
         for index, speech in enumerate(speech_segments)
-        if speech.strip() or (index < len(segment_intents) and segment_intents[index])
+        if speech.strip()
     ]
     if not inputs:
         return {}
