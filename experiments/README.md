@@ -5,7 +5,7 @@
 在本目录运行以下 PowerShell 命令。可以单独指定 Motion Lab 数据库，也可以重复传入 `--vts-db`。每次导出读取各数据库的一致快照，在 `data/timed/` 下建立独立目录。新录制正常结束后，重跑同一命令即可包含新增的 take。
 
 ```powershell
-$motionDb = 'C:\Users\Administrator\Downloads\AstrBot\data\plugin_data\astrbot_plugin_ag99live_adapter\state\motion_lab.sqlite3'
+$motionDb = 'D:\GitHub\AstrBot\data\plugin_data\astrbot_plugin_ag99live_adapter\state\motion_lab.sqlite3'
 python .\export_timed_dataset.py --motion-db $motionDb --vts-db "$env:LOCALAPPDATA\AG99live\vts-data-recorder\recordings.sqlite3"
 ```
 

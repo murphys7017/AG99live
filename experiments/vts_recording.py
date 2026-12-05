@@ -13,7 +13,10 @@ from typing import Any, Iterable
 
 
 DEFAULT_PROFILE = (
-    Path(r"C:\Users\Administrator\Downloads\AstrBot\data\plugins")
+    Path(__file__).resolve().parents[2]
+    / "AstrBot"
+    / "data"
+    / "plugins"
     / "astrbot_plugin_ag99live_adapter"
     / "live2ds"
     / "Mk6_1.0"

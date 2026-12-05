@@ -26,7 +26,7 @@
 ## 导出连续动作数据
 
 ```powershell
-$db = 'C:\Users\Administrator\Downloads\AstrBot\data\plugin_data\astrbot_plugin_ag99live_adapter\state\motion_lab.sqlite3'
+$db = 'D:\GitHub\AstrBot\data\plugin_data\astrbot_plugin_ag99live_adapter\state\motion_lab.sqlite3'
 .\.venv\Scripts\python.exe .\prepare_dataset.py --db $db
 ```
 
