@@ -5,6 +5,7 @@ import type {
 
 export type {
   DirectParameterCurvePreset,
+  DirectParameterPlanClockReader,
   DirectParameterExecutionPlan,
   DirectParameterModulationInput,
   DirectParameterPlanEntryInput,

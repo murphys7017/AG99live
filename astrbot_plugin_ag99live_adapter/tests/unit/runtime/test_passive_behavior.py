@@ -8,11 +8,6 @@ from types import SimpleNamespace
 def _make_runtime(monkeypatch, passive_behavior_module, provider, *, ttl_ms=2500, timeout=3.0):
     monkeypatch.setattr(
         passive_behavior_module,
-        "resolve_selected_semantic_axis_profile",
-        lambda **_kwargs: {},
-    )
-    monkeypatch.setattr(
-        passive_behavior_module,
         "build_passive_behavior_prompt",
         lambda **_kwargs: "prompt",
     )
@@ -33,6 +28,81 @@ def _make_runtime(monkeypatch, passive_behavior_module, provider, *, ttl_ms=2500
     )
     runtime._read_neurobrain_state = lambda: {"emotion": {"joy": 0.5}}
     return runtime
+
+
+def test_valid_recipe_selection_emits_expiring_ambient_recipe_envelope(
+    install_fake_astrbot,
+    monkeypatch,
+) -> None:
+    install_fake_astrbot()
+    from astrbot_plugin_ag99live_adapter.runtime import passive_behavior
+
+    async def text_chat_stream(**_kwargs):
+        yield SimpleNamespace(
+            role="assistant",
+            completion_text='{"decision":"emit","recipe_id":"calm_companion"}',
+            is_chunk=True,
+        )
+
+    provider = SimpleNamespace(text_chat_stream=text_chat_stream)
+    runtime = _make_runtime(monkeypatch, passive_behavior, provider)
+    sent_messages = []
+
+    async def send_json(message):
+        sent_messages.append(message)
+        return True
+
+    runtime._send_json = send_json
+
+    asyncio.run(
+        runtime._run_stream_request(
+            provider=provider,
+            request_started_at=time.monotonic(),
+        )
+    )
+
+    assert len(sent_messages) == 1
+    message = sent_messages[0]
+    assert message["type"] == "output.ambient_recipe"
+    assert message["turn_id"] is None
+    assert message["payload"]["recipe_id"] == "calm_companion"
+    assert message["payload"]["expires_at_epoch_ms"] > int(time.time() * 1000)
+    assert "motion" not in message["payload"]
+
+
+def test_unknown_recipe_selection_is_rejected_without_output(
+    install_fake_astrbot,
+    monkeypatch,
+) -> None:
+    install_fake_astrbot()
+    from astrbot_plugin_ag99live_adapter.runtime import passive_behavior
+
+    async def text_chat_stream(**_kwargs):
+        yield SimpleNamespace(
+            role="assistant",
+            completion_text='{"decision":"emit","recipe_id":"unregistered"}',
+            is_chunk=True,
+        )
+
+    provider = SimpleNamespace(text_chat_stream=text_chat_stream)
+    runtime = _make_runtime(monkeypatch, passive_behavior, provider)
+    sent_messages = []
+
+    async def send_json(message):
+        sent_messages.append(message)
+        return True
+
+    runtime._send_json = send_json
+
+    asyncio.run(
+        runtime._run_stream_request(
+            provider=provider,
+            request_started_at=time.monotonic(),
+        )
+    )
+
+    assert sent_messages == []
+    assert runtime._retry_not_before > time.monotonic()
 
 
 def test_non_streaming_provider_is_suppressed_after_first_not_implemented_error(

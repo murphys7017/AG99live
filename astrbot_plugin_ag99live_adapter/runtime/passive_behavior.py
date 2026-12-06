@@ -9,30 +9,20 @@ from uuid import uuid4
 
 from astrbot.api import logger
 
-from ..motion.motion_intent import (
-    MAX_IDLE_MOTION_STEPS,
-    MOTION_INTENT_V4_SCHEMA_VERSION,
-    normalize_motion_intent_v4_payload,
-    resolve_selected_semantic_axis_profile,
-)
-from ..motion.payload_validation import validate_normalized_motion_intent_payload
-from ..motion.provider_contract import (
-    describe_provider_motion_record,
-    normalize_provider_motion_record,
-)
 from ..prompts.passive_behavior import (
+    PASSIVE_BEHAVIOR_RECIPE_IDS,
     PASSIVE_BEHAVIOR_RESPONSE_SCHEMA,
     PASSIVE_BEHAVIOR_SYSTEM_PROMPT,
     build_passive_behavior_prompt,
 )
+from ..protocol.constants import TYPE_OUTPUT_AMBIENT_RECIPE
 from ..protocol.parser import build_message_envelope
 from .motion_emotion import read_motion_emotion
-from .output_segment import PASSIVE_BEHAVIOR_MOTION_SOURCE
 
 
 _POLL_INTERVAL_SECONDS = 0.1
 _MAX_STREAM_CHARS = 16000
-_MAX_ACTION_LINE_CHARS = 4096
+_MAX_DECISION_LINE_CHARS = 4096
 _NONE_DECISION_LOG_INTERVAL_SECONDS = 30.0
 _INVALID_OUTPUT_LOG_INTERVAL_SECONDS = 30.0
 
@@ -44,7 +34,7 @@ async def _discard_passive_output(_message: dict[str, Any]) -> bool:
 
 
 class PassiveBehaviorRuntime:
-    """Run the OLV-only NeuroBrain action stream independently of chat Turns."""
+    """Select OLV ambient action recipes independently of chat Turns."""
 
     def __init__(
         self,
@@ -166,17 +156,13 @@ class PassiveBehaviorRuntime:
             logger.debug("NeuroBrain passive behavior skipped: state unavailable")
             return
         try:
-            profile = resolve_selected_semantic_axis_profile(
-                runtime_state=self.runtime_state,
-            )
             window = getattr(self.turn_coordinator, "observation_window", None)
             prompt = build_passive_behavior_prompt(
                 neurobrain_state=state,
-                semantic_profile=profile,
                 recent_interaction=window.recent_interaction() if window else None,
             )
         except Exception as exc:
-            logger.debug("NeuroBrain passive behavior skipped: profile unavailable: %s", exc)
+            logger.debug("NeuroBrain passive behavior prompt unavailable: %s", exc)
             return
 
         provider_id = str(
@@ -237,14 +223,14 @@ class PassiveBehaviorRuntime:
             line = raw_line.strip()
             if not line:
                 return True
-            if len(line) > _MAX_ACTION_LINE_CHARS:
+            if len(line) > _MAX_DECISION_LINE_CHARS:
                 return reject("line_too_large", f"length={len(line)}")
             try:
                 action = json.loads(line)
             except json.JSONDecodeError as exc:
                 return reject("invalid_json", f"{exc.msg} at {exc.pos}")
             if not isinstance(action, dict):
-                return reject("not_object", describe_provider_motion_record(action))
+                return reject("not_object", type(action).__name__)
 
             decision = action.get("decision")
             if decision == "none" and set(action) == {"decision"}:
@@ -259,46 +245,25 @@ class PassiveBehaviorRuntime:
                     self._last_none_log_at = now
                     logger.debug("NeuroBrain passive behavior decision=none")
                 return False
-            try:
-                action = normalize_provider_motion_record(
-                    action,
-                    default_intent_tag="动作",
-                    infer_emit_decision=True,
-                )
-            except ValueError as exc:
-                return reject(
-                    "record_invalid", f"{exc} shape={describe_provider_motion_record(action)}"
-                )
-            decision = action.get("decision")
             if decision != "emit":
-                return reject("decision_invalid", describe_provider_motion_record(action))
-            allowed_fields = {
-                "decision",
-                "intent_tags",
-                "motion_steps",
-                "duration_hint_ms",
-            }
-            unknown_fields = sorted(set(action) - allowed_fields)
-            if unknown_fields:
-                return reject("unknown_fields", ",".join(unknown_fields))
-            try:
-                motion_payload = _normalize_motion_action(action, profile, self.runtime_state)
-            except (TypeError, ValueError) as exc:
-                return reject(
-                    "motion_invalid", f"{exc} shape={describe_provider_motion_record(action)}"
-                )
+                return reject("decision_invalid", str(decision))
+            if set(action) != {"decision", "recipe_id"}:
+                return reject("decision_shape_invalid", ",".join(sorted(action)))
+            recipe_id = action.get("recipe_id")
+            if not isinstance(recipe_id, str) or recipe_id not in PASSIVE_BEHAVIOR_RECIPE_IDS:
+                return reject("recipe_id_invalid", str(recipe_id))
             if not can_continue():
                 return False
 
             decision_accepted = True
-            message_id = f"idle_action:{uuid4().hex}"
+            message_id = f"ambient_recipe:{uuid4().hex}"
             sent = await self._send_json(build_message_envelope(
-                "output.idle_motion",
+                TYPE_OUTPUT_AMBIENT_RECIPE,
                 source="adapter",
                 turn_id=None,
                 message_id=message_id,
                 payload={
-                    "motion": motion_payload,
+                    "recipe_id": recipe_id,
                     "expires_at_epoch_ms": int((time.time() + max(
                         0.0, result_ttl_seconds - (time.monotonic() - request_started_at)
                     )) * 1000),
@@ -308,19 +273,10 @@ class PassiveBehaviorRuntime:
                 return False
             self._last_decision_at = time.monotonic()
             logger.info(
-                "WIRING passive_behavior.action_streamed message_id=%s "
-                "tags=%s axes=%s latency_ms=%s",
+                "WIRING passive_behavior.recipe_selected message_id=%s "
+                "recipe_id=%s latency_ms=%s",
                 message_id,
-                ",".join(motion_payload.get("intent_tags") or []),
-                ",".join(
-                    sorted(
-                        {
-                            axis_id
-                            for step in motion_payload.get("motion_steps", [])
-                            for axis_id in (step.get("axis_values") or {})
-                        }
-                    )
-                ),
+                recipe_id,
                 int((time.monotonic() - started) * 1000),
             )
             return False
@@ -433,42 +389,6 @@ class PassiveBehaviorRuntime:
             return False
 
 
-def _normalize_motion_action(
-    action: dict[str, Any],
-    semantic_profile: dict[str, Any],
-    runtime_state: Any,
-) -> dict[str, Any]:
-    contract_payload: dict[str, Any] = {
-        "schema_version": MOTION_INTENT_V4_SCHEMA_VERSION,
-        "profile_id": semantic_profile.get("profile_id"),
-        "profile_revision": semantic_profile.get("revision"),
-        "model_id": semantic_profile.get("model_id"),
-        "mode": "expressive",
-        "intent_tags": action.get("intent_tags") or ["动作"],
-        "motion_steps": action.get("motion_steps"),
-    }
-    contract_payload["duration_hint_ms"] = action.get("duration_hint_ms", 4000)
-    normalized = normalize_motion_intent_v4_payload(contract_payload)
-    if len(normalized.get("motion_steps") or []) > MAX_IDLE_MOTION_STEPS:
-        raise ValueError("motion_steps_count_invalid_for_idle")
-    normalized["duration_hint_ms"] = max(3000, normalized["duration_hint_ms"])
-    if not any(
-        value != 0
-        for step in normalized.get("motion_steps", [])
-        for value in (step.get("axis_values") or {}).values()
-    ):
-        raise ValueError("motion_has_no_non_neutral_axis")
-    validated, reason = validate_normalized_motion_intent_payload(
-        normalized,
-        runtime_state,
-        base_reason=PASSIVE_BEHAVIOR_MOTION_SOURCE,
-        semantic_profile=semantic_profile,
-    )
-    if validated is None:
-        raise ValueError(reason or "motion_profile_validation_failed")
-    return validated
-
-
 async def _consume_provider_stream(
     *,
     provider: Any,
@@ -515,7 +435,7 @@ async def _consume_provider_stream(
             try:
                 _, end = decoder.raw_decode(pending)
             except json.JSONDecodeError:
-                if len(pending) > _MAX_ACTION_LINE_CHARS:
+                if len(pending) > _MAX_DECISION_LINE_CHARS:
                     await on_line(pending)
                     return False
                 break

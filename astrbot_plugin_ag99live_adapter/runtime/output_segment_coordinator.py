@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable
 from astrbot.api import logger
 
 from ..motion.motion_intent import normalize_motion_intent_payload
+from ..motion.material_recipe import select_material_recipe
 from ..motion.output_sanitizer import (
     sanitize_assistant_output_segment_text,
     sanitize_assistant_output_text,
@@ -23,7 +24,12 @@ from ..protocol.builder import (
     build_control_synth_finished,
     build_output_segment,
 )
-from ..protocol.constants import TYPE_CONTROL_SYNTH_FINISHED, TYPE_ENGINE_MOTION_INTENT
+from ..protocol.constants import (
+    TYPE_CONTROL_SYNTH_FINISHED,
+    TYPE_ENGINE_MOTION_INTENT,
+    TYPE_OUTPUT_AMBIENT_RECIPE,
+)
+from ..protocol.parser import build_message_envelope
 from ..protocol.schema_versions import MOTION_INTENT_V4_SCHEMA_VERSION
 from ..providers.contracts import (
     AvatarOutputPort,
@@ -814,6 +820,7 @@ class OutputSegmentCoordinator:
             "speaker_name": self.speaker_name,
             "avatar": "",
         }
+        await self._publish_material_recipe(segment, motion_slot, audio_slot, text_slot)
         if self._output_port is not None:
             try:
                 await self._output_port.publish_segment(
@@ -892,6 +899,59 @@ class OutputSegmentCoordinator:
         )
         if audio_slot["state"] == "present":
             self._mark_turn_timing(segment.turn_id, "audio_payload_sent_at")
+
+    async def _publish_material_recipe(
+        self,
+        segment: PendingOutputSegment,
+        motion_slot: dict[str, Any],
+        audio_slot: dict[str, Any],
+        text_slot: dict[str, Any],
+    ) -> None:
+        if audio_slot.get("state") != "present" and text_slot.get("state") != "present":
+            return
+
+        motion_payload = (
+            motion_slot.get("payload")
+            if motion_slot.get("state") == "present"
+            else segment.motion_payload
+        )
+        recipe_id = select_material_recipe(
+            motion_payload=motion_payload if isinstance(motion_payload, dict) else None,
+            assistant_text=segment.semantic_text or segment.text,
+        )
+        envelope = build_message_envelope(
+            TYPE_OUTPUT_AMBIENT_RECIPE,
+            source="adapter",
+            turn_id=segment.turn_id,
+            message_id=segment.message_id,
+            payload={
+                "recipe_id": recipe_id,
+                "expires_at_epoch_ms": int((time.time() + 15.0) * 1000),
+            },
+        )
+        try:
+            sent = await self._send_json(envelope)
+        except Exception as exc:  # noqa: BLE001 - optional selection cannot block the segment.
+            logger.debug(
+                "WIRING output_material_recipe_send_failed turn_id=%s message_id=%s error=%s",
+                segment.turn_id,
+                segment.message_id,
+                exc,
+            )
+            return
+        if not sent:
+            logger.debug(
+                "WIRING output_material_recipe_send_rejected turn_id=%s message_id=%s",
+                segment.turn_id,
+                segment.message_id,
+            )
+            return
+        logger.debug(
+            "WIRING output_material_recipe_sent turn_id=%s message_id=%s recipe_id=%s",
+            segment.turn_id,
+            segment.message_id,
+            recipe_id,
+        )
 
     async def _flush_finalized_segments_in_order(self, turn_id: str) -> None:
         next_sequence = self._next_sequence_by_turn.setdefault(turn_id, 0)

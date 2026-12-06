@@ -2,6 +2,7 @@ import type {
   AudioPlaybackClock,
   PlaybackTimelineClockReader,
   PlaybackTimelineSnapshot,
+  TimelinePhase,
 } from "./contracts.js";
 import { reportLatencyStage } from "../adapter-connection/runtime/latency.js";
 import {
@@ -42,6 +43,26 @@ const MAX_CLOSED_TIMELINE_KEYS = 512;
 const MOTION_TIMELINE_SINK_ID = "motion";
 
 type TimelineTerminal = PlaybackTimelineTerminal;
+type PlaybackTimelineTerminalPhase = Extract<
+  TimelinePhase,
+  "completed" | "failed" | "interrupted"
+>;
+
+export type PlaybackTimelineSegmentLifecycleEvent =
+  | {
+    phase: "started";
+    turnId: string | null;
+    messageId: string;
+    snapshot: PlaybackTimelineSnapshot | null;
+    clockReader: PlaybackTimelineClockReader | null;
+  }
+  | {
+    phase: "terminal";
+    turnId: string | null;
+    messageId: string;
+    terminal: PlaybackTimelineTerminalPhase;
+    reason?: string;
+  };
 
 interface PlaybackTimelineEntry {
   turnId: string | null;
@@ -194,6 +215,9 @@ export interface PlaybackTimelineRuntime<TMotionPayload = unknown> {
   subscribeExecutionStateChanges: (
     listener: () => void,
   ) => () => void;
+  subscribeSegmentLifecycle: (
+    listener: (event: PlaybackTimelineSegmentLifecycleEvent) => void,
+  ) => () => void;
   findActiveAudioTimelineSegments: () => PlaybackTimelineAudioSegment[];
   findOpenAudioTimelineSegments: () => PlaybackTimelineAudioSegment[];
   findOpenExecutionTimelineSegments: () => PlaybackTimelineExecutionSegment[];
@@ -205,7 +229,12 @@ export function createPlaybackTimelineRuntime<TMotionPayload = unknown>(
 ): PlaybackTimelineRuntime<TMotionPayload> {
   const timelines = new Map<string, PlaybackTimelineEntry>();
   const closedTimelineKeys = new Set<string>();
+  const startedSegmentKeys = new Set<string>();
+  const terminalSegmentKeys = new Set<string>();
   const executionStateListeners = new Set<() => void>();
+  const segmentLifecycleListeners = new Set<
+    (event: PlaybackTimelineSegmentLifecycleEvent) => void
+  >();
   let executionStateNotificationPending = false;
   const sessionProjection = createPlaybackTimelineSessionProjection({
     audioSession: deps.audioSession,
@@ -243,6 +272,72 @@ export function createPlaybackTimelineRuntime<TMotionPayload = unknown>(
         }
       }
     });
+  }
+
+  function notifySegmentStarted(
+    turnId: string | null,
+    messageId: string,
+    snapshot: PlaybackTimelineSnapshot | null,
+    clockReader: PlaybackTimelineClockReader | null,
+  ): void {
+    const key = resolveTimelineKey(turnId, messageId);
+    if (startedSegmentKeys.has(key) || terminalSegmentKeys.has(key)) {
+      return;
+    }
+    rememberBoundedKey(startedSegmentKeys, key);
+    emitSegmentLifecycle({
+      phase: "started",
+      turnId,
+      messageId,
+      snapshot,
+      clockReader,
+    });
+  }
+
+  function notifySegmentTerminal(
+    timeline: PlaybackTimelineEntry,
+    reasonOverride?: string,
+  ): void {
+    const key = resolveTimelineKey(timeline.turnId, timeline.messageId);
+    if (terminalSegmentKeys.has(key)) {
+      return;
+    }
+    rememberBoundedKey(terminalSegmentKeys, key);
+    const snapshot = timeline.engine.getSnapshot();
+    const phase = snapshot?.phase;
+    const terminal: PlaybackTimelineTerminalPhase =
+      phase === "completed" || phase === "interrupted" || phase === "failed"
+        ? phase
+        : "failed";
+    const sinkReason = snapshot?.sinks.find((sink) =>
+      sink.terminal === "failed" || sink.terminal === "interrupted"
+    )?.reason;
+    emitSegmentLifecycle({
+      phase: "terminal",
+      turnId: timeline.turnId,
+      messageId: timeline.messageId,
+      terminal,
+      ...(reasonOverride || sinkReason
+        ? { reason: reasonOverride || sinkReason }
+        : {}),
+    });
+  }
+
+  function emitSegmentLifecycle(
+    event: PlaybackTimelineSegmentLifecycleEvent,
+  ): void {
+    for (const listener of segmentLifecycleListeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        console.error("[PlaybackTimelineRuntime] segment lifecycle observer failed.", {
+          phase: event.phase,
+          turnId: event.turnId,
+          messageId: event.messageId,
+          error,
+        });
+      }
+    }
   }
 
   function resolveTimelineKey(
@@ -470,6 +565,14 @@ export function createPlaybackTimelineRuntime<TMotionPayload = unknown>(
       ports: deps.segmentExecution,
       timeline: segmentExecutorTimelinePort,
     });
+    if (
+      job.text.release
+      && job.audio.noAudioConfirmed
+      && !job.audio.release
+      && job.motion.payload === null
+    ) {
+      notifySegmentStarted(job.turnId, job.messageId, null, null);
+    }
     notifyExecutionStateChanged();
     return true;
   }
@@ -828,6 +931,12 @@ export function createPlaybackTimelineRuntime<TMotionPayload = unknown>(
     if (!snapshot) {
       throw new Error("Playback timeline snapshot missing after audio start.");
     }
+    notifySegmentStarted(
+      turnId,
+      messageId,
+      snapshot,
+      getTimelineClockReaderForSegment(turnId, messageId),
+    );
     console.info("[PlaybackTimelineRuntime] audio timeline marked started.", {
       turnId,
       messageId,
@@ -966,6 +1075,14 @@ export function createPlaybackTimelineRuntime<TMotionPayload = unknown>(
     engine.markSinkStarted(MOTION_TIMELINE_SINK_ID);
     if (engine.getPhase() === "ready") {
       engine.start();
+    }
+    if (engine.getPhase() === "playing") {
+      notifySegmentStarted(
+        turnId,
+        messageId,
+        engine.getSnapshot(),
+        getTimelineClockReaderForSegment(turnId, messageId),
+      );
     }
     console.info("[PlaybackTimelineRuntime] motion timeline marked started.", {
       turnId,
@@ -1172,6 +1289,13 @@ export function createPlaybackTimelineRuntime<TMotionPayload = unknown>(
     return () => executionStateListeners.delete(listener);
   }
 
+  function subscribeSegmentLifecycle(
+    listener: (event: PlaybackTimelineSegmentLifecycleEvent) => void,
+  ): () => void {
+    segmentLifecycleListeners.add(listener);
+    return () => segmentLifecycleListeners.delete(listener);
+  }
+
   function findActiveAudioTimelineSegments(): PlaybackTimelineAudioSegment[] {
     return findAudioTimelineSegments((audioSink) => audioSink?.terminal === "started");
   }
@@ -1375,6 +1499,7 @@ export function createPlaybackTimelineRuntime<TMotionPayload = unknown>(
     const key = resolveTimelineKey(turnId, messageId);
     const timeline = timelines.get(key);
     if (timeline) {
+      notifySegmentTerminal(timeline);
       clearAudioStartTimeout(timeline);
       timelines.delete(key);
     }
@@ -1586,6 +1711,7 @@ export function createPlaybackTimelineRuntime<TMotionPayload = unknown>(
     getTimelineSnapshotForSegment,
     getTimelineClockReaderForSegment,
     subscribeExecutionStateChanges,
+    subscribeSegmentLifecycle,
     findActiveAudioTimelineSegments,
     findOpenAudioTimelineSegments,
     findOpenExecutionTimelineSegments,

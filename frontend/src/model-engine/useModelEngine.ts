@@ -13,9 +13,11 @@ import type {
 } from "./contracts.js";
 import type { NormalizedMotionPayload } from "../types/motion.js";
 import type {
+  ModelSummary,
   MotionPlanPayload,
   OutputSegmentSpeechCue,
 } from "../types/protocol.js";
+import type { IdleParameterPlanTerminalEvent } from "../types/direct-parameter-plan.js";
 import type { IdleParameterPlanTerminalCallback } from "../types/live2d-runtime.d.ts";
 import type {
   CompileDiagnostics,
@@ -30,6 +32,7 @@ import type {
   ModelEngineHistoryRole,
   ModelEnginePlaybackTerminalEvent,
   ModelEngineStatus,
+  InteractionMaterialLifecycleEvent,
   MotionStartDependencies,
 } from "./runtime/contracts.js";
 import type {
@@ -46,6 +49,12 @@ import {
 } from "./runtime/motionStart.js";
 import { buildThinkingSwayInput } from "./runtime/interactionSway.js";
 import {
+  prepareMaterialMotionAction,
+} from "./composer/materialMotionAction.js";
+import type {
+  MaterialCompositionRecipeId,
+} from "./composer/materialMotionComposer.js";
+import {
   createContinuityEnvelope,
   mergeContinuityHandoff,
   type ContinuityEnvelope,
@@ -60,9 +69,44 @@ function buildSpeechCueKey(cues: readonly OutputSegmentSpeechCue[]): string {
 
 const MAX_PREPARED_SEMANTIC_MOTIONS = 64;
 const PREPARED_SEMANTIC_MOTION_TTL_MS = 30_000;
+const MAX_PENDING_INTERACTION_MATERIALS = 256;
+const MAX_STARTED_INTERACTION_MATERIALS = 512;
 
 export interface IdleMotionStartResult {
   durationMs: number;
+}
+
+type PreparedMaterialMotionAction = Awaited<
+  ReturnType<typeof prepareMaterialMotionAction>
+>;
+type ReadyMaterialMotionAction = Extract<
+  PreparedMaterialMotionAction,
+  { ok: true }
+>;
+
+interface InteractionMaterialWork {
+  turnId: string;
+  messageId: string;
+  recipeId: MaterialCompositionRecipeId;
+  actionId: string;
+  modelIdentity: string;
+  prepared: ReadyMaterialMotionAction | null;
+}
+
+interface ActiveInteractionMaterialPlan {
+  scopeKey: string;
+  actionId: string;
+  turnId: string;
+  messageId: string;
+  recipeId: MaterialCompositionRecipeId;
+  prepared: ReadyMaterialMotionAction;
+}
+
+interface ActiveInteractionMaterialSegment {
+  scopeKey: string;
+  turnId: string;
+  messageId: string;
+  playbackClockReader: MotionPlaybackClockReader | null;
 }
 
 interface PreparedSemanticMotionEntry {
@@ -96,6 +140,10 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
   let lastThinkingTurnId: string | null = null;
   const preparedSemanticMotions = new Map<string, PreparedSemanticMotionEntry>();
   const preparedMotionExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const interactionMaterialWorkByScope = new Map<string, InteractionMaterialWork>();
+  const startedInteractionMaterialScopes = new Set<string>();
+  let activeInteractionMaterialPlan: ActiveInteractionMaterialPlan | null = null;
+  let activeInteractionMaterialSegment: ActiveInteractionMaterialSegment | null = null;
 
   function buildSegmentKey(turnId: string | null, messageId: string): string {
     const normalizedTurnId = normalizeTurnId(turnId);
@@ -606,6 +654,448 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     });
   }
 
+  function acceptMaterialRecipe(
+    recipeId: MaterialCompositionRecipeId,
+    turnId: string,
+    messageId: string,
+  ): void {
+    prepareInteractionMaterialRecipe({
+      recipeId,
+      turnId,
+      messageId,
+    });
+  }
+
+  function cancelMaterialRecipes(turnId?: string, reason = "interaction_material_turn_cancelled"): void {
+    for (const [scopeKey, work] of interactionMaterialWorkByScope) {
+      if (!turnId || work.turnId === turnId) {
+        interactionMaterialWorkByScope.delete(scopeKey);
+      }
+    }
+    const activePlan = activeInteractionMaterialPlan;
+    if (activePlan && (!turnId || activePlan.turnId === turnId)) {
+      releaseActiveInteractionMaterialPlan(reason);
+    }
+    if (!turnId || activeInteractionMaterialSegment?.turnId === turnId) {
+      activeInteractionMaterialSegment = null;
+    }
+  }
+
+  function cancelMaterialRecipeSegment(
+    turnId: string | null,
+    messageId: string,
+    reason: string,
+  ): void {
+    const normalizedTurnId = normalizeTurnId(turnId);
+    const normalizedMessageId = messageId.trim();
+    if (!normalizedTurnId || !normalizedMessageId) {
+      return;
+    }
+    const scopeKey = buildInteractionMaterialScopeKey(normalizedTurnId, normalizedMessageId);
+    if (
+      !interactionMaterialWorkByScope.has(scopeKey)
+      && activeInteractionMaterialPlan?.scopeKey !== scopeKey
+      && activeInteractionMaterialSegment?.scopeKey !== scopeKey
+    ) {
+      return;
+    }
+    cancelInteractionMaterialScopeByKey(scopeKey, reason);
+  }
+
+  function handleInteractionMaterialSegmentStarted(
+    turnId: string | null,
+    messageId: string,
+    playbackClockReader: MotionPlaybackClockReader | null,
+  ): void {
+    const normalizedTurnId = normalizeTurnId(turnId);
+    const normalizedMessageId = messageId.trim();
+    if (!normalizedTurnId || !normalizedMessageId) {
+      releaseActiveInteractionMaterialPlan("material_segment_unscoped");
+      activeInteractionMaterialSegment = null;
+      return;
+    }
+
+    const scopeKey = buildInteractionMaterialScopeKey(
+      normalizedTurnId,
+      normalizedMessageId,
+    );
+    if (activeInteractionMaterialSegment?.scopeKey === scopeKey) {
+      activeInteractionMaterialSegment.playbackClockReader = playbackClockReader;
+      const currentWork = interactionMaterialWorkByScope.get(scopeKey);
+      if (currentWork) {
+        startPreparedInteractionMaterial(scopeKey, currentWork);
+      }
+      return;
+    }
+
+    if (activeInteractionMaterialSegment) {
+      const previousScopeKey = activeInteractionMaterialSegment.scopeKey;
+      interactionMaterialWorkByScope.delete(previousScopeKey);
+      releaseActiveInteractionMaterialPlan("material_segment_handoff");
+    }
+    activeInteractionMaterialSegment = {
+      scopeKey,
+      turnId: normalizedTurnId,
+      messageId: normalizedMessageId,
+      playbackClockReader,
+    };
+    const work = interactionMaterialWorkByScope.get(scopeKey);
+    if (work) {
+      startPreparedInteractionMaterial(scopeKey, work);
+    }
+  }
+
+  function handleInteractionMaterialSegmentTerminal(
+    turnId: string | null,
+    messageId: string,
+    terminal: "completed" | "failed" | "interrupted",
+    reason?: string,
+  ): void {
+    const normalizedTurnId = normalizeTurnId(turnId);
+    const normalizedMessageId = messageId.trim();
+    if (!normalizedTurnId || !normalizedMessageId) {
+      return;
+    }
+    const scopeKey = buildInteractionMaterialScopeKey(
+      normalizedTurnId,
+      normalizedMessageId,
+    );
+    interactionMaterialWorkByScope.delete(scopeKey);
+    if (activeInteractionMaterialSegment?.scopeKey === scopeKey) {
+      activeInteractionMaterialSegment = null;
+    }
+    if (activeInteractionMaterialPlan?.scopeKey === scopeKey) {
+      releaseActiveInteractionMaterialPlan(
+        reason
+          ? `material_segment_${terminal}:${reason}`
+          : `material_segment_${terminal}`,
+      );
+    }
+  }
+
+  function prepareInteractionMaterialRecipe(options: {
+    recipeId: MaterialCompositionRecipeId;
+    turnId: string;
+    messageId: string;
+  }): void {
+    const normalizedTurnId = normalizeTurnId(options.turnId);
+    const normalizedMessageId = options.messageId.trim();
+    if (!normalizedTurnId || !normalizedMessageId) {
+      return;
+    }
+
+    const scopeKey = buildInteractionMaterialScopeKey(
+      normalizedTurnId,
+      normalizedMessageId,
+    );
+    if (
+      interactionMaterialWorkByScope.has(scopeKey)
+      || activeInteractionMaterialPlan?.scopeKey === scopeKey
+      || startedInteractionMaterialScopes.has(scopeKey)
+    ) {
+      return;
+    }
+    if (interactionMaterialWorkByScope.size >= MAX_PENDING_INTERACTION_MATERIALS) {
+      console.warn("[ModelEngine] interaction material queue is full.", {
+        turnId: normalizedTurnId,
+        messageId: normalizedMessageId,
+      });
+      return;
+    }
+    const model = dependencies.getSelectedModel();
+    const profile = model?.semantic_axis_profile;
+    const actionId = buildInteractionMaterialActionId(
+      normalizedTurnId,
+      normalizedMessageId,
+    );
+    if (!model || !profile) {
+      interactionMaterialWorkByScope.delete(scopeKey);
+      reportInteractionMaterialLifecycle({
+        phase: "failed",
+        actionId,
+        turnId: normalizedTurnId,
+        messageId: normalizedMessageId,
+        recipeId: options.recipeId,
+        reason: "material_recipe_model_or_profile_unavailable",
+      });
+      return;
+    }
+    const modelIdentity = getInteractionMaterialModelIdentity(model);
+    const work: InteractionMaterialWork = {
+      turnId: normalizedTurnId,
+      messageId: normalizedMessageId,
+      recipeId: options.recipeId,
+      actionId,
+      modelIdentity,
+      prepared: null,
+    };
+    interactionMaterialWorkByScope.set(scopeKey, work);
+    const allowedAxisIds = profile.axes
+      .filter((axis) =>
+        (axis.control_role === "primary" || axis.control_role === "hint")
+        && axis.parameter_bindings.length > 0)
+      .map((axis) => axis.id);
+
+    void prepareMaterialMotionAction({
+      model,
+      recipeId: options.recipeId,
+      seed: `interaction-material:${model.name}:${normalizedTurnId}:${normalizedMessageId}`,
+      allowedAxisIds,
+      settings: dependencies.getSettings(),
+      actionId,
+      pacing: "interaction",
+    }).then((result) => {
+      if (interactionMaterialWorkByScope.get(scopeKey) !== work) {
+        return;
+      }
+      if (getInteractionMaterialModelIdentity(dependencies.getSelectedModel()) !== modelIdentity) {
+        interactionMaterialWorkByScope.delete(scopeKey);
+        reportInteractionMaterialLifecycle({
+          phase: "failed",
+          actionId,
+          turnId: normalizedTurnId,
+          messageId: normalizedMessageId,
+          recipeId: options.recipeId,
+          reason: "material_recipe_model_changed_during_preparation",
+        });
+        return;
+      }
+      if (!result.ok) {
+        interactionMaterialWorkByScope.delete(scopeKey);
+        console.debug("[ModelEngine] interaction material recipe unavailable.", {
+          recipeId: options.recipeId,
+          turnId: normalizedTurnId,
+          messageId: normalizedMessageId,
+          reason: result.reason,
+        });
+        reportInteractionMaterialLifecycle({
+          phase: "failed",
+          actionId,
+          turnId: normalizedTurnId,
+          messageId: normalizedMessageId,
+          recipeId: options.recipeId,
+          reason: result.reason,
+        });
+        return;
+      }
+      work.prepared = result;
+      const activeSegment = activeInteractionMaterialSegment;
+      if (activeSegment?.scopeKey === scopeKey) {
+        startPreparedInteractionMaterial(scopeKey, work);
+      }
+    }).catch((error: unknown) => {
+      if (interactionMaterialWorkByScope.get(scopeKey) === work) {
+        interactionMaterialWorkByScope.delete(scopeKey);
+        reportInteractionMaterialLifecycle({
+          phase: "failed",
+          actionId,
+          turnId: normalizedTurnId,
+          messageId: normalizedMessageId,
+          recipeId: options.recipeId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+      console.warn("[ModelEngine] interaction material recipe preparation failed.", {
+        recipeId: options.recipeId,
+        turnId: normalizedTurnId,
+        messageId: normalizedMessageId,
+        error,
+      });
+    });
+  }
+
+  function startPreparedInteractionMaterial(
+    scopeKey: string,
+    work: InteractionMaterialWork,
+  ): void {
+    if (
+      interactionMaterialWorkByScope.get(scopeKey) !== work
+      || activeInteractionMaterialSegment?.scopeKey !== scopeKey
+      || !work.prepared
+    ) {
+      return;
+    }
+    const activeSegment = activeInteractionMaterialSegment;
+    if (!activeSegment) {
+      return;
+    }
+    const playbackClockReader = activeSegment.playbackClockReader;
+    const elapsedMs = playbackClockReader?.getElapsedMs();
+    if (
+      typeof elapsedMs === "number"
+      && Number.isFinite(elapsedMs)
+      && elapsedMs >= work.prepared.parameterPlan.timing.duration_ms
+    ) {
+      interactionMaterialWorkByScope.delete(scopeKey);
+      reportInteractionMaterialLifecycle({
+        phase: "failed",
+        actionId: work.actionId,
+        turnId: work.turnId,
+        messageId: work.messageId,
+        recipeId: work.recipeId,
+        reason: "material_recipe_preparation_missed_segment_window",
+        fragmentIds: work.prepared.fragmentIds,
+        atomIds: work.prepared.atomIds,
+        intent: work.prepared.intent,
+        plan: work.prepared.parameterPlan,
+      });
+      return;
+    }
+
+    startedInteractionMaterialScopes.delete(scopeKey);
+    startedInteractionMaterialScopes.add(scopeKey);
+    while (startedInteractionMaterialScopes.size > MAX_STARTED_INTERACTION_MATERIALS) {
+      const oldestScopeKey = startedInteractionMaterialScopes.values().next().value;
+      if (typeof oldestScopeKey !== "string") {
+        break;
+      }
+      startedInteractionMaterialScopes.delete(oldestScopeKey);
+    }
+    interactionMaterialWorkByScope.delete(scopeKey);
+    const activePlan: ActiveInteractionMaterialPlan = {
+      scopeKey,
+      actionId: work.actionId,
+      turnId: work.turnId,
+      messageId: work.messageId,
+      recipeId: work.recipeId,
+      prepared: work.prepared,
+    };
+    let registered = false;
+    let pendingTerminal: IdleParameterPlanTerminalEvent | null = null;
+    const finish = (event: IdleParameterPlanTerminalEvent): void => {
+      if (activeInteractionMaterialPlan?.actionId === event.actionId) {
+        activeInteractionMaterialPlan = null;
+      }
+      const phase = event.status === "completed"
+        ? "completed"
+        : event.status === "stopped"
+          ? "stopped"
+          : "failed";
+      reportInteractionMaterialLifecycle({
+        phase,
+        actionId: activePlan.actionId,
+        turnId: activePlan.turnId,
+        messageId: activePlan.messageId,
+        recipeId: activePlan.recipeId,
+        ...(event.reason ? { reason: event.reason } : {}),
+        fragmentIds: activePlan.prepared.fragmentIds,
+        atomIds: activePlan.prepared.atomIds,
+        intent: activePlan.prepared.intent,
+        plan: activePlan.prepared.parameterPlan,
+      });
+    };
+    const started = dependencies.startIdlePlan?.(
+      work.prepared.parameterPlan,
+      work.actionId,
+      "material_composition",
+      (event) => {
+        if (!registered) {
+          pendingTerminal = event;
+          return;
+        }
+        finish(event);
+      },
+      playbackClockReader ?? undefined,
+    ) ?? false;
+    if (!started) {
+      reportInteractionMaterialLifecycle({
+        phase: "failed",
+        actionId: work.actionId,
+        turnId: work.turnId,
+        messageId: work.messageId,
+        recipeId: work.recipeId,
+        reason: "material_recipe_not_admitted",
+        fragmentIds: work.prepared.fragmentIds,
+        atomIds: work.prepared.atomIds,
+        intent: work.prepared.intent,
+        plan: work.prepared.parameterPlan,
+      });
+      return;
+    }
+    activeInteractionMaterialPlan = activePlan;
+    registered = true;
+    console.info("[ModelEngine] interaction material recipe admitted to parameter mixer.", {
+      recipeId: work.recipeId,
+      turnId: work.turnId,
+      messageId: work.messageId,
+      fragmentIds: work.prepared.fragmentIds,
+      atomIds: work.prepared.atomIds,
+      elapsedMs: elapsedMs ?? 0,
+    });
+    reportInteractionMaterialLifecycle({
+      phase: "started",
+      actionId: work.actionId,
+      turnId: work.turnId,
+      messageId: work.messageId,
+      recipeId: work.recipeId,
+      fragmentIds: work.prepared.fragmentIds,
+      atomIds: work.prepared.atomIds,
+      intent: work.prepared.intent,
+      plan: work.prepared.parameterPlan,
+    });
+    if (pendingTerminal) {
+      finish(pendingTerminal);
+    }
+  }
+
+  function releaseActiveInteractionMaterialPlan(reason: string): void {
+    const activePlan = activeInteractionMaterialPlan;
+    if (!activePlan) {
+      return;
+    }
+    activeInteractionMaterialPlan = null;
+    dependencies.releaseIdlePlan?.(activePlan.actionId, reason);
+  }
+
+  function cancelInteractionMaterialScopeByKey(scopeKey: string, reason: string): void {
+    interactionMaterialWorkByScope.delete(scopeKey);
+    if (activeInteractionMaterialPlan?.scopeKey === scopeKey) {
+      releaseActiveInteractionMaterialPlan(reason);
+    }
+    if (activeInteractionMaterialSegment?.scopeKey === scopeKey) {
+      activeInteractionMaterialSegment = null;
+    }
+  }
+
+  function buildInteractionMaterialScopeKey(
+    turnId: string,
+    messageId: string,
+  ): string {
+    return `${turnId.length}:${turnId}:${messageId.length}:${messageId}`;
+  }
+
+  function buildInteractionMaterialActionId(
+    turnId: string,
+    messageId: string,
+  ): string {
+    return `material:conversation:${buildInteractionMaterialScopeKey(turnId, messageId)}`;
+  }
+
+  function reportInteractionMaterialLifecycle(
+    event: InteractionMaterialLifecycleEvent,
+  ): void {
+    try {
+      dependencies.onInteractionMaterialLifecycle?.(event);
+    } catch (error) {
+      console.warn("[ModelEngine] material action observer failed.", {
+        actionId: event.actionId,
+        phase: event.phase,
+        error,
+      });
+    }
+  }
+
+  function getInteractionMaterialModelIdentity(model: ModelSummary | null): string {
+    const profile = model?.semantic_axis_profile;
+    return [
+      model?.model_path ?? "",
+      profile?.profile_id ?? "",
+      profile?.revision ?? 0,
+      profile?.source_hash ?? "",
+      model?.motion_material_catalog?.source_hash ?? "",
+    ].join(":");
+  }
+
   function blockPreAction(turnId: string | null): void {
     if (!turnId) return;
     preActionBlockedTurns.add(turnId);
@@ -1105,6 +1595,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
   }
 
   function stop(reason = "stopped"): void {
+    cancelMaterialRecipes(undefined, `model_engine_stopped:${reason}`);
     releaseIdleMotion();
     activePreActionRequests.clear();
     runtimeScheduler.clearAllPendingPayloads();
@@ -1124,6 +1615,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     messageId: string,
     reason: string,
   ): void {
+    cancelMaterialRecipeSegment(turnId, messageId, reason);
     runtimeScheduler.cancelPendingPayloadForSegment(turnId, messageId);
     discardPreparedSemanticMotion(buildSegmentKey(turnId, messageId));
     const normalizedTurnId = normalizeTurnId(turnId);
@@ -1154,6 +1646,10 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     startPreAction,
     cancelPreAction,
     handoffPreAction,
+    acceptMaterialRecipe,
+    cancelMaterialRecipes,
+    handleInteractionMaterialSegmentStarted,
+    handleInteractionMaterialSegmentTerminal,
     preparePlaybackTimeline,
     handlePlaybackTimelineStarted,
     previewCompiledSemanticMotion,

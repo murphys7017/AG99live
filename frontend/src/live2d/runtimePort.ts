@@ -1,5 +1,6 @@
 import type {
   DirectParameterPlanInput,
+  DirectParameterPlanClockReader,
   DirectParameterPlanStartOptions,
   DirectParameterPlanTerminalStatus,
   GazeTarget,
@@ -32,6 +33,7 @@ export interface Live2dRuntimePort {
     actionId?: string,
     source?: string | null,
     onTerminal?: IdleParameterPlanTerminalCallback,
+    playbackClockReader?: DirectParameterPlanClockReader,
   ): boolean;
   releaseIdleParameterPlan(actionId?: string, reason?: string): void;
   startMotion(
@@ -91,8 +93,14 @@ export function createWindowLive2dRuntimePort(
     getDirectParameterPlanError() {
       return getAdapter()?.getDirectParameterPlanError?.().trim() ?? "";
     },
-    startIdleParameterPlan(plan, actionId, source, onTerminal) {
-      return getAdapter()?.startIdleParameterPlan?.(plan, actionId, source, onTerminal) ?? false;
+    startIdleParameterPlan(plan, actionId, source, onTerminal, playbackClockReader) {
+      return getAdapter()?.startIdleParameterPlan?.(
+        plan,
+        actionId,
+        source,
+        onTerminal,
+        playbackClockReader,
+      ) ?? false;
     },
     releaseIdleParameterPlan(actionId, reason) {
       getAdapter()?.releaseIdleParameterPlan?.(actionId, reason);

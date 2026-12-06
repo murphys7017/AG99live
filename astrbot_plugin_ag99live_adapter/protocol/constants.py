@@ -16,6 +16,7 @@ TYPE_INPUT_AUDIO_STREAM_END = "input.audio_stream_end"
 TYPE_OUTPUT_SEGMENT = "output.segment"
 TYPE_OUTPUT_TRANSCRIPTION = "output.transcription"
 TYPE_OUTPUT_EXECUTION = "output.execution"
+TYPE_OUTPUT_AMBIENT_RECIPE = "output.ambient_recipe"
 
 TYPE_CONTROL_TURN_STARTED = "control.turn_started"
 TYPE_CONTROL_TURN_FINISHED = "control.turn_finished"
@@ -73,6 +74,7 @@ INPUT_TYPES = {
 
 OUTPUT_TYPES = {
     "output.idle_motion",
+    TYPE_OUTPUT_AMBIENT_RECIPE,
     "output.pre_action",
     "output.segment_motion",
     TYPE_OUTPUT_SEGMENT,

@@ -67,9 +67,24 @@ const activeRuns = computed<MotionRun[]>(() => {
         messageId: stringValue(raw.actionId) || stringValue(event.message_id),
         emotionLabel: stringValue(raw.emotionLabel) || "环境动作",
         source: stringValue(event.source_route) || "ambient",
-        details: ambientDetails(raw),
+        details: actionDetails(raw),
         startedAt: event.created_at,
         assistantText: "",
+        status: "playing",
+        reason: "",
+      });
+      continue;
+    }
+    if (event.event_type === "motion.material_action_started") {
+      runs.set(runId, {
+        runId,
+        turnId: stringValue(event.turn_id),
+        messageId: stringValue(event.message_id),
+        emotionLabel: stringValue(raw.emotionLabel) || "素材动作",
+        source: stringValue(event.source_route) || "material_composition",
+        details: actionDetails(raw),
+        startedAt: event.created_at,
+        assistantText: stringValue(event.assistant_text),
         status: "playing",
         reason: "",
       });
@@ -88,6 +103,19 @@ const activeRuns = computed<MotionRun[]>(() => {
         : stringValue(raw.terminalStatus) === "completed"
           ? "completed"
           : "stopped";
+      current.reason = stringValue(raw.reason);
+      continue;
+    }
+    if (
+      event.event_type === "motion.material_action_completed"
+      || event.event_type === "motion.material_action_stopped"
+      || event.event_type === "motion.material_action_failed"
+    ) {
+      const current = runs.get(runId);
+      if (!current) continue;
+      current.status = event.event_type === "motion.material_action_completed"
+        ? "completed"
+        : event.event_type === "motion.material_action_stopped" ? "stopped" : "failed";
       current.reason = stringValue(raw.reason);
       continue;
     }
@@ -155,9 +183,13 @@ const segments = computed<MotionSegment[]>(() => {
       ambient,
       segmentIndex,
       segmentCount,
-      emotionLabel: stringValue(record?.emotionLabel) || "动作",
+      emotionLabel: stringValue(record?.emotionLabel)
+        || stringValue(raw.emotionLabel)
+        || (event.event_type.startsWith("motion.material_action_") ? "素材动作" : "动作"),
       source: stringValue(event.source_route) || "motion",
-      details: ambient ? ambientDetails(raw) : "",
+      details: ambient || event.event_type.startsWith("motion.material_action_")
+        ? actionDetails(raw)
+        : "",
       assistantText: stringValue(event.assistant_text) || stringValue(record?.assistantText),
       status: "已生成",
       latestEventType: event.event_type,
@@ -177,11 +209,15 @@ const segments = computed<MotionSegment[]>(() => {
     current.emotionLabel ||= stringValue(record?.emotionLabel) || "动作";
     current.segmentIndex = segmentIndex ?? current.segmentIndex;
     current.segmentCount = segmentCount ?? current.segmentCount;
-    current.details ||= ambientDetails(raw);
+    current.details ||= actionDetails(raw);
     if (event.event_type === "motion.playback_started") current.status = "播放中";
     if (event.event_type === "motion.playback_completed") current.status = "已完成";
     if (event.event_type === "motion.playback_failed") current.status = "失败";
     if (event.event_type === "ambient.action_started") current.status = "播放中";
+    if (event.event_type === "motion.material_action_started") current.status = "播放中";
+    if (event.event_type === "motion.material_action_completed") current.status = "已完成";
+    if (event.event_type === "motion.material_action_stopped") current.status = "已释放";
+    if (event.event_type === "motion.material_action_failed") current.status = "失败";
     if (event.event_type === "ambient.action_released") {
       current.status = stringValue(raw.terminalStatus) === "completed" ? "已完成" : "已释放";
     }
@@ -246,7 +282,7 @@ function numberValue(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
 }
 
-function ambientDetails(raw: Record<string, unknown>): string {
+function actionDetails(raw: Record<string, unknown>): string {
   const metadata = asRecord(raw.metadata);
   if (!metadata) return "";
   const recipeId = stringValue(metadata.recipeId);
@@ -260,8 +296,8 @@ function ambientDetails(raw: Record<string, unknown>): string {
   const labels = [
     recipeId ? `配方 ${recipeId}` : "",
     templateId ? `模板 ${templateId}` : "",
-    fragments ? `${fragments} fragments` : "",
-    atoms ? `${atoms} atoms` : "",
+    fragments ? `${fragments} 个素材片段` : "",
+    atoms ? `${atoms} 个参数原子` : "",
   ].filter(Boolean);
   return labels.join(" · ");
 }

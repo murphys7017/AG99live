@@ -8,10 +8,9 @@ import type { SemanticAxisDefinition, SemanticAxisProfile } from "../../types/se
 import type { ModelEngineSettings } from "../settings.js";
 import {
   MATERIAL_COMPOSITION_RECIPES,
-  composeMaterialMotion,
   type MaterialCompositionRecipeId,
 } from "../composer/materialMotionComposer.js";
-import { compileMaterialMotionPlan } from "../composer/materialMotionPlan.js";
+import { prepareMaterialMotionAction } from "../composer/materialMotionAction.js";
 import {
   isAmbientActionContextAdmissible,
   type AmbientActionCandidate,
@@ -38,7 +37,18 @@ export interface AmbientActionSchedulerDependencies {
 export interface AmbientActionScheduler {
   start(): void;
   nudge(): void;
+  acceptMaterialRecipe(
+    recipeId: MaterialCompositionRecipeId,
+    messageId: string,
+    expiresAt: number,
+  ): Promise<boolean>;
   dispose(): void;
+}
+
+interface PendingMaterialRecipeSelection {
+  recipeId: MaterialCompositionRecipeId;
+  messageId: string;
+  expiresAt: number;
 }
 
 // Automatic idle gestures stay lateral. Pitch, vertical gaze and breath accents
@@ -75,6 +85,7 @@ export function createAmbientActionScheduler(
   let acceptedActionCount = 0;
   let lastMaterialAttemptAt = Number.NEGATIVE_INFINITY;
   let lastMaterialRecipe: MaterialCompositionRecipeId | null = null;
+  let pendingMaterialRecipe: PendingMaterialRecipeSelection | null = null;
   let modelIdentity = "";
 
   function clearScheduledAttempt(): void {
@@ -125,11 +136,93 @@ export function createAmbientActionScheduler(
     }
     running = false;
     clearScheduledAttempt();
+    pendingMaterialRecipe = null;
     disposed = true;
   }
 
+  function finishAttempt(): void {
+    attemptInFlight = false;
+    if (!running || disposed) {
+      pendingMaterialRecipe = null;
+      return;
+    }
+
+    const pending = pendingMaterialRecipe;
+    pendingMaterialRecipe = null;
+    if (!pending || now() >= pending.expiresAt) {
+      return;
+    }
+
+    void acceptMaterialRecipe(pending.recipeId, pending.messageId, pending.expiresAt);
+  }
+
+  async function acceptMaterialRecipe(
+    recipeId: MaterialCompositionRecipeId,
+    messageId: string,
+    expiresAt: number,
+  ): Promise<boolean> {
+    if (!running || disposed || now() >= expiresAt) {
+      return false;
+    }
+    if (attemptInFlight) {
+      // Keep the newest unexpired state-based selection while the scheduler is busy.
+      pendingMaterialRecipe = { recipeId, messageId, expiresAt };
+      return true;
+    }
+
+    attemptInFlight = true;
+    try {
+      dependencies.director.reconcile();
+      if (!isAmbientActionContextAdmissible(dependencies.getContext())) {
+        return false;
+      }
+      const model = dependencies.getModel();
+      if (!model) {
+        return false;
+      }
+      const currentModelIdentity = syncModelIdentity(model);
+      const candidate = await createMaterialCandidate({
+        model,
+        recipeId,
+        id: `ambient:material_composition:${messageId}`,
+        seed: `ambient-material:${model.name}:${messageId}`,
+        expiresAt,
+      });
+      if (!candidate || !running || disposed || now() >= expiresAt) {
+        return false;
+      }
+      const currentModel = dependencies.getModel();
+      if (!currentModel || getModelIdentity(currentModel) !== currentModelIdentity) {
+        return false;
+      }
+
+      const decision = dependencies.director.admit(candidate);
+      if (!decision.accepted) {
+        return false;
+      }
+      lastMaterialAttemptAt = now();
+      recordAccepted(candidate);
+      clearScheduledAttempt();
+      scheduleAfter(getNextAttemptDelay(decision.durationMs));
+      return true;
+    } catch (error) {
+      console.warn("[AmbientActionScheduler] selected material recipe failed.", {
+        recipeId,
+        messageId,
+        error,
+      });
+      return false;
+    } finally {
+      finishAttempt();
+    }
+  }
+
   async function attemptAction(): Promise<void> {
-    if (!running || disposed || attemptInFlight) {
+    if (!running || disposed) {
+      return;
+    }
+    if (attemptInFlight) {
+      scheduleAfter(BLOCKED_RETRY_MS);
       return;
     }
     attemptInFlight = true;
@@ -146,19 +239,23 @@ export function createAmbientActionScheduler(
         return;
       }
 
-      const currentModelIdentity = getModelIdentity(model);
-      if (currentModelIdentity !== modelIdentity) {
-        modelIdentity = currentModelIdentity;
-        actionSequence = 0;
-        acceptedActionCount = 0;
-        lastMaterialAttemptAt = Number.NEGATIVE_INFINITY;
-        lastMaterialRecipe = null;
-      }
+      const currentModelIdentity = syncModelIdentity(model);
 
       const currentTime = now();
       const sequence = ++actionSequence;
-      const materialCandidate = shouldUseMaterial(model, currentTime)
-        ? await createMaterialCandidate(model, currentTime, sequence)
+      const materialRecipe = shouldUseMaterial(model, currentTime)
+        ? selectMaterialRecipe(sequence)
+        : null;
+      if (materialRecipe) {
+        lastMaterialAttemptAt = currentTime;
+      }
+      const materialCandidate = materialRecipe
+        ? await createMaterialCandidate({
+          model,
+          recipeId: materialRecipe,
+          id: `ambient:material_composition:${sequence}`,
+          seed: `ambient-material:${model.name}:${sequence}`,
+        })
         : null;
       if (!running || disposed) return;
 
@@ -212,7 +309,7 @@ export function createAmbientActionScheduler(
       console.warn("[AmbientActionScheduler] idle action attempt failed.", error);
       scheduleAfter(FAILED_RETRY_MS);
     } finally {
-      attemptInFlight = false;
+      finishAttempt();
     }
   }
 
@@ -232,71 +329,56 @@ export function createAmbientActionScheduler(
       && acceptedActionCount % MATERIAL_EVERY_ACCEPTED_ACTIONS === 0;
   }
 
-  async function createMaterialCandidate(
-    model: ModelSummary,
-    currentTime: number,
-    sequence: number,
-  ): Promise<AmbientActionCandidate | null> {
-    if (MATERIAL_RECIPE_IDS.length === 0) {
-      return null;
-    }
-    const recipeId = selectMaterialRecipe(sequence);
-    lastMaterialAttemptAt = currentTime;
-    const result = composeMaterialMotion({
-      model,
-      recipeId,
-      seed: `ambient-material:${model.name}:${sequence}`,
-      allowedAxisIds: IDLE_AXIS_IDS,
-    });
-    if (!result.ok) {
-      console.debug("[AmbientActionScheduler] material composition unavailable.", {
-        recipeId,
-        reason: result.reason,
-      });
-      return null;
-    }
-    const id = `ambient:material_composition:${sequence}`;
-    let compiledPlan: Awaited<ReturnType<typeof compileMaterialMotionPlan>>;
+  async function createMaterialCandidate(options: {
+    model: ModelSummary;
+    recipeId: MaterialCompositionRecipeId;
+    id: string;
+    seed: string;
+    expiresAt?: number;
+  }): Promise<AmbientActionCandidate | null> {
+    let result: Awaited<ReturnType<typeof prepareMaterialMotionAction>>;
     try {
-      compiledPlan = await compileMaterialMotionPlan({
-        model,
-        intent: result.intent,
-        curveTracks: result.curveTracks,
+      result = await prepareMaterialMotionAction({
+        model: options.model,
+        recipeId: options.recipeId,
+        seed: options.seed,
+        allowedAxisIds: IDLE_AXIS_IDS,
         settings: dependencies.getSettings(),
-        actionId: id,
+        actionId: options.id,
+        pacing: "ambient",
       });
     } catch (error) {
       console.warn("[AmbientActionScheduler] material plan compilation failed.", {
-        recipeId,
+        recipeId: options.recipeId,
         error,
       });
       return null;
     }
-    if (!compiledPlan.ok) {
-      console.debug("[AmbientActionScheduler] material curve plan unavailable.", {
-        recipeId,
-        reason: compiledPlan.reason,
+    if (!result.ok) {
+      console.debug("[AmbientActionScheduler] material composition unavailable.", {
+        recipeId: options.recipeId,
+        reason: result.reason,
       });
       return null;
     }
     return {
-      id,
+      id: options.id,
       source: "material_composition",
       motion: {
         kind: "semantic_intent",
         intent: result.intent,
       },
-      parameterPlan: compiledPlan.plan,
-      expiresAt: now() + getCandidateLifetime(result.intent),
+      parameterPlan: result.parameterPlan,
+      expiresAt: Math.min(
+        options.expiresAt ?? Number.POSITIVE_INFINITY,
+        now() + getCandidateLifetime(result.intent),
+      ),
       metadata: {
-        recipeId: result.metadata.recipeId,
-        seed: result.metadata.seed,
-        fragmentIds: [...result.metadata.fragmentIds],
-        atomIds: [...result.metadata.atomIds],
-        diagnostics: [
-          ...result.metadata.diagnostics,
-          `curve_track_count:${result.curveTracks.length}`,
-        ],
+        recipeId: result.recipeId,
+        seed: String(options.seed),
+        fragmentIds: result.fragmentIds,
+        atomIds: result.atomIds,
+        diagnostics: result.diagnostics,
       },
     };
   }
@@ -363,7 +445,19 @@ export function createAmbientActionScheduler(
     ].join(":");
   }
 
-  return { start, nudge, dispose };
+  function syncModelIdentity(model: ModelSummary): string {
+    const identity = getModelIdentity(model);
+    if (identity !== modelIdentity) {
+      modelIdentity = identity;
+      actionSequence = 0;
+      acceptedActionCount = 0;
+      lastMaterialAttemptAt = Number.NEGATIVE_INFINITY;
+      lastMaterialRecipe = null;
+    }
+    return identity;
+  }
+
+  return { start, nudge, acceptMaterialRecipe, dispose };
 }
 
 export function buildReactionMotionIntent(

@@ -92,6 +92,15 @@ payload 仅包含 `motion`（已有 `engine.motion_intent.v4`）和
 桌面只把它编译为参数混合器的低优先级待机层，不调用正式动作替换入口。
 权重缓慢进入、退出，当前对话、视线及口型优先。必须配套更新 Adapter 和桌面端。
 
+## 素材动作配方
+
+`output.ambient_recipe` 携带一个已注册配方，不包含动作参数。payload 必须且只能包含 `recipe_id` 和 `expires_at_epoch_ms`；当前配方 ID 为 `calm_companion`、`quiet_thinking`、`gentle_acknowledge`、`tired_waiting` 和 `speech_gap`。
+
+- `turn_id=null` 表示环境待机配方。桌面端校验过期时间、去重和环境准入，不创建对话 Session、播放段或完成回执。
+- `turn_id` 非空表示回复段配方。`message_id` 与对应的 `output.segment` 一致。Adapter 先发送配方再发送输出段；桌面端按 `turn_id` 与 `message_id` 去重并提前准备动作，段实际开始后才提交到参数混合器。音频段沿用对应 PlaybackTimeline 时钟，段终态、打断、回合取消和模型/Profile 切换会释放计划。没有音频时按参数计划自身时长运行。
+
+`expires_at_epoch_ms` 仅用于 `turn_id=null` 的环境配方。回复段配方的有效期由段身份和播放生命周期管理，不能因等待播放队列而过期。素材计划作为参数贡献进入 ModelEngine 和 `ActiveParameterMixer`，不占用 PlaybackTimeline 的动作 sink，不携带 `motion_steps` 或 Live2D 原始参数。
+
 ## 代码位置
 
 - Schema 清单：`astrbot_plugin_ag99live_adapter/protocol/schema_manifest.json`

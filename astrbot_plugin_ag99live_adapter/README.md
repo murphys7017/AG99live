@@ -92,11 +92,13 @@ NeuroBrain 状态只是动作选择的辅助信号，不是动作命令；动作
 
 `passive_behavior.enabled` 默认关闭。开启后，OLV 桌宠 Adapter 自己维护一个异步后台任务；只有桌面端在线、没有活动 Turn 或正在采集/转写的语音输入、请求间隔和冷却条件都满足时，才读取 NeuroBrain 只读 API 的当前快照并调用所选 AstrBot Provider。每次后台决策（包括 Provider 返回 `none`）都会进入冷却，避免在没有动作时持续轮询。读取无需状态键或人格 ID。该链路不读取或写入聊天历史，不等待 Persona，也不参与普通回复、TTS 或用户消息处理。
 
-后台 Provider 使用 AstrBot 的 `text_chat_stream()`。每次只接收一个完整动作决策，校验后立即通过 `output.idle_motion` 发送，`turn_id=null`，不创建、占用或结束任何对话 Turn，也不发合成完成信号。payload 仅包含现有 `engine.motion_intent.v4` 数据 `motion` 和过期时间 `expires_at_epoch_ms`。过期、断线或前台忙碌时丢弃，不进入对话播放队列。
+后台 Provider 使用 AstrBot 的 `text_chat_stream()`。每次只输出 `none` 或白名单中的动作配方 ID。有效配方通过 `output.ambient_recipe` 发送，`turn_id=null`，payload 仅包含 `recipe_id` 和过期时间 `expires_at_epoch_ms`，不创建、占用或结束任何对话 Turn，也不发合成完成信号。
+
+桌面端校验配方并按段身份去重，再由 TypeScript 素材组合器读取本地动作曲线、生成动作意图并编译参数计划。无 `turn_id` 的环境配方检查过期时间并通过 `AmbientActionDirector` 准入；带 `turn_id` 的回复段配方按 `turn_id` 和 `message_id` 关联到输出段，由段播放生命周期决定启动和释放，不受等待播放队列时的环境配方过期时间影响。两条路径都由参数混合器执行，Provider 不生成 `motion_steps` 或 Live2D 参数。过期、断线、前台忙碌或组合失败时不进入正式对话动作播放队列。
 
 Ollama 原生 Provider 的后台请求使用 JSON Schema 约束决策结构。流结束时若没有合法决策，后台按现有失败策略延长请求间隔，并合并重复告警。
 
-待机动作只进入 WebSDK 参数混合器的低优先级 `idle_motion` 层，不调用正式动作计划的替换入口，不改变前台状态、聊天历史、动作实验室或 performance curve 状态。前台动作、视线和口型优先；切换来源时保留当前参数偏移和速度。默认动作时长 4 秒，最短 3 秒，进入和退出各约占 35%，通过逐帧权重混合和现有参数响应限制缓慢接入、平滑释放。
+待机素材动作作为低优先级环境贡献进入 `AmbientActionDirector`。回复段素材动作按对应输出段的 turn/message 身份准备，在段实际开始时启动。音频段沿用该段播放时钟，并在段终态或切换时释放；没有音频时按参数计划自身时长运行。素材动作本身不占用对话 PlaybackTimeline 的动作 sink，而是作为参数贡献交给 ModelEngine，由 `ActiveParameterMixer` 与前景动作、口型等参数贡献统一混合，不调用正式动作计划的替换入口。动作实验室记录素材来源和生命周期；素材动作不进入聊天历史或 performance curve 状态。前景动作、视线和口型按既有参数优先级处理，来源切换沿用参数混合器的连续交接。
 
 PTT 采集开始、VAD 检测到开口以及新输入提交时会打断被动播放并取消在途生成；语音采集和转写期间暂停新的被动请求。
 

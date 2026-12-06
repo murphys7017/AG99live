@@ -98,7 +98,13 @@ export class ActiveParameterRuntime {
       : [...this.idlePlans.values()];
     for (const plan of states) {
       if (plan.state.releaseStartedAtMs === null) {
-        plan.state.releaseStartedAtMs = plan.state.presentationElapsedMs;
+        const clockElapsedMs = plan.state.playbackClockReader.getElapsedMs();
+        plan.state.releaseStartedAtMs = Math.max(
+          plan.state.presentationElapsedMs,
+          clockElapsedMs !== null && Number.isFinite(clockElapsedMs)
+            ? clockElapsedMs
+            : 0,
+        );
         plan.releaseReason = reason;
       }
     }

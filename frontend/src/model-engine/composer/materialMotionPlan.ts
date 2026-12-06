@@ -26,15 +26,17 @@ export async function compileMaterialMotionPlan(options: {
   curveTracks: readonly MaterialMotionCurveTrackReference[];
   settings: ModelEngineSettings;
   actionId: string;
+  pacing?: "ambient" | "interaction";
 }): Promise<MaterialMotionPlanResult> {
+  const pacing = options.pacing ?? "ambient";
   const compiled = compileParameterMotionIntent(options.intent, {
     model: options.model,
-    source: "idle_motion",
+    source: pacing === "ambient" ? "idle_motion" : "material_composition",
     motionSource: "material_composition",
-    speechActive: false,
+    speechActive: pacing === "interaction",
     settings: options.settings,
     samplingIdentity: {
-      turnId: "ambient",
+      turnId: pacing,
       messageId: options.actionId,
     },
   });

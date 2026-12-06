@@ -75,6 +75,10 @@ import {
 import type { MotionPayloadNormalizer } from "../types/motion.js";
 import type { MotionLabRawEventInput } from "../motion-lab/outboundQueue.js";
 import {
+  createSegmentIdentity,
+  segmentIdentityKey,
+} from "../turn-playback/identity.js";
+import {
   type ModelSyncInstance,
 } from "./model-sync/useModelSync.js";
 import type { TurnPlaybackSessionPort } from "../turn-playback/sessionStorePort.js";
@@ -84,6 +88,7 @@ import {
 import { createAdapterConnectionState } from "./state/adapterConnectionState.js";
 import { createAdapterInboundRuntime } from "./inbound/adapterInboundRuntime.js";
 import type { IdleMotionEvent } from "./inbound/idleMotionProtocol.js";
+import type { AmbientRecipeEvent } from "./inbound/ambientRecipeProtocol.js";
 import type { PreActionEvent } from "./inbound/preActionProtocol.js";
 import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";
 
@@ -101,6 +106,7 @@ export interface AdapterConnectionInstance {
   reportSegmentPresented: (turnId: string | null, messageId: string, kind: "speech" | "motion" | "text") => void;
   setPreActionObserver: (observer: ((event: PreActionEvent) => void) | null) => void;
   setIdleMotionObserver: (observer: ((event: IdleMotionEvent) => void) | null) => void;
+  setAmbientRecipeObserver: (observer: ((event: AmbientRecipeEvent) => void) | null) => void;
   setMotionPreviewHandler: (handler: MotionPreviewHandler) => void;
   readonly state: DeepReadonly<ReturnType<typeof createAdapterConnectionState>>;
   readonly modelSync: ModelSyncInstance;
@@ -210,8 +216,10 @@ export function createAdapterConnection(
   let turnLifecycleObserver: ((event: AdapterTurnLifecycleEvent) => void) | null = null;
   let preActionObserver: ((event: PreActionEvent) => void) | null = null;
   let idleMotionObserver: ((event: IdleMotionEvent) => void) | null = null;
+  let ambientRecipeObserver: ((event: AmbientRecipeEvent) => void) | null = null;
   let motionPreviewHandler: MotionPreviewHandler | null = null;
   const receivedIdleMotionIds = new Set<string>();
+  const receivedAmbientRecipeIds = new Set<string>();
   let preActionInputId: string | null = null;
   const preActionReceived = new Set<string>();
   let detachPttHookStatusListener: (() => void) | null = null;
@@ -472,6 +480,18 @@ export function createAdapterConnection(
         receivedIdleMotionIds.delete(receivedIdleMotionIds.values().next().value!);
       }
       idleMotionObserver?.(event);
+    },
+    onAmbientRecipe: (event) => {
+      const identity = createSegmentIdentity(event.turnId, event.messageId);
+      const receivedId = identity
+        ? segmentIdentityKey(identity)
+        : `ambient:${event.messageId.length}:${event.messageId}`;
+      if (receivedAmbientRecipeIds.has(receivedId)) return;
+      receivedAmbientRecipeIds.add(receivedId);
+      if (receivedAmbientRecipeIds.size > 256) {
+        receivedAmbientRecipeIds.delete(receivedAmbientRecipeIds.values().next().value!);
+      }
+      ambientRecipeObserver?.(event);
     },
     onMotionPreview: ({ message_id, payload }) => {
       const input = payload as Record<string, unknown> | null;
@@ -1209,6 +1229,9 @@ export function createAdapterConnection(
     },
     setIdleMotionObserver: (observer: ((event: IdleMotionEvent) => void) | null) => {
       idleMotionObserver = observer;
+    },
+    setAmbientRecipeObserver: (observer: ((event: AmbientRecipeEvent) => void) | null) => {
+      ambientRecipeObserver = observer;
     },
     setMotionPreviewHandler: (handler) => {
       motionPreviewHandler = handler;

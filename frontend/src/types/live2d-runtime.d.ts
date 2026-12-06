@@ -1,5 +1,6 @@
 import type {
   DirectParameterPlanInput,
+  DirectParameterPlanClockReader,
   DirectParameterPlanStartOptions,
   DirectParameterPlanTerminalStatus,
   IdleParameterPlanTerminalCallback,
@@ -7,6 +8,7 @@ import type {
 
 export type {
   DirectParameterPlanInput,
+  DirectParameterPlanClockReader,
   DirectParameterPlanStartOptions,
   DirectParameterPlanTerminalEvent,
   DirectParameterPlanTerminalStatus,
@@ -113,6 +115,7 @@ declare global {
         actionId?: string,
         source?: string | null,
         onTerminal?: IdleParameterPlanTerminalCallback,
+        playbackClockReader?: DirectParameterPlanClockReader,
       ) => boolean;
       releaseIdleParameterPlan?: (actionId?: string, reason?: string) => void;
       stopDirectParameterPlan?: (reason?: string, status?: DirectParameterPlanTerminalStatus) => void;

@@ -9,6 +9,7 @@ import type {
   MotionPlanPayload,
   SemanticMotionIntent,
 } from "../../types/protocol.js";
+import type { MaterialCompositionRecipeId } from "../composer/materialMotionComposer.js";
 import type {
   InboundPayloadContext,
   MotionPlaybackClockReader,
@@ -23,7 +24,10 @@ import type { ContinuityEnvelope } from "../compiler/performanceGovernor.js";
 import type { ModelEngineSettings } from "../settings.js";
 import type { SpeechOnlyMotionRequest } from "./speechOnlyMotion.js";
 import type { InteractionSwayInput } from "../../types/live2d-runtime.d.ts";
-import type { IdleParameterPlanTerminalCallback } from "../../types/live2d-runtime.d.ts";
+import type {
+  DirectParameterPlanClockReader,
+  IdleParameterPlanTerminalCallback,
+} from "../../types/live2d-runtime.d.ts";
 
 export type ModelEngineStatus =
   | "idle"
@@ -43,6 +47,19 @@ export interface ModelEngineActivePlaybackRun {
 }
 
 export type ModelEnginePlaybackTerminalEvent = DirectParameterPlanTerminalEvent;
+
+export interface InteractionMaterialLifecycleEvent {
+  phase: "started" | "completed" | "stopped" | "failed";
+  actionId: string;
+  turnId: string;
+  messageId: string;
+  recipeId: MaterialCompositionRecipeId;
+  reason?: string;
+  fragmentIds?: readonly string[];
+  atomIds?: readonly string[];
+  intent?: SemanticMotionIntent;
+  plan?: MotionPlanPayload;
+}
 
 export interface PlayPlanOptions {
   playbackClockReader?: MotionPlaybackClockReader | null;
@@ -173,11 +190,15 @@ export interface MotionRuntimeStateController {
 }
 
 export interface ModelEngineDependencies extends MotionStartDependencies {
+  onInteractionMaterialLifecycle?: (
+    event: InteractionMaterialLifecycleEvent,
+  ) => void;
   startIdlePlan?: (
     plan: MotionPlanPayload,
     actionId?: string,
     source?: string,
     onTerminal?: IdleParameterPlanTerminalCallback,
+    playbackClockReader?: DirectParameterPlanClockReader,
   ) => boolean;
   releaseIdlePlan?: (actionId?: string, reason?: string) => void;
   stopPlan: (reason?: string) => void;

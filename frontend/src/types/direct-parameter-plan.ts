@@ -29,8 +29,12 @@ export type IdleParameterPlanTerminalCallback = (
 
 export interface DirectParameterPlanStartOptions {
   runId?: string;
-  playbackClockReader?: { getElapsedMs: () => number | null };
+  playbackClockReader?: DirectParameterPlanClockReader;
   onTerminal?: (event: DirectParameterPlanTerminalEvent) => void;
+}
+
+export interface DirectParameterPlanClockReader {
+  getElapsedMs: () => number | null;
 }
 
 export type DirectParameterCurvePreset =

@@ -49,7 +49,7 @@ proactive_output_followup_20261118:
 
 state_meta:
   schema_version: 3
-  updated_at: '2026-12-04'
+  updated_at: '2026-12-06'
   purpose: 当前架构计划、所有权边界、不变量和验收缺口。历史里程碑保留在 Git 历史，不在此重复。
   baseline: AG99live 1.0.0
   code_checkpoint: 337aa0b5
@@ -58,7 +58,7 @@ state_meta:
 architecture:
   product:
     typescript_desktop: 持续开发和表现参考实现
-    native_desktop: 冻结版本后的独立高性能实现
+    native_desktop: 版本冻结得到彻底确认后再评估编写的实验性高性能方案
     adapter: 唯一持久化配置源和单桌面 WebSocket 对端
     runtime_selection: TS 与 Native 手动择一连接 Adapter，不并行连接
   ownership:
@@ -193,6 +193,7 @@ architecture:
     motion_compiler: Native semantic-axis budget, repeated-direction attenuation and parameter-plan execution present
     pre_action: output.pre_action protocol and isolated Native reaction slot present
     idle_motion: output.idle_motion protocol, expiry enforcement and multi-source TypeScript idle parameter plans with gradual release present
+    ambient_recipe_selection: AstrBot passive Provider emits a whitelisted recipe via output.ambient_recipe; TypeScript composes and compiles it through AmbientActionDirector. Source wiring present; real Provider and Mk6 acceptance pending.
     handshake: server_info and desktop_settings_sync_complete validation present
     desktop_presence: Native input-idle presence snapshot and return confirmation path present
     bilibili: Native public-room danmaku bridge and shared settings path present; live acceptance pending
@@ -230,6 +231,7 @@ live_acceptance:
     - Native screenshot request/result capability with bounded JPEG capture
     - Native window resize with model projection and Spout dimensions
     - TS/C++ motion golden samples
+    - Ambient recipe selection with the real AstrBot Provider, expiry handling, and TypeScript Director execution
   rule: local smoke/build evidence must not be reported as TS/Native behavioral equivalence
 
 test_commands:

@@ -2,7 +2,7 @@
 
 ## 当前结论
 
-TypeScript 是 AG99live 的持续开发实现。当前版本已经把 Live2D 业务调用、播放身份和连接就绪状态收口到明确的组合根与端口边界；C++ 仍作为冻结大版本后的高性能稳定实现，继续遵循独立的原生架构拆分。
+TypeScript 是 AG99live 的持续开发实现。当前版本已经把 Live2D 业务调用、播放身份和连接就绪状态收口到明确的组合根与端口边界。C++ 是版本冻结得到彻底确认后再评估编写的实验性高性能方案。
 
 动作素材组合器属于 ModelEngine 侧的纯计划生成模块。`motion_material_catalog.v1` 由 Adapter 扫描并以紧凑只读索引同步到 `ModelSummary`，`materialMotionComposer.ts` 只读取素材索引、`parameter_action_library.v2` 和 `SemanticAxisProfile`，输出现有 `engine.motion_intent.v4` 的 `motion_steps`。组合器不持有 Vue 状态、不直接写入 Cubism 参数，也不创建第二个播放时钟。`AmbientActionDirector` 收口环境候选的准入和渐出释放，`AmbientActionScheduler` 负责低频唤醒、来源选择和冷却，`ActiveParameterMixer` 负责环境计划、思考随动和前景动作的参数级融合。Live2D runtime 以外部动作 ID 关联释放，以内部实例 ID 避免渐出期间的重入冲突，并限制释放重叠实例数量。
 

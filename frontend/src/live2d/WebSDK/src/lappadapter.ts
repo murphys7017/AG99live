@@ -8,6 +8,7 @@ import {
 } from '@framework/motion/cubismmotionqueuemanager';
 import type {
   DirectParameterPlanInput,
+  DirectParameterPlanClockReader,
   DirectParameterPlanStartOptions,
   DirectParameterPlanTerminalStatus,
 } from "./directparameterplan";
@@ -163,8 +164,15 @@ export class LAppAdapter {
     actionId?: string,
     source?: string | null,
     onTerminal?: IdleParameterPlanTerminalCallback,
+    playbackClockReader?: DirectParameterPlanClockReader,
   ): boolean {
-    return this.getModel()?.startIdleParameterPlan(plan, actionId, source, onTerminal) ?? false;
+    return this.getModel()?.startIdleParameterPlan(
+      plan,
+      actionId,
+      source,
+      onTerminal,
+      playbackClockReader,
+    ) ?? false;
   }
 
   public releaseIdleParameterPlan(actionId?: string, reason?: string): void {

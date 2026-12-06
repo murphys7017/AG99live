@@ -453,12 +453,60 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     }
   }
   const modelEngine = useModelEngine({
-    startIdlePlan: (plan, actionId, source, onTerminal) =>
-      live2dRuntime.startIdleParameterPlan(plan, actionId, source, onTerminal),
+    startIdlePlan: (plan, actionId, source, onTerminal, playbackClockReader) =>
+      live2dRuntime.startIdleParameterPlan(
+        plan,
+        actionId,
+        source,
+        onTerminal,
+        playbackClockReader,
+      ),
     releaseIdlePlan: (actionId, reason) =>
       live2dRuntime.releaseIdleParameterPlan(actionId, reason),
     getSelectedModel: () => selectedModel.value,
     getSettings: () => cloneModelEngineSettings(motionEngineSettings),
+    onInteractionMaterialLifecycle: (event) => {
+      const eventType = event.phase === "started"
+        ? "motion.material_action_started"
+        : event.phase === "completed"
+          ? "motion.material_action_completed"
+          : event.phase === "stopped"
+            ? "motion.material_action_stopped"
+            : "motion.material_action_failed";
+      const profile = selectedModel.value?.semantic_axis_profile;
+      sendMotionLabEvent({
+        event_type: eventType,
+        message_id: event.messageId,
+        source_route: "material_composition",
+        phase: `material_action_${event.phase}`,
+        model_name: selectedModel.value?.name ?? "",
+        ...(profile ? {
+          profile_id: profile.profile_id,
+          profile_revision: profile.revision,
+        } : {}),
+        payload_kind: "material_composition",
+        raw: {
+          actionId: event.actionId,
+          runId: event.actionId,
+          status: event.phase,
+          reason: event.reason ?? "",
+          emotionLabel: event.intent?.emotion_label ?? "",
+          metadata: {
+            recipeId: event.recipeId,
+            fragmentIds: [...(event.fragmentIds ?? [])],
+            atomIds: [...(event.atomIds ?? [])],
+          },
+          ...(event.intent ? { motion: cloneJson(event.intent) } : {}),
+          ...(event.plan ? {
+            record: {
+              plan: cloneJson(event.plan),
+              ...(event.intent ? { semanticMotion: cloneJson(event.intent) } : {}),
+              emotionLabel: event.intent?.emotion_label ?? "",
+            },
+          } : {}),
+        },
+      }, event.turnId);
+    },
     playPlan: (plan, model, options) => motionPlayer.playPlan(plan, model, {
       ...options,
       onFinished: (event) => {
@@ -559,6 +607,29 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       }, event.turnId);
     },
   });
+  const stopInteractionMaterialTimelineObserver =
+    playbackTimeline.subscribeSegmentLifecycle((event) => {
+      if (event.phase === "started") {
+        const clockReader = event.clockReader
+          ? {
+            getElapsedMs: () =>
+              event.clockReader?.getSnapshot()?.currentTimeMs ?? null,
+          }
+          : null;
+        modelEngine.handleInteractionMaterialSegmentStarted(
+          event.turnId,
+          event.messageId,
+          clockReader,
+        );
+        return;
+      }
+      modelEngine.handleInteractionMaterialSegmentTerminal(
+        event.turnId,
+        event.messageId,
+        event.terminal,
+        event.reason,
+      );
+    });
   const getAmbientActionContext = () => {
     const s = adapter.state;
     const presence = presenceStateStore.getSnapshot();
@@ -803,6 +874,12 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     }
     clearPresencePreparation(event.turnId);
     modelEngine.releaseThinkingSway(event.turnId);
+    if (
+      adapter.state.turnFinishedTurnId !== event.turnId
+      || !adapter.state.turnFinishedSuccess
+    ) {
+      modelEngine.cancelMaterialRecipes(event.turnId);
+    }
     modelEngine.cancelPreAction(event.turnId);
   });
   adapter.setPreActionObserver((event) => {
@@ -864,6 +941,21 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       console.warn("[IdleMotion] optional playback failed.", error);
     }
   });
+  adapter.setAmbientRecipeObserver((event) => {
+    if (event.turnId === null) {
+      void ambientActionScheduler.acceptMaterialRecipe(
+        event.recipeId,
+        event.messageId,
+        event.expiresAt,
+      );
+      return;
+    }
+    modelEngine.acceptMaterialRecipe(
+      event.recipeId,
+      event.turnId,
+      event.messageId,
+    );
+  });
   watch(() => {
     const s = adapter.state;
     return [
@@ -894,6 +986,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   }, () => {
     ambientActionDirector.releaseAll("model_profile_changed");
     ambientActionScheduler.nudge();
+    modelEngine.cancelMaterialRecipes(undefined, "model_profile_changed");
     modelEngine.cancelPreAction();
     clearPresencePreparation();
   });
@@ -974,6 +1067,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       ["Ambient action scheduler dispose", () => ambientActionScheduler.dispose()],
       ["Ambient action director dispose", () => ambientActionDirector.dispose()],
       ["pre-action observer detach", () => adapter.setPreActionObserver(null)],
+      ["ambient recipe observer detach", () => adapter.setAmbientRecipeObserver(null)],
       ["presence state store dispose", () => presenceStateStore.dispose()],
       ["MotionLab reconnect watch stop", stopMotionLabReconnectWatch],
       ["MotionLab recorded handler detach", () => {
@@ -988,6 +1082,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       ["MotionLab outbound queue dispose", () => motionLabOutboundQueue.dispose()],
       ["push-to-talk dispose", () => pushToTalk.dispose()],
       ["playback coordination reset", () => playbackCoordinator.resetPlaybackCoordination()],
+      ["material timeline observer detach", stopInteractionMaterialTimelineObserver],
       ["playback coordinator dispose", () => playbackCoordinator.dispose()],
       ["turn playback orchestrator dispose", () => turnPlaybackOrchestrator.dispose()],
       ["motion playback recorder reset", () => {

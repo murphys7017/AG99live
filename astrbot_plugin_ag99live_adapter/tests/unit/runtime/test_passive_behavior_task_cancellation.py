@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from types import SimpleNamespace
 
 
@@ -12,11 +11,6 @@ def test_direct_runtime_task_cancellation_terminates_polling_task(
     install_fake_astrbot()
     from astrbot_plugin_ag99live_adapter.runtime import passive_behavior
 
-    monkeypatch.setattr(
-        passive_behavior,
-        "resolve_selected_semantic_axis_profile",
-        lambda **_kwargs: {},
-    )
     monkeypatch.setattr(
         passive_behavior,
         "build_passive_behavior_prompt",

@@ -1970,11 +1970,12 @@ export class LAppModel extends CubismUserModel {
     actionId?: string,
     source?: string | null,
     onTerminal?: IdleParameterPlanTerminalCallback,
+    playbackClockReader?: NonNullable<DirectParameterPlanStartOptions["playbackClockReader"]>,
   ): boolean {
     if (!this._model || this._state !== LoadStep.CompleteSetup || plan.resource) return false;
     const candidate = this.buildDirectParameterPlanState(
       prepareDirectParameterExecution(plan), "idle", undefined,
-      { getElapsedMs: () => null },
+      playbackClockReader ?? { getElapsedMs: () => null },
     );
     if (!candidate.ok) return false;
     return this._activeParameterRuntime.startIdlePlan(

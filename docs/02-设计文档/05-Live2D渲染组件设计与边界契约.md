@@ -1,6 +1,8 @@
 # Live2D 渲染组件设计与边界契约
 
-状态:V1 代码基线设计与后续演进边界 · 复核日期:2026-11-12 · 范围:原生侧 Live2D 运行时组件化 + TypeScript/C++ 双实现关系
+状态:V1 代码基线设计与后续演进边界 · 复核日期:2026-12-06 · 范围:原生侧 Live2D 运行时组件化与 TypeScript 参考实现关系
+
+方向澄清（2026-12-06）：本文早期关于 C++ 稳定产品实现的描述已过时。C++ 只在版本冻结得到彻底确认后再评估为实验方案；当前版本的持续开发和表现验收以 TypeScript 为准。
 性质:**边界契约与迁移方案;D3D11/Cubism、参数混音、语音随动、交互贡献、参数计划执行和增量音频路径已经进入 C++;宿主拆分已完成，完整 TypeScript 编译器等价和真实设备验收仍属后续工作。**
 
 当前 Adapter 的 `output.segment.payload.speech` slot 固定为 `absent`；本文对 Native speech cues 的解析与渲染讨论属于协议能力/Native 设计边界，不表示当前 AG99 Persona `segments[].speech` 会作为该 slot 发送。Persona 分段与逐段动作/TTS 关联见[动作生成与 Persona 分段关联](../01-架构与结构/07-动作生成与Persona分段关联.md)。TypeScript 是持续开发实现，C++ 是冻结大版本后的高性能稳定实现。
@@ -43,7 +45,7 @@
 
 ## 2. 翻译覆盖盘点(结论)
 
-结论一句话:**协议层、参数计划校验层和主要参数运行时已经进入 C++;动作编译器仍是面向稳定子集的平行实现,尚未覆盖 TypeScript 的完整 stage 与 `PerformanceSchedule` 层。**
+结论一句话:**协议层、参数计划校验层和主要参数运行时已有 C++ 实验代码;动作编译器仍是面向有限子集的平行实现,尚未覆盖 TypeScript 的完整 stage 与 `PerformanceSchedule` 层。**
 
 ### 2.1 已忠实翻译(可作为替换基线)
 
@@ -58,14 +60,14 @@
 
 ### 2.2 尚未与 TypeScript 等价的部分
 
-当前 C++ 已经具备可运行的参数运行时和稳定参数计划执行路径。下面记录的是仍未与 TypeScript 完整等价、或尚未用机器样本证明一致的部分：
+当前 C++ 实验代码已经具备参数运行时和参数计划执行路径。下面记录的是仍未与 TypeScript 完整等价、或尚未用机器样本证明一致的部分：
 
 | 差异项 | TypeScript 参考 | 当前 C++ 状态 |
 |---|---|---|
 | `parametermixer.ts` 多贡献者混音器 | 757 行 | 已有 `ApplyParameterFrame`、贡献者分组、单次 pre-Physics 写入和回读校验；TS/C++ 逐帧轨迹等价尚未用黄金样本证明 |
 | 交互摇摆 + 视线跟随 | `activeparameterruntime.ts` | 已有 interaction sway/gaze 贡献路径，与前景动作通过参数优先级混合；真实输入、打断释放和跨端轨迹仍待验收 |
 | 语音随动与重音 | `speechsignalruntime.ts` / `lipSyncTimelineSink.ts` | 已恢复独立口型/语音能量曲线，并使用 RMS 上升沿生成重音；它不是 WebSDK 的 FFT 频谱输入，属于明确的表现降级 |
-| `PerformanceSchedule` 与 `parameterTrackGraphCompiler.ts` | `performanceSchedule.ts` / `parameterTrackGraphCompiler.ts` | 尚未移植完整调度总线和序列轨迹合并；当前稳定路径优先消费已编译的 `engine.parameter_plan.v3` |
+| `PerformanceSchedule` 与 `parameterTrackGraphCompiler.ts` | `performanceSchedule.ts` / `parameterTrackGraphCompiler.ts` | 尚未移植完整调度总线和序列轨迹合并；当前参数计划执行路径消费已编译的 `engine.parameter_plan.v3` |
 | semantic / parameter stages | `stages.ts` 及其 stage 实现 | `CompileMotionPlan` 是受限的原生编译子集，不是完整 TypeScript pipeline |
 | 播放时钟 / turn 生命周期 | `playback-timeline/` + `turn-playback/` | 已有 native audio worker、generation、segment terminal 和中断清理；尚未与 TypeScript Timeline 做完整行为等价验证 |
 
@@ -376,7 +378,7 @@ runtime-core 的 Native 头文件已经由 CMake 从 manifest 生成，`check_pr
 | R-6 | 修 F-1~F-4 与 §2.4 次要校验项 | F-1~F-4 已在代码中修正；跨端轨迹和负例 reason 仍待验证 |
 | R-7 | 抽出 `host/` | 已完成，窗口、托盘、输入控件和窗口消息已移入 `native_host.cpp`；D3D surface 保留在启动装配 |
 | R-8 | 接入 interaction sway / gaze 事件 | 已有原生贡献路径；真实设备和跨端行为仍待验收 |
-| R-9 | 依 §10 的双轨决策保留各自实现；只有未来明确替换产品 owner 时才评估删除 | V1 不删除 TS `model-engine/compiler/`，也不删除 C++ 稳定运行时 |
+| R-9 | 版本冻结确认前继续以 TypeScript 作为表现迭代基线；冻结后的 C++ 实验方案另行评估 | 当前不据已有 C++ 实验代码确认版本冻结或产品替代关系 |
 
 **禁止事项**(直接违反 `.ai/index.md`):
 
@@ -424,13 +426,13 @@ runtime-core 的 Native 头文件已经由 CMake 从 manifest 生成，`check_pr
 
 | # | 决策 | 选项 | 影响 |
 |---|---|---|---|
-| D-1 | TypeScript/C++ 运行时关系 | TypeScript 作为持续开发和表现迭代实现；C++ 作为冻结大版本后的高性能稳定实现；两者共享协议、Profile、编译规则和黄金样本 | V1 采用双轨实现，一次运行只选择一个实现，不要求 C++ 跟随每次 TypeScript 提交同步 |
-| D-2 | Motion Lab / Action Lab 的编译器依赖 | 开发工具继续使用 TypeScript 编译器；C++ 在稳定大版本冻结时按同一契约移植并通过黄金样本验证 | 工具链保持快速迭代，稳定身体运行时保持高性能和版本边界 |
+| D-1 | TypeScript/C++ 运行时关系 | 已明确：TypeScript 是持续开发和表现迭代实现；只有版本冻结得到彻底确认后，才评估编写 C++ 实验方案 | 当前不承诺 C++ 与 TypeScript 的产品等价、替代或同步关系 |
+| D-2 | Motion Lab / Action Lab 的编译器依赖 | 开发工具继续使用 TypeScript 编译器；版本冻结后再决定是否开展 C++ 实验及其编译器范围 | 当前表现迭代和验收以 TypeScript 为准 |
 | D-3 | 是否立即启动 R-3~R-8,还是先只做组件化 | 先完成文档、黄金样本和真实验收证据，再决定编译器迁移批次 | 当前基线先冻结代码与版本，不把新的表现能力并入 V1 |
 | D-4 | `performanceSchedule.ts` 六个 helper 的契约补齐由谁承担 | — | 阻塞 §4.3 中 stage 7 / 9 的完整 reason 集合 |
 | D-5 | 频谱重音分析在原生侧的实现或显式降级 | (a) 实现 FFT 重音;(b) 声明 RMS 上升沿降级并记 `evidence_gap` | 决定 TS/C++ 语音重音的等价度 |
 
-**V1 结论**:TypeScript 与 C++ 采用双轨版本关系。TypeScript 负责下一版本的持续迭代，C++ 负责已冻结大版本的稳定运行。两者通过协议、编译规则、能力清单和黄金样本保持可验证的一致性；不在同一次运行中并行写入同一身体。当前下一步先补齐文档和验证证据，再决定是否启动完整编译器迁移。
+**当前结论**:TypeScript 负责当前版本的持续迭代和表现验证。C++ 是版本冻结得到彻底确认后再评估编写的实验性方案；是否启动、覆盖范围及与 TypeScript 的关系届时再确定。
 
 ---
 
@@ -444,7 +446,7 @@ runtime-core 的 Native 头文件已经由 CMake 从 manifest 生成，`check_pr
 | 无法自动验证视觉质量 | 中 | 原生侧无渲染断言 | 已在 §9.4 显式声明为 `evidence_gap` |
 | schema 漂移复发 | 中 | 现无 CI；脚本已经覆盖 manifest、TS 生成文件和 C++ 生成头，但仍需显式执行 | 将检查纳入 CI 或发布前检查 |
 | 单编译单元腐化 | 低 | `main.cpp` 已收缩为启动装配、D3D surface 和消息循环 | 继续保持 NativeHost、AudioRuntime、NativeModel 和 Coordinator 的边界 |
-| 现有 C++ 成果被误弃 | 低 | 参数混音、语音随动、交互贡献和参数计划执行已经是 V1 稳定路径 | R-3/R-4 复用运行时，不重写已验证路径 |
+| 现有 C++ 实验代码的状态被误读 | 低 | 仓库已有参数混音、语音随动、交互贡献和参数计划执行代码，但这不代表版本冻结或稳定产品承诺 | 版本冻结确认后再决定是否继续、扩展或替换这些实验代码 |
 
 ---
 

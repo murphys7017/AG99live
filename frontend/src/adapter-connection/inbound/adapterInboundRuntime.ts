@@ -8,6 +8,7 @@ import { parseIncrementalOutputEvent } from "./incrementalOutputProtocol.js";
 import { createIncrementalOutputRuntime } from "./incrementalOutputRuntime.js";
 import { parsePreAction, type PreActionEvent } from "./preActionProtocol.js";
 import { parseIdleMotion, type IdleMotionEvent } from "./idleMotionProtocol.js";
+import { parseAmbientRecipe, type AmbientRecipeEvent } from "./ambientRecipeProtocol.js";
 import type { PcmTimelineStream } from "../../playback-timeline/pcmTimelinePlayback.js";
 import {
   mapInboundEnvelopeToEvent,
@@ -28,6 +29,7 @@ import type { TurnPlaybackSessionPort } from "../../turn-playback/sessionStorePo
 
 export interface AdapterInboundRuntimeDeps {
   onIdleMotion?: (event: IdleMotionEvent) => void;
+  onAmbientRecipe?: (event: AmbientRecipeEvent) => void;
   onMotionPreview?: (envelope: ProtocolEnvelope<unknown>) => void;
   onPreAction: (event: PreActionEvent) => void;
   state: AdapterConnectionState;
@@ -146,6 +148,18 @@ export function createAdapterInboundRuntime(deps: AdapterInboundRuntimeDeps) {
         if (Date.now() < event.expiresAt) deps.onIdleMotion?.(event);
       } catch (error) {
         console.warn("[IdleMotion] optional action rejected.", error);
+      }
+      return;
+    }
+    if (envelope.type === "output.ambient_recipe") {
+      if (deps.state.serverInfo === null) return;
+      try {
+        const event = parseAmbientRecipe(envelope);
+        if (event.turnId !== null || Date.now() < event.expiresAt) {
+          deps.onAmbientRecipe?.(event);
+        }
+      } catch (error) {
+        console.warn("[AmbientRecipe] optional selection rejected.", error);
       }
       return;
     }
