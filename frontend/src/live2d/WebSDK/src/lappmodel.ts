@@ -896,9 +896,10 @@ export class LAppModel extends CubismUserModel {
           });
         }
       }
+      // The mixer layers this multiplicative blink over explicit eye poses.
       const eyeOpenness = this._eyeBlink?.advanceOpenness(
         deltaTimeSeconds,
-        ambientMotionEnabled && !this.eyesOwned(this.blinkParameters),
+        ambientMotionEnabled,
       ) ?? 1;
       if (eyeOpenness < 1) {
         for (const [parameterIndex, parameterIdRaw] of this.blinkParametersByIndex) {

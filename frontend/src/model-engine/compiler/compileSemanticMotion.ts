@@ -14,11 +14,13 @@ import type {
   CompileDiagnostics,
   CompiledSemanticAxis,
   CompiledSemanticMotion,
+  MotionTimingResolution,
 } from "../../types/compiledSemanticMotion.js";
 import type {
   CompileOptions,
   CompileSemanticMotionResult,
 } from "./contracts.js";
+import type { SemanticAxisDefinition } from "../../types/semantic-axis-profile.js";
 import {
   buildBaseCompileDiagnostics,
   finalizeCompileDiagnostics,
@@ -33,6 +35,11 @@ type CompileSemanticPoseContextResult =
     diagnostics: CompileDiagnostics;
   }
   | Extract<CompileSemanticMotionResult, { ok: false }>;
+
+const NEUTRAL_SEQUENCE_TRAVEL_EPSILON = 0.01;
+const MIN_NON_NEUTRAL_SEQUENCE_RELEASE_MS = 360;
+const MAX_SEQUENCE_RELEASE_MS = 1000;
+const MIN_SEQUENCE_HOLD_MS = 120;
 
 export function compileSemanticMotion(
   intent: SemanticMotionIntent,
@@ -70,10 +77,12 @@ function compileSemanticSequence(
   options: CompileOptions,
 ): CompileSemanticMotionResult {
   let elapsedMs = 0;
-  const poses = intent.motion_steps.flatMap((step) => {
+  const poses = intent.motion_steps.flatMap((step, stepIndex) => {
     const window = step.ms === undefined ? undefined : { startMs: elapsedMs, durationMs: step.ms };
     elapsedMs += step.ms ?? 0;
-    return window && !Object.keys(step.axis_values).length ? [] : [{ step, window }];
+    return window && !Object.keys(step.axis_values).length
+      ? []
+      : [{ step, stepIndex, window }];
   });
   if (!poses.length) {
     return {
@@ -124,22 +133,22 @@ function compileSemanticSequence(
   }
 
   const first = successfulSteps[0];
-  if (elapsedMs) {
-    // Release ownership after the last requested beat. A short fade hands a
-    // non-neutral final pose back to idle without moving its keyframe earlier.
-    const releaseMs = Math.min(120, MAX_MOTION_DURATION_MS - elapsedMs);
-    const duration = Math.max(MIN_MOTION_DURATION_MS, elapsedMs + releaseMs);
-    first.context.state.timing = {
-      resolvedDurationMs: duration,
-      timingSource: "hint",
-      timing: {
-        duration_ms: duration,
-        blend_in_ms: 0,
-        hold_ms: duration - releaseMs,
-        blend_out_ms: releaseMs,
-      },
-    };
-  }
+  const finalAxes = resolveFinalSequenceAxes(successfulSteps);
+  const requestedReleaseMs = resolveSequenceReleaseMs(
+    finalAxes,
+    first.context.state.axisById,
+  );
+  const sequenceTiming = elapsedMs
+    ? resolveTimedSequenceTiming(elapsedMs, requestedReleaseMs)
+    : resolveWeightedSequenceTiming(first.context.state.timing!, requestedReleaseMs);
+  const { actionDurationMs, ...timingResolution } = sequenceTiming;
+  first.context.state.timing = timingResolution;
+  const timedStepWindows = elapsedMs > actionDurationMs
+    ? resolveTimedSequenceWindows(
+        intent.motion_steps.map((step) => step.ms ?? 0),
+        actionDurationMs,
+      )
+    : undefined;
   const warnings = Array.from(new Set(
     successfulSteps.flatMap((step) => step.diagnostics.warnings ?? []),
   ));
@@ -159,12 +168,143 @@ function compileSemanticSequence(
       kind: "sequence",
       steps: successfulSteps.map((step, index) => ({
         durationWeight: poses[index].step.duration_weight ?? 1,
-        window: poses[index].window,
+        window: poses[index].window
+          ? timedStepWindows?.[poses[index].stepIndex] ?? poses[index].window
+          : undefined,
         axes: step.axes,
         diagnostics: step.diagnostics,
       })),
     }),
   };
+}
+
+function resolveTimedSequenceTiming(
+  authoredDurationMs: number,
+  requestedReleaseMs: number,
+): MotionTimingResolution & { actionDurationMs: number } {
+  const actionDurationMs = Math.min(
+    authoredDurationMs,
+    MAX_MOTION_DURATION_MS - requestedReleaseMs,
+  );
+  const durationMs = Math.max(
+    MIN_MOTION_DURATION_MS,
+    actionDurationMs + requestedReleaseMs,
+  );
+  const releaseMs = durationMs - actionDurationMs;
+  return {
+    actionDurationMs,
+    resolvedDurationMs: durationMs,
+    timingSource: "hint",
+    timing: {
+      duration_ms: durationMs,
+      blend_in_ms: 0,
+      hold_ms: actionDurationMs,
+      blend_out_ms: releaseMs,
+    },
+  };
+}
+
+function resolveWeightedSequenceTiming(
+  baseTiming: MotionTimingResolution,
+  requestedReleaseMs: number,
+): MotionTimingResolution & { actionDurationMs: number } {
+  const { duration_ms: durationMs, blend_in_ms: blendInMs } = baseTiming.timing;
+  const releaseMs = Math.min(
+    requestedReleaseMs,
+    Math.max(0, durationMs - blendInMs - MIN_SEQUENCE_HOLD_MS),
+  );
+  return {
+    ...baseTiming,
+    actionDurationMs: durationMs - releaseMs,
+    timing: {
+      ...baseTiming.timing,
+      hold_ms: durationMs - blendInMs - releaseMs,
+      blend_out_ms: releaseMs,
+    },
+  };
+}
+
+function resolveTimedSequenceWindows(
+  stepDurationsMs: readonly number[],
+  targetDurationMs: number,
+): Array<{ startMs: number; durationMs: number }> {
+  const minimumDurationMs = stepDurationsMs.length;
+  const sourceExtraDurationMs = stepDurationsMs.reduce(
+    (total, durationMs) => total + durationMs - 1,
+    0,
+  );
+  const targetExtraDurationMs = targetDurationMs - minimumDurationMs;
+  const allocations = stepDurationsMs.map((durationMs, index) => {
+    const exactExtraDurationMs = sourceExtraDurationMs > 0
+      ? (durationMs - 1) * targetExtraDurationMs / sourceExtraDurationMs
+      : targetExtraDurationMs / stepDurationsMs.length;
+    const extraDurationMs = Math.floor(exactExtraDurationMs);
+    return {
+      index,
+      durationMs: 1 + extraDurationMs,
+      remainder: exactExtraDurationMs - extraDurationMs,
+    };
+  });
+  let remainingMs = targetDurationMs
+    - allocations.reduce((total, allocation) => total + allocation.durationMs, 0);
+  const remainderOrder = [...allocations].sort(
+    (left, right) => right.remainder - left.remainder || left.index - right.index,
+  );
+  for (let index = 0; remainingMs > 0; index += 1, remainingMs -= 1) {
+    allocations[remainderOrder[index % remainderOrder.length].index].durationMs += 1;
+  }
+
+  let startMs = 0;
+  return allocations.map(({ durationMs }) => {
+    const window = { startMs, durationMs };
+    startMs += durationMs;
+    return window;
+  });
+}
+
+function resolveFinalSequenceAxes(
+  steps: readonly { axes: readonly CompiledSemanticAxis[] }[],
+): CompiledSemanticAxis[] {
+  const finalAxes = new Map<string, CompiledSemanticAxis>();
+  for (const step of steps) {
+    for (const axis of step.axes) {
+      finalAxes.set(axis.axisId, axis);
+    }
+  }
+  return [...finalAxes.values()];
+}
+
+function resolveSequenceReleaseMs(
+  axes: readonly CompiledSemanticAxis[],
+  axisById: ReadonlyMap<string, SemanticAxisDefinition>,
+): number {
+  const largestNormalizedTravel = axes.reduce((largest, compiledAxis) => {
+    const axis = axisById.get(compiledAxis.axisId);
+    if (!axis) {
+      return largest;
+    }
+    const availableTravel = Math.max(
+      Math.abs(axis.neutral - axis.value_range[0]),
+      Math.abs(axis.value_range[1] - axis.neutral),
+    );
+    if (availableTravel <= 0) {
+      return largest;
+    }
+    const normalizedTravel = Math.min(
+      1,
+      Math.abs(compiledAxis.value - compiledAxis.neutralValue) / availableTravel,
+    );
+    return Math.max(largest, normalizedTravel);
+  }, 0);
+
+  if (largestNormalizedTravel <= NEUTRAL_SEQUENCE_TRAVEL_EPSILON) {
+    return 120;
+  }
+  return Math.round(
+    MIN_NON_NEUTRAL_SEQUENCE_RELEASE_MS
+    + (MAX_SEQUENCE_RELEASE_MS - MIN_NON_NEUTRAL_SEQUENCE_RELEASE_MS)
+      * Math.sqrt(largestNormalizedTravel),
+  );
 }
 
 function compileSemanticPoseContext(
