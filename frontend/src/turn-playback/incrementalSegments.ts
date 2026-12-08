@@ -24,6 +24,8 @@ export interface IncrementalSegmentState {
   coreTurnId: string;
   personaResultId: string;
   segmentIndex: number;
+  motionRevision: number;
+  motionAnchor: "segment_start" | null;
   streams: Record<IncrementalResource, IncrementalStreamState | null>;
 }
 const MAX_SEGMENTS = 256;
@@ -125,7 +127,8 @@ export function createIncrementalSegmentWriter(options: {
       segment = createTurnPlaybackSegment(id.messageId, id.turnId);
       segment.incremental = {
         coreTurnId: id.coreTurnId, personaResultId: id.personaResultId,
-        segmentIndex: id.segmentIndex, streams: { text: null, audio: null, motion: null },
+        segmentIndex: id.segmentIndex, motionRevision: 0, motionAnchor: null,
+        streams: { text: null, audio: null, motion: null },
       };
     } else {
       segmentFor(session, id);
@@ -165,12 +168,28 @@ export function createIncrementalSegmentWriter(options: {
     return segment.text.content;
   }
 
-  function updateIncrementalMotion(id: IncrementalIdentity, payload: unknown): void {
+  function updateIncrementalMotion(
+    id: IncrementalIdentity,
+    payload: unknown,
+    revision: number,
+    anchor: "segment_start",
+  ): void {
     const session = sessionFor(id);
     const segment = segmentFor(session, id);
     const stream = streamFor(segment, "motion", id);
+    const state = segment.incremental!;
+    if (!Number.isSafeInteger(revision) || revision !== state.motionRevision + 1
+      || revision > 2 ** 31 - 1) {
+      throw new Error("incremental_output_motion_revision_order_invalid");
+    }
+    if (anchor !== "segment_start"
+      || (state.motionAnchor !== null && state.motionAnchor !== anchor)) {
+      throw new Error("incremental_output_motion_anchor_invalid");
+    }
     const normalized = options.normalizeMotionPayload(payload);
     if (!normalized.ok) throw new Error(`incremental_output_motion_payload_invalid:${normalized.reason}`);
+    state.motionRevision = revision;
+    state.motionAnchor = anchor;
     stream.nextSeq += 1;
     if (segment.motion.completed || segment.motion.failed || segment.motion.absent) return;
     if (segment.motion.released) {

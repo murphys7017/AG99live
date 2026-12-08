@@ -332,7 +332,7 @@ class IncrementalOutputSession:
                 raise ValueError("incremental_output_segment_order_invalid")
             if type(final) is not bool:
                 raise ValueError("incremental_output_motion_final_invalid")
-            if not isinstance(anchor, str) or not anchor.strip() or len(anchor) > 64:
+            if not isinstance(anchor, str) or anchor != "segment_start":
                 raise ValueError("incremental_output_motion_anchor_invalid")
             if not isinstance(reason, str) or len(reason.encode("utf-16-le")) // 2 > 4096:
                 raise ValueError("incremental_output_motion_reason_invalid")
@@ -347,7 +347,7 @@ class IncrementalOutputSession:
                 payload=normalized_payload,
                 reason=reason,
                 final=final,
-                anchor=anchor.strip(),
+                anchor=anchor,
             )
             if stream is None:
                 self._pending_motion[segment_index] = fact

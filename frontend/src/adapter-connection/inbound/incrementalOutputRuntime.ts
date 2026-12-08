@@ -243,7 +243,12 @@ export function createIncrementalOutputRuntime(options: {
         reportLatencyStage("incremental_text_first", id.turnId, id.streamId, id.messageId);
       }
     } else if (event.kind === "update") {
-      store.updateIncrementalMotion(id, event.motionPayload);
+      store.updateIncrementalMotion(
+        id,
+        event.motionPayload,
+        event.motionRevision,
+        event.motionAnchor,
+      );
     } else {
       store.endIncrementalStream(resource, id, event.status, event.reason, event.length);
       if (resource === "text") {

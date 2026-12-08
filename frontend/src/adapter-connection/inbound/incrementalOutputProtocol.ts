@@ -5,7 +5,14 @@ import type { OutputAudioFrameMetadata } from "./outputAudioFrame.js";
 export type IncrementalOutputEvent =
   | { kind: "start"; resource: IncrementalResource; identity: IncrementalIdentity }
   | { kind: "delta"; resource: "text"; identity: IncrementalIdentity; text: string }
-  | { kind: "update"; resource: "motion"; identity: IncrementalIdentity; motionPayload: unknown }
+  | {
+      kind: "update";
+      resource: "motion";
+      identity: IncrementalIdentity;
+      motionPayload: unknown;
+      motionRevision: number;
+      motionAnchor: "segment_start";
+    }
   | { kind: "end"; resource: IncrementalResource; identity: IncrementalIdentity;
       status: IncrementalStatus; reason: string; length?: number };
 
@@ -67,10 +74,24 @@ export function parseIncrementalOutputEvent(envelope: ProtocolEnvelope<unknown>)
       || typeof payload.motion_payload !== "object" || Array.isArray(payload.motion_payload)) {
       throw new Error("incremental_output_motion_update_invalid");
     }
+    const motionRevision = sequence(payload.motion_revision, "motion_revision");
+    if (motionRevision < 1 || motionRevision > 2 ** 31 - 1) {
+      throw new Error("incremental_output_motion_revision_invalid");
+    }
+    if (payload.motion_anchor !== "segment_start") {
+      throw new Error("incremental_output_motion_anchor_invalid");
+    }
     let encodedLength = 0;
     try { encodedLength = JSON.stringify(payload.motion_payload).length; } catch { throw new Error("incremental_output_motion_update_invalid"); }
     if (encodedLength > 65536) throw new Error("incremental_output_motion_update_too_large");
-    return { kind, resource, identity: id, motionPayload: payload.motion_payload };
+    return {
+      kind,
+      resource,
+      identity: id,
+      motionPayload: payload.motion_payload,
+      motionRevision,
+      motionAnchor: payload.motion_anchor,
+    };
   }
   if (kind !== "end") throw new Error("incremental_output_event_invalid");
   const status = payload.status;

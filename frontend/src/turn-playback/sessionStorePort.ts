@@ -68,7 +68,12 @@ export interface TurnPlaybackSessionPort {
   markPhase(turnId: string | null, phase: TurnPlaybackPhase): boolean;
   startIncrementalStream(resource: IncrementalResource, id: IncrementalIdentity): void;
   appendIncrementalText(id: IncrementalIdentity, text: string): string;
-  updateIncrementalMotion(id: IncrementalIdentity, payload: unknown): void;
+  updateIncrementalMotion(
+    id: IncrementalIdentity,
+    payload: unknown,
+    revision: number,
+    anchor: "segment_start",
+  ): void;
   acceptIncrementalAudio(id: IncrementalIdentity, offset: number, byteLength: number): void;
   endIncrementalStream(
     resource: IncrementalResource,

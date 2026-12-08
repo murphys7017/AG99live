@@ -15,9 +15,11 @@ export function watchStreamedExpression(
   const session = store.getSession(event.turnId);
   const segment = session?.segments.get(event.messageId);
   const stream = segment?.incremental?.streams.motion;
+  const incremental = segment?.incremental;
   const originalIntent = event.intent;
   const initial = originalIntent.motion_steps;
-  if (!session || !segment || !stream || !initial?.length || initial.some(step => step.ms === undefined)) return null;
+  if (!session || !segment || !stream || !incremental
+    || !initial?.length || initial.some(step => step.ms === undefined)) return null;
 
   let applied = initial;
   const stop = watch(
@@ -26,7 +28,8 @@ export function watchStreamedExpression(
       const playable = !interrupted && (audio === "idle" || audio === "absent");
       const open = status === "open" && playable;
       runtime.updateDirectParameterStream(event.runId, open);
-      if (!payload || !playable || status === "failed" || status === "cancelled") return;
+      if (!payload || !playable || status === "failed" || status === "cancelled"
+        || incremental.motionAnchor !== "segment_start") return;
       const intent = payload.intent;
       const steps = intent.motion_steps;
       if (!steps || steps.length <= applied.length || steps.some(step => step.ms === undefined)
@@ -41,6 +44,8 @@ export function watchStreamedExpression(
         source: event.startReason, motionSource: event.motionSource, speechActive: true, conversationExpression: true,
         samplingIdentity: { turnId: event.turnId ?? "", messageId: event.messageId },
       });
+      // Each cumulative revision is timed from segment_start. Append its new
+      // suffix at the end of the already-applied prefix.
       const fromMs = applied.reduce((total, step) => total + (step.ms ?? 0), 0);
       if (result.ok && result.plan && runtime.updateDirectParameterStream(event.runId, open, result.plan, fromMs)) {
         applied = revision.motion_steps;
