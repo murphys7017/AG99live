@@ -5,7 +5,7 @@
 方向澄清（2026-12-06）：本文早期关于 C++ 稳定产品实现的描述已过时。C++ 只在版本冻结得到彻底确认后再评估为实验方案；当前版本的持续开发和表现验收以 TypeScript 为准。
 性质:**边界契约与迁移方案;D3D11/Cubism、参数混音、语音随动、交互贡献、参数计划执行和增量音频路径已经进入 C++;宿主拆分已完成，完整 TypeScript 编译器等价和真实设备验收仍属后续工作。**
 
-当前 Adapter 的 `output.segment.payload.speech` slot 固定为 `absent`；本文对 Native speech cues 的解析与渲染讨论属于协议能力/Native 设计边界，不表示当前 AG99 Persona `segments[].speech` 会作为该 slot 发送。Persona 分段与逐段动作/TTS 关联见[动作生成与 Persona 分段关联](../01-架构与结构/07-动作生成与Persona分段关联.md)。TypeScript 是持续开发实现，C++ 是冻结大版本后的高性能稳定实现。
+当前 Adapter 的 `output.segment.payload.speech` slot 固定为 `absent`；本文对 Native speech cues 的解析与渲染讨论属于协议能力/Native 设计边界，不表示当前 AG99 Persona `segments[].speech` 会作为该 slot 发送。Persona 分段与逐段动作/TTS 关联见[动作生成与 Persona 分段关联](../01-架构与结构/07-动作生成与Persona分段关联.md)。TypeScript 是持续开发实现；C++ 仅在版本冻结得到确认后再评估是否作为实验性高性能方案推进。
 
 ---
 
@@ -225,8 +225,8 @@ host.draw_and_present();
 
 | # | id | 读 | 写 | 失败 reason | 纯度 | 行数 |
 |---|---|---|---|---|---|---|
-| 1 | `intentValidator` | `intent.{profile_revision,profile_id,model_id,emotion_label,schema_version,axis_levels}`、`options.model.semantic_axis_profile`、`options.speechActive` | `state.profile`、`state.axisById` | `semantic_profile_missing`、`semantic_axis_dynamics_invalid:{axis}`、`semantic_profile_id_mismatch:{id}`、`semantic_profile_model_mismatch:{id}`、`emotion_label_empty`、`motion_sequence_must_compile_at_root`、`semantic_intent_axes_empty`、`semantic_profile_revision_mismatch:{intent}:{profile}` | 纯 | 100 |
-| 2 | `axisResolver` | `state.profile`、`axisById`、`intent.axis_levels`、`options.samplingIdentity`、`options.allowNeutralAxisPose` | `roleAxisIds`、`controlledValues`+`axisValueSources`、`forbiddenAxes`、`invalidAxes`、`warnings`、`axisSampling` | `semantic_profile_missing`、`semantic_axis_sampling_identity_missing`、`semantic_axis_sampling_profile_hash_missing`、`semantic_axis_validation_failed:{axes}`、`semantic_axes_all_neutral` | **播种随机**(私有 FNV-1a) | 341 |
+| 1 | `intentValidator` | `intent.{profile_revision,profile_id,model_id,emotion_label,schema_version,motion_steps}`、`options.model.semantic_axis_profile`、`options.speechActive` | `state.profile`、`state.axisById` | `semantic_profile_missing`、`semantic_axis_dynamics_invalid:{axis}`、`semantic_profile_id_mismatch:{id}`、`semantic_profile_model_mismatch:{id}`、`emotion_label_empty`、`motion_sequence_must_compile_at_root`、`semantic_intent_axes_empty`、`semantic_profile_revision_mismatch:{intent}:{profile}` | 纯 | 100 |
+| 2 | `axisResolver` | `state.profile`、`axisById`、已展开 step 的连续轴值（源自 `motion_steps[].axis_values`）、`options.samplingIdentity`、`options.allowNeutralAxisPose` | `roleAxisIds`、`controlledValues`+`axisValueSources`、`forbiddenAxes`、`invalidAxes`、`warnings`、`axisSampling` | `semantic_profile_missing`、`semantic_axis_sampling_identity_missing`、`semantic_axis_sampling_profile_hash_missing`、`semantic_axis_validation_failed:{axes}`、`semantic_axes_all_neutral` | 纯连续值解析；保留确定性身份边界 | 341 |
 | 3 | `intensity` | `controlledValues`、`axisById`、`intent.mode`、`settings.motionIntensityScale` | `controlledValues`、`axisValueSources`、`allAxisValues` | 无 | 纯 | 69 |
 | 4 | `semanticAxisRelationGraph` | `profile`、`axisById`、`controlledValues`、`derivedValues` | `controlledValues`、`derivedValues`、`axisValueSources`、`appliedDerivedAxes`、`relationAdjustments`、`relationEvaluations`、`warnings`、`allAxisValues` | `semantic_profile_missing`、`semantic_axis_relation_resolution_exhausted`、`semantic_axis_relation_axis_missing:{rule}`、`semantic_axis_relation_axis_missing:range:{axis}` | 纯 | 495 |
 | 5 | `modeResolver` | `allAxisValues`、`axisById`、`warnings`、`intent.mode` | `resolvedMode`、`warnings` | 无 | 纯 | 69 |
@@ -401,7 +401,6 @@ runtime-core 的 Native 头文件已经由 CMake 从 manifest 生成，`check_pr
 - **V-2** 断言:同一输入下 C++ 产出与期望**逐字段相同**(含 diagnostics.warnings 顺序)。
 - **V-3** 负例语料:`duration_weight` 越界、重复 `parameter_id`、keyframe 越界、
   spring 参数越界、expression 与参数冲突 —— 断言**拒绝行为与 reason 字符串**两侧一致。
-  (此项直接修补 `docs/codebase-audit.md` P0-2 记录的双 owner 无校验缺口。)
 
 ### 9.2 运行期轨迹比对
 
@@ -462,5 +461,4 @@ runtime-core 的 Native 头文件已经由 CMake 从 manifest 生成，`check_pr
 | speech cues 仍未进入原生编译器 | `runtime-core/src/protocol.cpp`(已解析)↔ `render-core/src/native_runtime_coordinator.cpp:OnSegment` |
 | 编译器拓扑 | `stages.ts:15-29`、`compileSemanticMotion.ts:36-130`、`compileModelParameterPlan.ts:26-60`、`performanceSchedule.ts:131-1176` |
 | schema 生成与检查 | `schema_manifest.json`、`protocol_manifest.hpp`、`scripts/check_protocol_schema_manifest.py` |
-| 双 owner(仓库既有结论) | `docs/codebase-audit.md` P0-1 / P0-2 |
 | 迁移方向(仓库既有记录) | `render-core/README.md:83-96` |

@@ -24,7 +24,7 @@ flowchart TD
         PROVIDER{独立 Provider 输出可解析且动作合法？}:::check
         BIND{Persona 分段/TTS 身份与索引一致？}:::check
         PROFILE{SemanticAxisProfile 可用？}:::check
-        RESOURCE{轴等级和 resource 属于当前模型？}:::check
+        RESOURCE{轴值符合当前 Profile 且 resource 属于当前模型？}:::check
         AGG{物理组件能聚合成唯一原子段？}:::check
         BFAIL[拒绝 motion 或输出段<br/>记录明确 reason]:::failure
         MFAILED[motion.state=failed<br/>保留 schedule / resolution reason]:::failure

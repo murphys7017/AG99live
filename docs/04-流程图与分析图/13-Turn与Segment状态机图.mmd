@@ -13,7 +13,7 @@ flowchart TB
         SETTLE[settling<br/>本地 settled，发送 playback_finished]:::state
         DONE[completed<br/>playback ACK 成功且 turn_finished]:::terminal
         FAIL[failed]:::failure
-        INTERRUPT[interrupted]:::failure
+        INTERRUPT_VIEW[中断诊断状态<br/>Session phase=failed<br/>interrupted=true]:::event
 
         T0 -->|control.turn_started| COL
         COL -->|完整 output.segment 提交| READY
@@ -30,9 +30,10 @@ flowchart TB
         READY -->|协议/播放不变量失败| FAIL
         PLAY -->|required sink / ACK 失败| FAIL
         SETTLE -->|playback_finished 发送失败| FAIL
-        COL -->|用户显式中断| INTERRUPT
-        READY -->|用户显式中断| INTERRUPT
-        PLAY -->|用户显式中断| INTERRUPT
+        COL -->|用户显式中断：phase=failed<br/>设置 interrupted=true| FAIL
+        READY -->|用户显式中断：phase=failed<br/>设置 interrupted=true| FAIL
+        PLAY -->|用户显式中断：phase=failed<br/>设置 interrupted=true| FAIL
+        FAIL -.interrupted=true 时区分为中断.-> INTERRUPT_VIEW
         COL -->|WebSocket 断开| FAIL
         READY -->|WebSocket 断开| FAIL
         PLAY -->|WebSocket 断开| FAIL

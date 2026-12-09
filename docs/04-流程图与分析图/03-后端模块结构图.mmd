@@ -32,7 +32,8 @@ flowchart TB
     end
 
     subgraph RUNTIME[runtime：轮次和输出编排]
-        COORD[TurnCoordinator<br/>turn identity / lifecycle / input]:::runtime
+        COORD[TurnCoordinator<br/>前端 Turn 身份映射 / 协议输入与回执]:::runtime
+        ORCH[InteractionOrchestrator<br/>Provider 订阅 / 协议分发 / 终态与运行时事实]:::runtime
         SEGCOORD[OutputSegmentCoordinator<br/>physical parts -> atomic output]:::runtime
         SEG[PendingOutputSegment<br/>原子 text/audio/motion/speech/images 聚合]:::runtime
         OBS[MotionObservationRecorder<br/>MotionLab observation + prompt history]:::runtime
@@ -41,6 +42,7 @@ flowchart TB
         MSG[message_utils.py<br/>AstrBot 组件分类]:::runtime
         STATE[state.py / plugin_runtime.py<br/>运行配置与共享能力]:::runtime
         REC[MotionLabRecorder<br/>异步队列]:::runtime
+        COORD -->|适配并协调| ORCH
         COORD --> SEGCOORD
         SEGCOORD --> SEG
         COORD --> OBS
@@ -115,8 +117,9 @@ flowchart TB
     AUDIO --> BUILDER
     SPEECH --> AUDIO
 
-    RULES[后端所有权规则<br/>motion_intent 定义协议合法性<br/>middleware 定义当前模型能力<br/>TurnCoordinator 定义 Turn 生命周期<br/>OutputSegmentCoordinator 定义输出聚合<br/>MotionObservationRecorder 定义观察投影<br/>protocol/transport 定义网络边界]:::entry
+    RULES[后端所有权规则<br/>motion_intent 定义动作协议合法性<br/>middleware 定义当前模型能力<br/>TurnCoordinator 管理前端 Turn 身份映射与输入接入<br/>InteractionOrchestrator 持有活动事件、计时与终态事实<br/>OutputSegmentCoordinator 定义输出聚合<br/>MotionObservationRecorder 定义观察投影<br/>protocol/transport 定义网络边界]:::entry
     RULES -.约束.-> INTENT
     RULES -.约束.-> MPAY
     RULES -.约束.-> COORD
+    RULES -.约束.-> ORCH
     RULES -.约束.-> WS

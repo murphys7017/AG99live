@@ -184,12 +184,17 @@ Motion Provider 只输出语义动作，不直接写 Cubism 参数：
 ```json
 {
   "intent_tags": ["疑惑", "轻微调侃"],
-  "axis_levels": {
-    "head_yaw": 3,
-    "body_yaw": -2,
-    "head_roll": 3,
-    "brow_bias": 3
-  }
+  "motion_steps": [
+    {
+      "axis_values": {
+        "head_yaw": 24.0,
+        "body_yaw": -12.0,
+        "head_roll": 8.0,
+        "brow_bias": 0.4
+      },
+      "duration_weight": 1
+    }
+  ]
 }
 ```
 

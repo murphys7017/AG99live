@@ -71,6 +71,23 @@ sequenceDiagram
 
 空 speech 段不请求动作，并在输出侧标记为不安排动作。非法、冲突或缺失身份不会猜测索引或绑定到“当前段”。
 
+## 生命周期事实归属
+
+跨层共享身份不代表共享状态所有权。每个组件只推进自己产生或负责的事实。
+
+| 事实 | 权威来源或所有者 | Adapter 与前端的职责 |
+| --- | --- | --- |
+| 逻辑 Turn 与前端 Turn 映射 | AstrBot Core 建立逻辑 Turn；AG99live `TurnCoordinator` 管理前端 Turn 身份及两者映射。 | `InteractionOrchestrator` 管理 Adapter 活动事件、计时与运行终态；Persona Registry 以 Core Turn 身份管理 Persona 会话和注册任务。 |
+| Persona result、segment 身份及内容 | Core hooks 提供身份和内容事实。 | `PersonaTurnSessionRegistry` 校验身份并保存关联索引与接收快照，不反向改写 Core 事实。 |
+| 动作结果 | Persona Effect 的归一化路径，或独立 Provider generation task。 | Registry 通过段身份关联结果；Provider 结果经 `result_future` 交接，不复制成第二份可变结果状态。 |
+| TTS 身份绑定 | Core TTS 物料化回调提供消息与请求身份。 | Registry 校验并保存 Persona 段与 TTS 消息的关联。 |
+| M0/M1 输出 wire | `OutputSegmentCoordinator`。 | Adapter 负责物料化、排序、发送与记录发送结果。 |
+| M2 OLV wire | `IncrementalOutputSession`。 | 平台事件提交结果事实，由 writer 管理 payload 去重、revision、暂存与终态。 |
+| 播放与 Live2D 执行 | AG99live 前端 `PlaybackTimeline` 与 ModelEngine。 | Adapter 将收到的客户端回执作为观测，不从 Provider 完成或发送成功推断执行成功。 |
+| Motion Lab 样本 | Raw-event recorder 追加原始事实；离线 reducer 生成可重建的样本投影。 | 样本投影用于诊断和审核，不作为运行时生命周期状态来源。 |
+
+Turn、result 或 segment 终止后，各自的所有者清理注册任务和关联状态，并拒绝会改变终态的迟到事件。各协议的 wire 状态保持在其对应协调器内。
+
 ## 延迟、失败与取消
 
 普通路径的逐段动作任务在完整 Persona 结果回调中启动，不等待 TTS 文本物料化；Core 的 TTS 继续自行合成，因此两项工作可以并行。OLV Persona 段流路径在 `segment_start` 到达后立即启动该段动作任务，并复用已登记的段级 deadline。TTS 请求身份到达后 Adapter 完成段级绑定。普通 Persona 结果物料化时，Core 调用 post-materialization finalizer 等待动作任务；Core 按段数、单段超时和并发配置计算等待时限，最多等待 30 秒。finalizer 返回的动作贡献随后参与 Persona 输出交付和 Adapter 原子段聚合。

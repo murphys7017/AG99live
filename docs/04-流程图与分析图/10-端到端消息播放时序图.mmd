@@ -2,7 +2,7 @@ sequenceDiagram
     autonumber
     actor User as 用户 / UI
     participant Adapter as AG99 Adapter
-    participant Turn as TurnCoordinator<br/>Turn identity / lifecycle
+    participant Turn as TurnCoordinator + InteractionOrchestrator<br/>frontend identity / runtime terminal
     participant CoreQueue as AstrBot EventBus /<br/>Personal Runtime Queue
     participant Persona as Persona Runtime
     participant LLM as 主模型
@@ -27,6 +27,8 @@ sequenceDiagram
     participant SDK as Live2D WebSDK
     participant Completion as CompletionCoordinator
     participant ModelSync as ModelSync State
+
+    Note over Adapter,Turn: TurnCoordinator 负责前端 Turn 身份映射、协议输入和回执协调；InteractionOrchestrator 持有活动事件、计时与终态事实，并提供中立 Provider/协议分发边界
 
     Inbound->>Adapter: 建立 WebSocket
     Adapter-->>Inbound: system.server_info(schema_manifest)

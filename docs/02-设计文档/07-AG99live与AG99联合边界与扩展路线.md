@@ -103,7 +103,7 @@ TypeScript 的 `usePetDesktopRuntime` 是 Vue 进程内的组合根，负责组�
 主动表达策略由 AG99 负责；AG99live 发布桌面截图、Presence 状态和运行时播放事实。桌面仍接收 AG99 的主动输出：`send_by_session()` 建立桌面 Turn 并发送播放内容。Adapter 通过截图采集与 Presence 请求/结果协议取得桌面数据，由 `DesktopStateStore` 将带平台作用域的 `desktop_state` 快照和短期帧附件发布到 Core `SnapshotHub`。独立的 `astrbot_plugin_ag99_desktop_awareness` 订阅该快照，在插件内完成画面变化比较和返回事实识别，再通过受限 Runtime Observation Sensor 提交给 Personal Runtime。
 
 AG99 的 `Context.register_runtime_observation_sensor()` 注册受限事实来源，返回的 `RuntimeObservationSensorHandle.submit()` 向现有 Personal Runtime Inbox 推送事实。桌面感知插件注册桌面变化和返回电脑两个 Sensor，并从 Core `SnapshotHub` 读取 AG99live 发布的帧和状态。`personal_action` 和 `proactive_output` 是被校验器拒绝的保留 kind，不能作为插件 Observation 提交。
-桌面变化 Observation 只传递短期帧引用、修订号和连接代际；Personal 在构建支持视觉的策略请求时按当前 `SnapshotScope` 解析图片并放入本次 `ProviderRequest`，状态订阅、普通对话和历史记录都不直接携带原始截图。变化和返回事实都带有效期及来源管理的撤销信号；当前没有把 AstrBot 聊天输入直接连接到桌面事实撤销信号。Personal Runtime Gate 会检查会话忙碌状态，暂缓事实仍可能在有效期内重新评估。
+桌面变化 Observation 只传递短期帧引用、修订号和连接代际；Personal 在构建支持视觉的策略请求时按当前 `SnapshotScope` 解析图片并放入本次 `ProviderRequest`，状态订阅、普通对话和历史记录都不直接携带原始截图。变化和返回事实都带有效期及撤销信号，桌面事实启用 Core 的 `cancel_on_user_input`；同一 Personal Runtime 收到真实用户输入时，Core 撤销待处理或正在评估的对应事实。Personal Runtime Gate 也会检查会话忙碌状态并暂缓事实；输入撤销不暂停截图采集，也不能撤回已发出的表达。
 
 当前桌面→Adapter 已有文本/可选截图、麦克风流、打断与播放回执、设置和历史操作、Profile/动作调校及 Motion Lab 等消息。桌面变化和返回电脑已通过共享 `desktop_state` 快照及独立感知插件进入 Personal Runtime；仍未接入的是触摸互动、桌面忙闲等其他场景事实。因此以下仍是候选事件：
 

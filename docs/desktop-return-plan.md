@@ -1,6 +1,6 @@
 # 返回电脑后的主动互动
 
-状态：Electron Presence 状态采集由 AG99live Adapter 负责，返回候选确认与 `desktop_returned` Observation 提交由 `astrbot_plugin_ag99_desktop_awareness` 负责。源码链路已接通；Windows 锁屏/休眠和实际表达仍需目标环境验收。聊天输入尚未直接连接到返回事实的撤销信号。
+状态：Electron Presence 状态采集由 AG99live Adapter 负责，返回候选确认与 `desktop_returned` Observation 提交由 `astrbot_plugin_ag99_desktop_awareness` 负责。源码链路已接通；`desktop_returned` 已启用 Core 的 `cancel_on_user_input`，同一 Personal Runtime 收到真实用户输入时会撤销待处理或正在评估的对应事实。Windows 锁屏/休眠和实际表达仍需目标环境验收。
 
 ## 目标与边界
 返回电脑检测由 `astrbot_plugin_ag99_desktop_awareness` 负责。AG99live 的 `desktop_presence_capture` 读取 Presence 并通过 `DesktopStateStore` 写入 AstrBot Core `SnapshotHub`；锁屏/休眠、输入空闲和确认参数属于采集端状态机，返回事实和 Observation Sensor 由桌面感知插件决定，Gate、Personal Policy、Persona、TTS 和动作策略继续由 Core 负责。桌面端不因返回检测新增本地模型请求。
@@ -25,10 +25,10 @@ Electron主进程使用powerMonitor的lock/unlock、suspend/resume及系统空�
 准入使用基础AstrMessageEvent检查同一会话权限，不创建交互轮次，也不每秒运行适配器输出配置或动作接线。失败/未知状态不按返回处理，并撤销尚未完成的旧机会。
 
 ## 主动表达与优先级
-每个返回事件最多向 Sensor 提交一次事实。返回候选来自 Windows Presence，不监听 AstrBot 文字输入、PTT 或 VAD。提交后，Personal Runtime Gate 会检查会话忙碌状态；忙碌时事实可能暂缓，且仍受不超过 30 秒的剩余 TTL 限制，因此它可能过期，也可能在对话结束前仍有效时重新进入评估。当前尚无聊天新输入到该事实撤销信号的直连。本来源不等待数学桌面观察的采样间隔。
+每个返回事件最多向 Sensor 提交一次事实。返回候选来自 Windows Presence；来源本身不监听 AstrBot 文字输入、PTT 或 VAD。提交后，Personal Runtime Gate 会检查会话忙碌状态；忙碌时事实可能暂缓，且仍受不超过 30 秒的剩余 TTL 限制。同一 Personal Runtime 收到真实用户输入时，Core 会根据 `cancel_on_user_input` 撤销待处理或正在评估的对应事实。本来源不等待数学桌面观察的采样间隔。
 提交的模型材料只有自然语言事实说明和无输入持续秒数，不携带boot_id、序号、请求ID等诊断标识。策略仍使用用户已有模型配置，决定忽略、观察、表达或延后；最终语音和动作经统一Persona输出，未增加纯动作策略类型。
 独立的返回机会冷却默认15分钟（0～86400秒可配），按平台/客户端计算，从机会提交尝试开始计时；即使Policy选择安静，同周期也不重试。该冷却为进程内状态。单条事实有效期30秒，含快照年龄、传输及后续等待，不补播过期欢迎。Policy延后仍服从该期限；一个机会不等于固定只调用一次策略。
-提交时附带独立撤销信号。当前可确认的撤销入口包括来源关闭、客户端断连、插件停止，以及新的返回事件替换旧机会；通用 Sensor 撤销信号不会自动监听 AstrBot 会话输入。已发送片段无法追回，既有播放打断机制继续负责。
+提交时附带独立撤销信号。来源关闭、客户端断连、插件停止和新的返回事件替换旧机会会清理相关状态；Core 另按 `cancel_on_user_input` 处理同一 Personal Runtime 的新用户输入。已发送片段无法追回，既有播放打断机制继续负责。
 
 ## 历史验证与加载状态
 此前的前端类型检查、Electron 构建、Python Ruff/编译检查，以及公开状态机与协议边界检查记录在项目历史中。合成时钟样例只证明状态规则，不等价于真实 Windows 事件和语音链路验收。
@@ -42,6 +42,6 @@ Electron主进程使用powerMonitor的lock/unlock、suspend/resume及系统空�
 2. 锁屏至少60秒，解锁后持续操作3～5秒；观察inactive→confirming→active、candidate、submitted和Policy Gate日志。策略允许时，经现有语音/动作表达；不要求每次必说。
 3. 再次短暂锁屏或同一周期持续操作，不应重复产生欢迎。
 4. 空闲至少5分钟后只碰一下鼠标，不应直接触发；持续恢复操作可形成input_resumed机会。
-5. 返回事实提交后，在 30 秒有效期内先发起对话，记录 Gate 是否暂缓、事实是否过期或仍被评估；当前实现不保证聊天输入立即撤销该事实。重连和首次启动不补发旧返回，正常对话由 Personal Runtime Gate 优先处理。
+5. 返回事实提交后，在 30 秒有效期内先发起对话，记录用户输入是否撤销待处理或正在评估的事实，并核验 Gate、TTL 与输出终态。重连和首次启动不补发旧返回，正常对话由 Personal Runtime Gate 优先处理。
 
 触摸回应、对话事项跟进和独立纯动作主动策略不在本轮范围。
