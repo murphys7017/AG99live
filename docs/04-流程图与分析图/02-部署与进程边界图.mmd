@@ -41,7 +41,6 @@ flowchart TB
         PLAYBACK --> TL
         APP --> ENGINE
         APP --> PLAYER
-        APP --> L2D
     end
 
     subgraph BROWSER[Renderer 内浏览器媒体与图形运行时]
@@ -67,8 +66,7 @@ flowchart TB
     DEVICE[麦克风 / 键盘钩子 / ESP32]:::external
 
     PYCORE <--> PROVIDERS
-    RT -.冻结遗留连接，非当前产品链路.-> EXECUTOR
-    PROTO <-->|仅同机回环<br/>ws://127.0.0.1:12396<br/>JSON + binary audio| ADAPTER
+    PROTO <-->|仅同机回环，127.0.0.1:12396，JSON 或二进制音频| ADAPTER
     IPC <-->|Electron IPC| APP
     ADAPTER --> TL
     TL --> MEDIA
