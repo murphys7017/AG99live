@@ -1,0 +1,35 @@
+name: Deploy AG99live adapter to LAN server
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: astrbot-lan-server-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on:
+      - self-hosted
+      - Windows
+      - X64
+      - astrbot-deploy
+    timeout-minutes: 20
+    steps:
+      - name: Check out pushed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Deploy AG99live adapter
+        shell: pwsh
+        env:
+          ASTRBOT_DEPLOY_SSH_KEY: ${{ secrets.ASTRBOT_DEPLOY_SSH_KEY }}
+        run: ./scripts/deploy_server.ps1 -Commit $env:GITHUB_SHA
