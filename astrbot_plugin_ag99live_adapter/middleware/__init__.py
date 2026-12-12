@@ -42,6 +42,7 @@ def register_ag99live_interaction_contributors(
     )
 
     _remove_existing_ag99live_interaction_contributors(context)
+    _register_body_reaction_dispatcher(context)
     _register_motion_contributors(
         context,
         persona_effect_enabled=persona_effect_enabled,
@@ -52,6 +53,17 @@ def register_ag99live_interaction_contributors(
         type(context).__name__,
     )
     return True
+
+
+def _register_body_reaction_dispatcher(context: Any) -> None:
+    register = getattr(context, "register_interaction_reply_ready_consumer", None)
+    submit = getattr(context, "enqueue_persona_body_reaction", None)
+    if not callable(register) or not callable(submit):
+        return
+
+    from .body_reaction_dispatcher import AG99liveBodyReactionDispatcher
+
+    register(AG99liveBodyReactionDispatcher(context))
 
 
 def set_ag99live_motion_persona_effect_enabled(
@@ -71,6 +83,7 @@ def _remove_existing_ag99live_interaction_contributors(context: Any) -> None:
     remover_names = (
         "remove_prompt_extension_collectors_by_module_prefix",
         "remove_interaction_result_contributors_by_module_prefix",
+        "remove_interaction_reply_ready_consumers_by_module_prefix",
     )
     for remover_name in remover_names:
         remover = getattr(context, remover_name, None)
