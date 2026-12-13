@@ -49,7 +49,7 @@ proactive_output_followup_20261118:
 
 state_meta:
   schema_version: 3
-  updated_at: '2026-12-06'
+  updated_at: '2026-12-12'
   purpose: 当前架构计划、所有权边界、不变量和验收缺口。历史里程碑保留在 Git 历史，不在此重复。
   baseline: AG99live 1.0.0
   code_checkpoint: 337aa0b5
@@ -61,6 +61,16 @@ architecture:
     native_desktop: 版本冻结得到彻底确认后再评估编写的实验性高性能方案
     adapter: 唯一持久化配置源和单桌面 WebSocket 对端
     runtime_selection: TS 与 Native 手动择一连接 Adapter，不并行连接
+  planned_model_runtime_switching:
+    status: 已记录计划，未进入实现排期
+    direction: 在 AG99live TypeScript 桌面端保留 2D/Cubism 并新增可切换的 3D 模型运行时
+    constraints:
+      - 仅支持明确实现的 2D/Cubism 与 3D 两种形态，不建设通用渲染器平台
+      - 用户可选择形态并来回切换，每次只运行一个活动模型
+      - 优先复用模型无关动作意图、对话生命周期与播放时钟
+      - 分别适配两种形态的 Profile、参数编译映射、统一混合提交、模型运行和创作者工具
+      - 统一混合提交继续作为所有模型驱动来源的唯一写入路径
+      - Native/C++ 不属于此计划
   ownership:
     adapter:
       owns:

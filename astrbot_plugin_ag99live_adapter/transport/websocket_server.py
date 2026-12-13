@@ -54,7 +54,8 @@ class WebSocketTransport:
     def __init__(
         self,
         *,
-        host: str,
+        bind_host: str,
+        advertised_host: str,
         port: int,
         static_server,
         auto_start_mic: bool,
@@ -66,7 +67,8 @@ class WebSocketTransport:
         synchronize_desktop_settings: Callable[[], Awaitable[None]],
         on_disconnect: Callable[[], Awaitable[None]],
     ) -> None:
-        self.host = host
+        self.bind_host = bind_host
+        self.advertised_host = advertised_host
         self.port = port
         self.static_server = static_server
         self.auto_start_mic = auto_start_mic
@@ -104,14 +106,14 @@ class WebSocketTransport:
 
             self._ws_server = await websockets.serve(
                 self._handle_client,
-                self.host,
+                self.bind_host,
                 self.port,
                 max_size=16 * 1024 * 1024,
                 origins=_ALLOWED_WEBSOCKET_ORIGINS,
             )
             logger.info(
                 "AG99live websocket listening on ws://%s:%s",
-                self.host,
+                self.bind_host,
                 self.port,
             )
             await self._ws_server.wait_closed()
@@ -502,8 +504,8 @@ class WebSocketTransport:
         )
         server_info_sent = await self.send_json(
             build_system_server_info(
-                ws_url=f"ws://{self.host}:{self.port}",
-                http_base_url=f"http://{self.static_server.host}:{self.static_server.port}",
+                ws_url=f"ws://{self.advertised_host}:{self.port}",
+                http_base_url=f"http://{self.advertised_host}:{self.static_server.port}",
                 auto_start_mic=self.auto_start_mic,
             )
         )

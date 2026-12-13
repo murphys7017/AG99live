@@ -87,7 +87,7 @@ PUBLIC_CACHE_DIR = PLUGIN_DATA_DIR / "public_cache"
 AUDIO_CACHE_DIR = PUBLIC_CACHE_DIR / "audio"
 IMAGE_CACHE_DIR = PUBLIC_CACHE_DIR / "images"
 STATE_DIR = PLUGIN_DATA_DIR / "state"
-LOOPBACK_BIND_HOST = "127.0.0.1"
+SERVICE_BIND_HOST = "0.0.0.0"
 
 
 def _register_ag99live_adapter(adapter_class: type[Platform]) -> type[Platform]:
@@ -96,6 +96,7 @@ def _register_ag99live_adapter(adapter_class: type[Platform]) -> type[Platform]:
         "default_config_tmpl": {
             "port": 12396,
             "http_port": 12397,
+            "advertise_host": "127.0.0.1",
             "subtitle_port": 18765,
             "speaker_name": "AstrBot",
             "auto_start_mic": False,
@@ -142,7 +143,12 @@ class OLVPetPlatformAdapter(Platform):
         self.settings = platform_settings or {}
         self.platform_id = str(self.config["id"]).strip()
 
-        self.host = LOOPBACK_BIND_HOST
+        self.bind_host = SERVICE_BIND_HOST
+        self.advertise_host = str(
+            get_config_value(self.config, "advertise_host", "127.0.0.1")
+        ).strip() or "127.0.0.1"
+        if self.advertise_host in {"0.0.0.0", "::", "[::]"}:
+            raise ValueError("advertise_host must be a reachable host, not a wildcard")
         self.port = int(get_config_value(self.config, "port", 12396))
         self.http_port = int(get_config_value(self.config, "http_port", 12397))
         self.speaker_name = get_config_value(self.config, "speaker_name", "AstrBot")
@@ -182,7 +188,7 @@ class OLVPetPlatformAdapter(Platform):
             provider_registry=self.provider_registry,
             plugin_config=self._plugin_config,
             plugin_config_loader=get_plugin_config_snapshot,
-            host=self.host,
+            host=self.advertise_host,
             http_port=self.http_port,
             platform_id=self.platform_id,
             client_uid=self.client_uid,
@@ -214,7 +220,7 @@ class OLVPetPlatformAdapter(Platform):
         )
 
         self._static_server = StaticResourceServer(
-            host=self.host,
+            host=self.bind_host,
             port=self.http_port,
             routes=build_static_routes(
                 live2ds_dir=LIVE2DS_DIR,
@@ -223,7 +229,7 @@ class OLVPetPlatformAdapter(Platform):
             ),
         )
         self.media_service = MediaService(
-            host=self.host,
+            host=self.advertise_host,
             http_port=self.http_port,
             live2ds_dir=LIVE2DS_DIR,
             audio_cache_dir=AUDIO_CACHE_DIR,
@@ -253,7 +259,8 @@ class OLVPetPlatformAdapter(Platform):
             runtime_state=self.runtime_state,
         )
         self.transport = WebSocketTransport(
-            host=self.host,
+            bind_host=self.bind_host,
+            advertised_host=self.advertise_host,
             port=self.port,
             static_server=self._static_server,
             auto_start_mic=self.auto_start_mic,
@@ -376,7 +383,8 @@ class OLVPetPlatformAdapter(Platform):
 
         logger.debug(
             "AG99live adapter initialized "
-            f"(host={self.host}, ws_port={self.port}, http_port={self.http_port})"
+            f"(bind_host={self.bind_host}, advertise_host={self.advertise_host}, "
+            f"ws_port={self.port}, http_port={self.http_port})"
         )
         self._refresh_runtime_settings()
         register_control_platform(self.platform_id, self)
