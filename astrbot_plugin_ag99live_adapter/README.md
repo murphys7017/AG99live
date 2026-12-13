@@ -15,14 +15,14 @@ AG99 插件 `astrbot_plugin_ag99live_adapter` 将 AG99 的对话、TTS 和动作
 
 ## 运行接口
 
-WebSocket 和静态资源 HTTP 服务绑定 `0.0.0.0`，以支持桌面端连接另一台局域网设备上的 Adapter。`advertise_host` 用于生成发给桌面端的 WebSocket 与资源地址，默认 `127.0.0.1` 适用于同机运行；桌面端连接另一台局域网设备时，应将其设置为运行 AstrBot 设备的实际 IP，例如 `192.168.1.3`。桌面端连接地址也应填写该 IP 和 WebSocket 端口，例如 `192.168.1.3:12396`：
+WebSocket 和静态资源 HTTP 服务绑定 `0.0.0.0`，以支持桌面端连接另一台局域网设备上的 Adapter。桌面端连接地址应填写运行 AstrBot 设备的实际 IP 和 WebSocket 端口，例如 `192.168.1.3:12396`：
 
 | 服务 | 默认端口 | 作用 |
 | --- | ---: | --- |
 | WebSocket | `12396` | 输入、输出、控制、模型与系统消息。 |
 | HTTP | `12397` | 已扫描模型、缓存音频、图片和允许的静态资源。 |
 
-字幕服务独立监听本机回环地址。不要将 `advertise_host` 设置为 `0.0.0.0`。
+字幕服务独立监听本机回环地址。
 
 端口由 AstrBot 平台启动配置的 `port` 和 `http_port` 设置。其他根配置包括 `speaker_name` 和 `auto_start_mic`，属于启动级设置。Adapter 运行设置统一在 AG99live Web 控制台编辑；AstrBot 插件配置文件由 Adapter 用作持久化，不再提供第二套插件设置表单。桌面运行设置也由 Adapter 保存每个桌宠实例的 canonical snapshot，Web 页面通过 broker 修改当前桌面端，客户端重连时自动重新应用同一份配置。
 
@@ -36,7 +36,7 @@ AG99 的平台配置和插件的 `general` 配置使用的是两套身份，不�
 - `general.client_nickname` 是桌面端消息在 AG99 中显示的发送者名称。
 - 平台配置的 `speaker_name` 是桌宠回复侧的说话人名称，不承担实例寻址或用户身份作用。
 
-当前适配器实际读取的平台字段是 `id`、`enable`、`port`、`http_port`、`advertise_host`、`speaker_name` 和 `auto_start_mic`；旧配置中若仍看到 `host`、`debug_port` 或 `conf_name`，它们不会改变当前运行时行为。
+当前适配器实际读取的平台字段是 `id`、`enable`、`port`、`http_port`、`speaker_name` 和 `auto_start_mic`；旧配置中若仍看到 `host`、`debug_port` 或 `conf_name`，它们不会改变当前运行时行为。
 
 ## 动作路径
 
