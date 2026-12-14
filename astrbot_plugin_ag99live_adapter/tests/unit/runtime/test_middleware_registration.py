@@ -292,22 +292,45 @@ def test_companion_identity_prompt_targets_persona(
         "get_interaction_capabilities",
         lambda: types.SimpleNamespace(prompt_extension=PromptExtension),
     )
-    monkeypatch.setattr(module, "_resolve_motion_runtime_bundle", lambda event: object())
 
-    extensions = asyncio.run(
+    qq_extensions = asyncio.run(
         module.AG99liveCompanionIdentityPromptContributor().collect(
-            object(), object(), object()
+            SimpleNamespace(
+                get_platform_name=lambda: "aiocqhttp",
+                adapter=None,
+            ),
+            object(),
+            object(),
         )
     )
 
-    assert len(extensions) == 1
-    extension = extensions[0]
+    assert len(qq_extensions) == 1
+    extension = qq_extensions[0]
     assert extension.plugin_id == "ag99live.companion_identity.prompt"
     assert extension.mount == "system"
     assert extension.meta["targets"] == ["persona"]
     assert "个人伙伴" in extension.value
-    assert "AstrBot 在桌面上的身体" not in extension.value
+    assert "QQ、OLV 和其他客户端" in extension.value
+    assert "Prompt、JSON、协议" in extension.value
+    assert "桌面客户端" not in extension.value
     assert "虚拟主播" in extension.value
+
+    olv_extensions = asyncio.run(
+        module.AG99liveCompanionIdentityPromptContributor().collect(
+            SimpleNamespace(
+                get_platform_name=lambda: "olv_pet_adapter",
+                adapter=None,
+            ),
+            object(),
+            object(),
+        )
+    )
+    assert [item.plugin_id for item in olv_extensions] == [
+        "ag99live.companion_identity.prompt",
+        "ag99live.companion_olv.prompt",
+    ]
+    assert "桌面客户端" in olv_extensions[1].value
+    assert olv_extensions[1].meta["targets"] == ["persona"]
 
 
 def test_enhanced_interaction_requires_dynamic_effect_schema_support(
