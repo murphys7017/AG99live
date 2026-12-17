@@ -9,8 +9,6 @@ import wave
 def _install_media_service_dependencies(
     install_fake_astrbot,
     monkeypatch,
-    *,
-    temp_root,
 ) -> None:
     install_fake_astrbot()
     message_components = importlib.import_module("types").ModuleType(
@@ -33,22 +31,10 @@ def _install_media_service_dependencies(
         message_components,
     )
 
-    astrbot_path_module = importlib.import_module("types").ModuleType(
-        "astrbot.core.utils.astrbot_path"
-    )
-    astrbot_path_module.get_astrbot_temp_path = lambda: str(temp_root)
-    monkeypatch.setitem(
-        importlib.import_module("sys").modules,
-        "astrbot.core.utils.astrbot_path",
-        astrbot_path_module,
-    )
-
-
 def _create_media_service(install_fake_astrbot, monkeypatch, tmp_path):
     _install_media_service_dependencies(
         install_fake_astrbot,
         monkeypatch,
-        temp_root=tmp_path / "astrbot-temp",
     )
     module = importlib.import_module("astrbot_plugin_ag99live_adapter.services.media_service")
     MediaService = module.MediaService
@@ -58,6 +44,7 @@ def _create_media_service(install_fake_astrbot, monkeypatch, tmp_path):
         live2ds_dir=tmp_path / "live2ds",
         audio_cache_dir=tmp_path / "cache" / "audio",
         image_cache_dir=tmp_path / "cache" / "images",
+        temp_dir=tmp_path / "astrbot-temp",
     )
 
 

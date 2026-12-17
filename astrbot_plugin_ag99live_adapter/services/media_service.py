@@ -30,7 +30,6 @@ import numpy as np
 
 from astrbot.api import logger
 from astrbot.api.message_components import Image
-from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from pydub import AudioSegment
 
 AUDIO_CACHE_MAX_FILES = 120
@@ -65,15 +64,15 @@ class MediaService:
         live2ds_dir: Path,
         audio_cache_dir: Path,
         image_cache_dir: Path,
+        temp_dir: Path,
     ) -> None:
         self.host = host
         self.http_port = http_port
         self.live2ds_dir = live2ds_dir
         self.audio_cache_dir = audio_cache_dir
         self.image_cache_dir = image_cache_dir
-        self.input_image_dir = (
-            Path(get_astrbot_temp_path()) / "olv_pet_adapter" / "input_images"
-        )
+        self.temp_dir = temp_dir
+        self.input_image_dir = temp_dir / "olv_pet_adapter" / "input_images"
         self.desktop_snapshot_cache_dir = self.input_image_dir / "desktop_snapshots"
         self._audio_buffer_chunks_by_segment: dict[str, list[np.ndarray]] = {}
         self._audio_buffer_lock = asyncio.Lock()
@@ -285,21 +284,20 @@ class MediaService:
         调用方负责在用完后清理（SpeechIngressService 用 _pending_temp_audio_files
         做延迟回收）。
         """
-        temp_dir = get_astrbot_temp_path()
-        os.makedirs(temp_dir, exist_ok=True)
-        temp_path = os.path.join(temp_dir, f"olv_stt_{uuid4().hex}.wav")
+        self.temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_path = self.temp_dir / f"olv_stt_{uuid4().hex}.wav"
 
         audio = audio_buffer.astype(np.float32)
         audio = np.clip(audio, -1.0, 1.0)
         pcm = (audio * 32767).astype(np.int16)
 
-        with wave.open(temp_path, "wb") as wf:
+        with wave.open(str(temp_path), "wb") as wf:
             wf.setnchannels(1)
             wf.setsampwidth(2)
             wf.setframerate(max(int(sample_rate), 1))
             wf.writeframes(pcm.tobytes())
 
-        return temp_path
+        return str(temp_path)
 
     def _prepare_audio_cache_dir(self) -> None:
         self.audio_cache_dir.mkdir(parents=True, exist_ok=True)
@@ -538,7 +536,7 @@ class MediaService:
         return False
 
     def _frontend_image_allowed_roots(self) -> tuple[Path, ...]:
-        temp_root = Path(get_astrbot_temp_path()).resolve()
+        temp_root = self.temp_dir.resolve()
         return (
             self.image_cache_dir.resolve(),
             self.live2ds_dir.resolve(),

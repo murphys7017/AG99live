@@ -15,6 +15,7 @@ from astrbot.api.platform import register_platform_adapter
 from astrbot.api.star import StarTools
 from astrbot.core.platform.astr_message_event import MessageSesion
 
+from .adapters.astrbot.paths import get_astrbot_temp_dir
 from .services.audio_runtime import create_vad_engine as create_stream_vad_engine
 from .runtime.chat_buffer import ChatBuffer
 from .runtime.client_profile import (
@@ -228,6 +229,7 @@ class OLVPetPlatformAdapter(Platform):
             live2ds_dir=LIVE2DS_DIR,
             audio_cache_dir=AUDIO_CACHE_DIR,
             image_cache_dir=IMAGE_CACHE_DIR,
+            temp_dir=get_astrbot_temp_dir(),
         )
         self.message_factory = MessageFactory(
             self_id=self.platform_id,

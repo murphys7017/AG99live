@@ -142,19 +142,37 @@ def test_failed_persona_motion_delivers_audio_and_plain_echo(
         )
 
     asyncio.run(run_case())
-    assert len(emitted) == 2
-    assert emitted[0]["payload"]["text"] == {
+    segment_events = [
+        envelope for envelope in emitted if envelope["type"] == "output.segment"
+    ]
+    recipe_events = [
+        envelope
+        for envelope in emitted
+        if envelope["type"] == "output.ambient_recipe"
+    ]
+    assert len(segment_events) == 2
+    assert len(recipe_events) == 2
+    assert [
+        (envelope["turn_id"], envelope["message_id"], envelope["payload"]["recipe_id"])
+        for envelope in recipe_events
+    ] == [
+        ("turn-1", "segment-1", "calm_companion"),
+        ("turn-2", "stream-segment-0", "calm_companion"),
+    ]
+    assert emitted.index(recipe_events[0]) < emitted.index(segment_events[0])
+    assert emitted.index(recipe_events[1]) < emitted.index(segment_events[1])
+    assert segment_events[0]["payload"]["text"] == {
         "state": "present", "content": "服务暂不可用",
     }
-    assert emitted[0]["payload"]["audio"]["state"] == "present"
-    assert emitted[0]["payload"]["motion"] == {
+    assert segment_events[0]["payload"]["audio"]["state"] == "present"
+    assert segment_events[0]["payload"]["motion"] == {
         "state": "failed",
         "reason": f"motion_schedule_failed:{motion_reason}",
     }
-    assert emitted[1]["payload"]["text"] == {
+    assert segment_events[1]["payload"]["text"] == {
         "state": "present", "content": "streamed",
     }
-    assert emitted[1]["payload"]["motion"] == {
+    assert segment_events[1]["payload"]["motion"] == {
         "state": "failed",
         "reason": "motion_schedule_failed:motion_timeout",
     }
@@ -332,27 +350,75 @@ def test_finalized_segments_flush_in_logical_message_order(
 
     asyncio.run(run_case())
 
-    assert [envelope["type"] for envelope in emitted] == [
-        "output.segment",
-        "output.segment",
-        "output.segment",
-        "output.segment",
-        "control.synth_finished",
+    segment_events = [
+        envelope for envelope in emitted if envelope["type"] == "output.segment"
     ]
-    assert [envelope["message_id"] for envelope in emitted[:4]] == [
+    recipe_events = [
+        envelope
+        for envelope in emitted
+        if envelope["type"] == "output.ambient_recipe"
+    ]
+    delivered_messages = [
+        (
+            envelope["message_id"],
+            envelope["type"],
+            envelope.get("payload", {}).get("sequence"),
+        )
+        for envelope in emitted
+        if envelope["type"] in {"output.ambient_recipe", "output.segment"}
+    ]
+    expected_recipe_segment_ids = (
+        ("segment-0", "segment-1", "segment-2", "segment-3")
+        if segmented_motion
+        else ("segment-3",)
+    )
+    if segmented_motion:
+        expected_deliveries = [
+            ("segment-0", "output.segment", 0),
+            ("segment-1", "output.ambient_recipe", None),
+            ("segment-1", "output.segment", 1),
+            ("segment-2", "output.ambient_recipe", None),
+            ("segment-2", "output.segment", 2),
+            ("segment-3", "output.ambient_recipe", None),
+            ("segment-3", "output.segment", 3),
+        ]
+    else:
+        expected_deliveries = [
+            ("segment-0", "output.segment", 0),
+            ("segment-1", "output.segment", 1),
+            ("segment-2", "output.segment", 2),
+            ("segment-3", "output.ambient_recipe", None),
+            ("segment-3", "output.segment", 3),
+        ]
+    assert delivered_messages == expected_deliveries
+    assert emitted[-1]["type"] == "control.synth_finished"
+    assert emitted[-1]["turn_id"] == "turn-1"
+    assert [
+        envelope["message_id"] for envelope in recipe_events
+    ] == list(expected_recipe_segment_ids)
+    assert [envelope["message_id"] for envelope in segment_events] == [
         "segment-0",
         "segment-1",
         "segment-2",
         "segment-3",
     ]
-    assert emitted[0]["payload"]["motion"] == {"state": "absent"}
-    assert emitted[1]["payload"]["motion"]["payload"]["intent_tags"] == ["segment_1"]
+    assert all(
+        envelope["turn_id"] == "turn-1"
+        and set(envelope["payload"]) == {"recipe_id", "expires_at_epoch_ms"}
+        for envelope in recipe_events
+    )
+    assert segment_events[0]["payload"]["motion"] == {"state": "absent"}
+    assert segment_events[1]["payload"]["motion"]["payload"]["intent_tags"] == [
+        "segment_1"
+    ]
     if segmented_motion:
-        assert emitted[2]["payload"]["motion"]["payload"]["intent_tags"] == ["segment_2"]
+        assert segment_events[2]["payload"]["motion"]["payload"]["intent_tags"] == [
+            "segment_2"
+        ]
     else:
-        assert emitted[2]["payload"]["motion"] == {"state": "absent"}
-    assert emitted[3]["payload"]["motion"] == {"state": "absent"}
-    assert emitted[0]["payload"]["speech"] == {"state": "absent"}
+        assert segment_events[2]["payload"]["motion"] == {"state": "absent"}
+    assert segment_events[3]["payload"]["motion"] == {"state": "absent"}
+    assert segment_events[0]["payload"]["speech"] == {"state": "absent"}
     coordinator._flushed_segment_keys.add("turn-2|segment-1")
     coordinator.clear_turn("turn-1")
 

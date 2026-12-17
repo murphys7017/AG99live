@@ -173,7 +173,13 @@ def test_disconnect_cleanup_continues_after_coordinator_failure(
         async def clear_audio_buffer(self) -> None:
             cleanup_calls.append("media_service")
 
+    class SubtitleWebStub:
+        def clear(self, *, reset_sequence: bool) -> None:
+            assert reset_sequence is True
+            cleanup_calls.append("subtitle_web")
+
     adapter = object.__new__(adapter_module.OLVPetPlatformAdapter)
+    adapter.subtitle_web = SubtitleWebStub()
     adapter.turn_coordinator = CoordinatorStub()
     adapter.session_state = SessionStateStub()
     adapter.turn_identity_map = TurnIdentityMapStub()
@@ -183,6 +189,7 @@ def test_disconnect_cleanup_continues_after_coordinator_failure(
         asyncio.run(adapter._handle_transport_disconnect())
 
     assert cleanup_calls == [
+        "subtitle_web",
         "turn_coordinator",
         "session_state",
         "turn_identity_map",

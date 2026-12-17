@@ -1,14 +1,35 @@
 # AG99live 插件架构审阅与优化路线
 
-> **状态：源码审阅与建议；尚未开始运行时代码重构。**
+> **状态：阶段 1 静态盘点基本完成；阶段 2 已完成第一批小范围重构；真实运行验收待完成。**
 >
-> **审阅日期：2026-12-17**
+> **更新日期：2026-12-17**
 >
-> AG99live 基线：`D:\GitHub\AG99live`，`main`，`99c3602f`。
+> AG99live 基线：`D:\GitHub\AG99live`，`main`，`d0961812`。
 > 官方对照：`C:\Users\Administrator\Downloads\AstrBot\AstrBot`，`master`，
 > `7164625377d7bb2f0386048b08461b68862fea55`，项目版本 `4.30.5`。
 >
-> 官方 checkout 在审阅时无未提交改动。本文没有修改它。AG99live 插件源码是唯一编辑对象；生成部署目录不作为源码处理。
+> 官方 checkout 仅作为版本对照；不要把官方 checkout、当前维护分支和 AG99live 生成部署目录混作同一源码。当前维护中的 AstrBot 工作区有未提交改动，AG99live 源码工作区在本次更新前干净。
+
+### 文档职责
+
+- 本文（21 号）维护当前审阅发现、实际进度、下一项工作和逐项验收要求。
+- [15 号重构计划](15-Adapter-Orchestrator-Provider重构计划.md)维护长期目标、接口方向和架构不变量；除非架构结论改变，不因每个小提交反复改写。
+- [06 号当前状态](../01-架构与结构/06-当前状态与验收边界.md)只记录已实际确认的运行状态和证据。静态检查、mock 测试、部署同步均不能写成真实运行通过。
+
+### 当前进度快照
+
+| 项目 | 状态 | 依据/限制 |
+|---|---|---|
+| 阶段 1：静态依赖与 owner 盘点 | 基本完成 | 本文已有宿主依赖清单和 Turn/Segment owner 表；真实取消、断连和多实例行为仍需运行核验 |
+| 阶段 2：宿主依赖收口 | 第一批完成；临时媒体路径已完成源码收口，运行验收待用户执行 | `560fd92d` 改用公开 `MessageType` API 并移除重复 TTS 类型检查；`d0961812` 将插件数据目录改用 `StarTools.get_data_dir()`；本轮将 AstrBot temp 路径读取移到 `adapters/astrbot/paths.py` 并注入 `MediaService` |
+| Turn 生命周期单一 owner | 源码改造完成，运行验收未完成 | `70fdf15e` 删除 `TurnCoordinator` 未挂接 Orchestrator 时的本地生命周期和协议备用实现；生产入口要求 `InteractionOrchestrator` |
+| 阶段 3：Provider 上下文去宿主化 | 未开始 | Motion 请求仍可从 Provider context 读取完整 AstrBot event |
+| 阶段 4：Turn/Segment 协作核验 | 静态 owner 已列出，真实链路待核验 | 不因状态字段或名称相似合并不同事实 |
+| 阶段 5：组合根 factory | 暂缓，条件性工作 | 只有真实测试隔离、重复装配或生命周期问题能证明收益时才启动 |
+| 运行验收 | 待用户执行 | 最近三项提交已部署但 AstrBot 尚未重载；本轮临时路径注入也未经过宿主运行验证 |
+| 自动化测试基线 | 失败性质已由用户核实，测试修正/运行待用户处理 | 4 项旧断言只统计 Segment；当前协议先发含 `turn_id`/`message_id` 的 `output.ambient_recipe`，再发 `output.segment`，应按事件类型、身份和顺序验证。断连用例的 stub 缺少 `subtitle_web`，修正时保留清理顺序和异常传播覆盖。该测试基线不再阻塞本轮架构小项 |
+
+近期定向检查曾有 15 项测试通过、插件数据 API 适配导入检查 1 项通过，Ruff、Python 编译和 diff 检查通过。这些是源码级验证，不代表 AstrBot 已重载或桌面链路已运行。
 
 ## 结论
 
@@ -66,11 +87,11 @@ Use Cases / Turn and Segment Coordination
 | `Platform`、`PlatformMetadata`、`register_platform_adapter` | 经 `astrbot.api.platform` 导出 | 可用公开 API 注册自定义 Platform Adapter |
 | `AstrMessageEvent`、`Star`、`Context`、`filter` | 经 `astrbot.api` 子模块导出 | 基础插件与事件入口存在 |
 | `Provider`、`STTProvider` | 经 `astrbot.api.provider` 导出 | 公开 Provider 类型可用于部分能力绑定 |
-| `MessageSession`、`MessageType` | 经 `astrbot.api.platform` 导出；官方自身也有宿主内部使用 | 插件当前从 `astrbot.core.platform` 导入，可改用公开导出以降低内部路径依赖 |
+| `MessageSession`、`MessageType` | 官方 checkout 经 `astrbot.api.platform` 导出；当前维护分支只公开 `MessageType` | 两个模块已改用公开 `MessageType`；`MessageSession` 仍需从当前分支内部路径导入，不能只按官方 checkout 改写 |
 | `TTSProvider` | 当前从 `astrbot.core.provider.provider` 导入，未由 `astrbot.api.provider` 导出 | 仍依赖内部类型；需核对 Context 公开 TTS 获取 API 是否足以删除 `isinstance` 绑定 |
 | `register_persona_effect`、interaction result contributor、Prompt extension、reply-ready consumer 和 Persona segment hooks | 官方 checkout 中没有 AG99 使用的 `astrbot.core.interaction` API/类型 | `core_compatibility.py` 将增强能力判为不可用，注册入口返回失败并关闭 AG99live Persona Motion 等增强交互 |
 | `astrbot.core.memory.*` | 官方 checkout 中没有该目录 | `services/input_preparation.py` 将其按可选能力导入；预热/准备路径不可用，不等同于主要对话路径失效 |
-| `get_astrbot_*_path` | 当前和官方 checkout 均提供公开 `StarTools.get_data_dir(plugin_name)`；当前的 `astrbot.api.util` 尚未导出路径 helper | 插件专属数据目录可走 StarTools 公共 API；通用 AstrBot 临时目录仍依赖内部 helper | 插件数据目录已切到 `StarTools.get_data_dir`；临时媒体目录另行评估，不把数据与临时文件混用 |
+| `get_astrbot_*_path` | 当前和官方 checkout 均提供公开 `StarTools.get_data_dir(plugin_name)`；临时目录和运行时配置路径仍使用内部 helper | 插件数据目录已改走 StarTools 公共 API，且保持原目录；通用临时媒体目录和配置目录仍待单独评估，不能将临时文件、用户数据和宿主配置目录互相替换 |
 | `plugin_admission`、运行时 Observation sensor、AG99 专用 body reaction | AG99 扩展未出现在官方源码中 | 属于 AG99 专属能力；要么作为可选扩展降级，要么向官方提出通用公共接口 |
 
 静态调用链 `main.py -> middleware.register_ag99live_interaction_contributors()` 在当前官方缺少完整 interaction contract 时会提前返回；body reaction dispatcher 在该分支不会被导入。由此不能断言“缺少 `astrbot.core.interaction` 就必然导致插件 import 失败”。正确结论是增强交互能力被禁用；实际插件能否加载仍需在官方 checkout 运行验收。
@@ -88,7 +109,7 @@ Use Cases / Turn and Segment Coordination
 
 宿主专属 adapter 引用 Core 本身并不意外；问题在 `motion/text_stream.py`、`middleware/body_reaction_dispatcher.py`、service/runtime 等模块也直接使用宿主 API。`core_compatibility.py` 已有 feature probe，但目前不是所有调用点都经同一个 adapter 能力对象。
 
-优先收口那些有官方公开替代品的调用，例如用 `astrbot.api.platform` 导出的 `MessageSession`/`MessageType`。对 Core 私有 API，先用官方 checkout 建立兼容矩阵，再决定移入 adapter、禁用可选能力，还是向上游补公共能力。
+优先收口当前维护分支实际公开的替代 API。`MessageType` 已完成；`MessageSession` 在官方 checkout 有导出，但当前维护分支没有，暂不迁移。对 Core 私有 API，先区分 AG99 扩展契约、可选能力和可替代宿主服务，再决定归属；不能为了让静态扫描归零而改变宿主契约。
 
 ### A2. 当前官方版没有 AG99 的增强 interaction contract
 
@@ -152,17 +173,17 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 | 模块 | 依赖 API/用途 | 当前性质与影响 | 收口方向 |
 |---|---|---|---|
 | `core_compatibility.py` | `astrbot.core.interaction`、`astrbot.core.prompt` 能力探测 | AG99 增强交互的可选宿主扩展；缺失时关闭增强交互 | 保留显式 capability boundary；避免业务层直接导入这些类型 |
-| `platform_adapter.py` | 内部 `MessageSesion` 类型、插件数据路径 | 平台宿主边界；当前分支尚未公开 session 类型；插件数据路径已改用 `StarTools.get_data_dir` | 等维护分支公开等价 session API 后迁移；继续盘点其他内部宿主依赖 |
-| `platform_event.py` | `InteractionExpressionError` | 阅读评论回调的跨边界异常契约；AG99 Core 按此类型分类播放失败 | 暂留在宿主边界；更换类型需要同步调整 AG99 Core 调用方 |
+| `platform_adapter.py` | `StarTools.get_data_dir(plugin_name)` | 插件专属数据目录已使用公开 API，路径兼容性已静态核对；不要改动既有用户目录 | 保持现状；临时目录和配置路径分开评估 |
+| `platform_event.py` | `InteractionExpressionError` | AG99 Core 阅读评论回调按此异常类型识别播放失败，是跨仓库宿主扩展契约 | 当前保留；任何替换都必须同步调整并验证 AG99 Core 调用方，不作为插件单方清理项 |
 | `adapters/astrbot/admission.py` | `astrbot.core.plugin_admission` | 可选宿主接纳/准入扩展；缺失时不提供该扩展能力 | 保持在 AstrBot adapter，明确无该能力时的行为 |
 | `adapters/astrbot/provider_registry.py` | 内部 `MessageSession`；`MessageType` 使用公开 API | 宿主的 TTS 获取方法本身校验并返回 TTS 类型；Adapter 的重复 `isinstance` 已移除。官方同步 getter 已标记待迁移，当前分支尚未提供异步 getter | `MessageSession` 等上游公开导出后再迁移；吸收异步 TTS getter 后再调整调用接口 |
 | `middleware/body_reaction_dispatcher.py` | `astrbot.core.interaction.reply_ready` | 依赖 AG99 专属 reply-ready 生命周期 | 将宿主回调接线集中在 adapter；增强能力缺失时明确关闭 |
 | `middleware/interaction_motion/independent.py` | `interaction.turn_state`、`interaction.context_builder` | 读取宿主 Turn deadline 和 persona prompt projection | 通过显式 Motion 请求 DTO/能力端口传入所需字段 |
 | `services/input_preparation.py` | `astrbot.core.memory.*` | 可选记忆准备/预热路径；不等同于普通对话输入 | 移到宿主 capability binding，并记录能力缺失时的可见行为 |
 | `motion/text_stream.py` | `astrbot.core.provider.supports_text_chat_stream` | Provider 流式能力探测 | 由 AstrBot Provider adapter 提供中立 capability，不让 Motion 层探测宿主 |
-| `services/history_service.py` | 内部 `MessageSession`/`MessageType` | 历史读取的宿主 session 构造；官方公开 API 已导出对应类型 | 改用公开导出并做历史读取边界验收 |
-| `services/media_service.py` | 内部 `astrbot_path` 临时目录 | 宿主路径耦合 | 由 adapter 注入插件可写临时目录或正式数据目录 |
-| `runtime/plugin_runtime.py` | 内部 `astrbot_path` 配置目录 | 插件配置路径及模块级 Context/config 状态 | 路径解析收敛到宿主 adapter；单例作用域另行验收 |
+| `services/history_service.py` | 内部 `MessageSession`；`MessageType` 已改用公开 API | 历史读取的宿主 session 构造；官方 checkout 有公开导出，但当前维护分支没有 | 暂留 `MessageSession` 内部导入；上游吸收公开 API 后再迁移，并验证历史查询 |
+| `services/media_service.py` | 内部 `astrbot_path` 临时目录 | 临时媒体文件路径耦合，清理期和可见范围需先确认 | 查清调用方、文件生命周期和宿主约定后，再考虑注入专用临时目录；不得直接改用插件持久化目录 |
+| `runtime/plugin_runtime.py` | 内部 `astrbot_path` 配置目录 | 插件运行配置路径及模块级 Context/config 状态 | 先确认配置文件的既有位置、迁移语义和多实例 owner；不得仅为隐藏 Core import 改变用户配置路径 |
 | `runtime/pre_action.py` | 内部 persona resolver、prompt persona segment builder | 可选预动作需要宿主 persona 解析和 Prompt 转换 | 将解析结果投影为中立输入；区分官方基础行为与 AG99 扩展行为 |
 
 ### Turn 与 Segment owner 表
@@ -171,7 +192,7 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 |---|---|---|---|
 | 前端 Turn ID 与 AstrBot Turn ID 的映射 | 每个 Platform 实例的 `TurnIdentityMap` | `TurnCoordinator` 注册、绑定、解析 | Turn 终止或断连时由协调路径清理 |
 | 当前输入 Turn 指针 | `SessionState.current_turn_id` | `TurnCoordinator` 更新；用于当前输入/忙闲判断 | Turn 终止后重置；它不是历史 Turn 注册表 |
-| Turn 准入快照、活动 AstrBot event、计时和终态发布去重 | `InteractionOrchestrator` 的 lifecycle registry | `TurnCoordinator` 负责触发并提供宿主清理回调；生命周期和协议路由均要求 Orchestrator 已挂接 | Orchestrator 发布终态并通知清理回调；发送失败时回滚终态占位 |
+| Turn 准入快照、活动 AstrBot event、计时和终态发布去重 | `InteractionOrchestrator` 的 lifecycle registry | `TurnCoordinator` 负责触发并提供宿主清理回调；生产入口要求 Orchestrator 已挂接 | Orchestrator 发布终态并通知清理回调；发送失败时回滚终态占位 |
 | Provider Turn/Segment 生命周期观察 | `InteractionOrchestrator._turns` | Provider bridge 事件写入；`snapshot_turn()` 对外形成快照 | 这是诊断/查询投影；不能与 `terminal_results` 或线上的段发布形成第二权威 |
 | 逻辑输出段聚合、顺序、最终发布、增量 writer、音频信用 | `OutputSegmentCoordinator` | 消费 Provider/Persona 输出；发布后向 Orchestrator 记录只读段快照 | Turn 终止/连接重置时关闭队列、writer 和 credit 并清理段状态 |
 | Persona result、Persona segment 身份及其后台任务 | `PersonaTurnSessionRegistry`，由 `RuntimeState` 持有 | `main.py` hooks 与 `OutputSegmentCoordinator` 创建/引用结果及段身份 | Turn 取消/终止时取消任务并退休 session |
@@ -185,52 +206,145 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 
 ## 实施顺序
 
-### 阶段 0：固定官方和 AG99 支持基线
+### 阶段 0：真实运行验收（待用户执行）
 
-记录两份宿主的版本、commit、Python 版本、插件加载入口及公开能力。将功能分成“官方基础模式”和“AG99 增强模式”，逐项记录缺失行为。用户提供的官方 checkout 可以作为当前对照点，但应在项目决定支持范围后建立可复现 CI checkout/version。
+常规文本链路此前已有用户实际使用确认；最近三项提交和本次媒体路径依赖收口仍需用户在 AG99 AstrBot 中重载并运行验收。本轮用户已明确要求先推进架构优化、由用户之后测试，因此该门槛不阻塞保持既有路径与协议行为的窄范围结构调整；任何涉及运行行为、用户数据位置或跨仓库契约的改动仍必须先暂停并报告，不能声称已验收。
 
-### 阶段 1：宿主依赖与事实 owner 清单
+在同一部署和桌面版本下记录：
 
-已完成 13 个生产模块的 `astrbot.core` 静态导入盘点，并为 Turn、Segment、Persona result、输入流、桌面播放和终态列出当前 owner。该盘点确认了生产主路径的权威 owner，并已移除未挂接时的局部 stores 和备用生命周期实现；TTS/Motion/STT 取消顺序、Platform 多实例和插件 reload 仍需动态宿主验收。
+1. 插件成功加载，Platform 启动、连接和停止无异常。
+2. 一轮普通文本输入得到一个 Turn，文本输出和唯一终态正常。
+3. 启用 TTS 与 Motion 的回复中，Segment 身份/顺序稳定，音频与动作正常收口。
+4. 用户打断后，当前 Turn 终止，旧 Provider 的迟到结果不重新发布。
+5. 断开桌面连接后，Orchestrator、TurnIdentityMap、SpeechIngress、媒体缓存等清理完成；重连后可开始新 Turn。
+6. 插件数据目录仍为原路径，既有配置、缓存和文件可读写；不以新建空目录成功作为路径兼容通过。
 
-完成标准：已满足静态清单部分；真实验收仍需分别确认官方基础能力和 AG99 增强能力模式。
+**停止条件：** 出现无法从源码和已有契约确认行为保持不变、涉及配置/数据迁移、跨仓库 API 改动或运行时异常时，停止当前项并报告证据。不要用 mock 测试代替真实验收。常规路径行为保持不变的局部依赖方向整理可以继续，运行验收仍明确标记为待用户完成。
 
-### 阶段 2：收敛公开 API 与私有 Core 依赖
+**证据记录模板：**
 
-优先将官方已有公开替代品的 import 转到公开 API；将其余 Core 调用集中到 `adapters/astrbot`；可选 AG99 能力以显式 capability 提供，并保证缺失时不影响基础路径。不能仅靠宽泛 `getattr`/静默 fallback 掩盖契约缺失。
+```text
+日期/时区：
+AG99 commit / AstrBot commit / 插件部署版本 / 桌面版本：
+配置与 Provider：
+场景：
+输入 Turn ID / 输出 message_id 与 sequence：
+观察到的协议事件与终态：
+打断、迟到结果、断连和重连结果：
+配置/数据目录实际路径及读写结果：
+日志或截图位置：
+结果：通过 / 失败 / 阻塞（原因）：
+```
 
-完成标准：Domain 和应用协调器不直接导入 `astrbot.core`；剩余 Core 引用只存在于宿主 adapter 或经过明确审批的插件入口，并有官方/AG99 模式测试。
+以上记录只有实际执行后才能写入 [06 号当前状态](../01-架构与结构/06-当前状态与验收边界.md)。
 
-### 阶段 3：显式 Provider 上下文和生命周期
+### 阶段 1：静态依赖与事实 owner 盘点（基本完成）
 
-按能力逐步消除 `metadata/context` 中的完整宿主 event 和未约束对象。先处理 Motion event/context，再核对 TTS artifact 与 STT/Provider cancellation。DTO 只包含真实需要的字段。
+已盘点 `astrbot.core` 导入、宿主扩展能力和 Turn、Segment、Persona result、输入流、桌面播放、终态 owner。遇到新的重构项时，只更新与该项有关的调用链，不要求为追求“零 Core 导入”整体搬目录。
 
-### 阶段 4：收敛 Turn/Segment owner
+### 阶段 2：按单个调用点收敛宿主依赖
 
-以普通文本 Turn、带 TTS/Motion 的 Segment、打断 Turn、桌面断连恢复各追踪一条真实调用链。基于事实 owner 表逐项移出重复读写和协调，再决定是否拆分现有 Coordinator。
+每次只处理一项，顺序如下。开始前先用 `rg` 查定义、全部调用点、现有测试和对应宿主 API；把“实际需要的数据/行为、当前 owner、缺失时行为、验证方式”写清楚。确认后再改一个窄边界并删除已无调用方的旧路径。
 
-### 阶段 5：整理组合根并双宿主验收
+1. **临时媒体目录**：已完成第一步依赖收口。AstrBot 临时目录由 `adapters/astrbot/paths.py` 解析，Platform 组合根注入 `MediaService.temp_dir`；MediaService 不再导入 AstrBot Core。路径根、文件名前缀、Provider 可读范围、图片信任根和既有回收责任保持不变。剩余验收：用户重载后验证输入图片可读、STT WAV 可供 Provider 读取、桌面快照保留/清理策略正常。下一项才是运行时配置目录审计。
+2. **运行时配置目录**：确认配置文件实际位置、插件名、读写方、升级迁移和模块级单例范围。保持用户现有配置路径与内容；只有能证明宿主 API 可等价提供路径时才替换。验证已有配置加载、写入和重启后读取。
+3. **文本流 capability probe**：追踪 `motion/text_stream.py`、`motion/performance_curve.py` 和 Provider 调用者。将宿主能力判断集中到 AstrBot adapter，向 Motion 暴露窄布尔能力或明确方法；确认“支持流式、非流式、不支持”三种行为及诊断不变。
+4. **可选 memory/input preparation**：追踪 `services/input_preparation.py` 的触发时机、读取的数据、错误处理和对正式对话输入的影响。将 AstrBot memory API 作为可选宿主能力；官方模式缺失时维持已定义的基础对话，不得静默伪装成记忆成功。
+5. **pre-action persona 解析**：追踪 `runtime/pre_action.py` 到 Persona resolver、Prompt builder、动作请求和用户打断。只把动作请求真实使用的文本/身份/能力投影给中立层；AG99 专属 Persona 能力缺失时遵循明确降级行为。
+6. **`MessageSession`**：当前维护分支尚未公开该类型，即使官方 checkout 有导出也先保留内部导入。等上游更新进入维护分支后，单独迁移 `platform_adapter`、`provider_registry`、`history_service` 的调用并验证会话提交和历史读取。
 
-保留 Platform Adapter 的实例生命周期；将实例装配整理为独立 factory/assembly。分别在官方 AstrBot 和 AG99 验证插件加载、Adapter 生命周期、文本对话、历史、TTS、Motion、STT、打断/断连、配置和控制页。只有出现明确宿主缺口时才调整 AG99 Core 或向官方提出通用 API。
+阶段 2 明确保留的边界：
+
+- `InteractionExpressionError` 是 AG99 Core 阅读评论回调的跨边界契约；插件单方不得改成自有异常。若要替换，先确定 Core 调用方的新契约，并把两个仓库作为一个变更整体验证。
+- `reply_ready`、`plugin_admission`、AG99 interaction/prompt hooks、Observation sensor 和 body reaction 是 AG99 宿主扩展。官方不具备时应由能力探测明确降级；不要把它们伪装成官方公共 API。
+- 不加入宽泛 `try/except ImportError`、`getattr` fallback、默认成功值或重复实现来隐藏 API 缺失。
+
+**单项完成标准：** 调用方只依赖新边界；数据和异常语义保持不变；旧实现没有活跃调用方后删除；针对实际边界运行最小检查；无法在当前宿主满足契约时，停止并记录所需上游 API，不继续扩大改造。
+
+### 阶段 3：Provider 请求去除完整宿主 event
+
+当前 `AstrBotCapabilityBinding.generate_motion()` 从 request context 取回完整 `event`，再把它传入 `independent.py` 的动作生成路径。这是本阶段唯一首要目标。
+
+1. 从 `generate_motion()` 沿调用链追到所有读取 `event` 的位置，列出实际读取字段及调用原因，包括 Persona prompt、身份、deadline、取消信号和日志关联；不得根据猜测设计 DTO。
+2. 区分字段 owner：宿主 event 只由 AstrBot adapter 持有；中立 Motion 请求只包含领域真正需要的数据；取消 token/deadline 等控制字段使用明确类型。
+3. 定义最窄不可变 DTO，把 event 转换放在 adapter 边界。禁止新建承载任意对象的 `MotionContext`、`Mapping[str, Any]` 或另一份完整 event 快照。
+4. 更新 Provider contract、AstrBot binding 和调用端，确保请求身份、错误、超时和取消行为不变；确认迟到结果仍按 Orchestrator 当前 Turn/Segment owner 丢弃。
+5. 运行针对 Motion 请求的最小测试、静态检查，并在 AG99 实际验证一次 Motion 成功、失败/超时或打断的收口。
+
+**完成标准：** 中立 Provider 请求中没有完整宿主 event 或能反向取得该 event 的容器；Motion 的输入字段及其来源可逐项解释；取消和迟到结果仍正确；真实运行证据已记录。没有真实运行条件则标记未完成。
+
+### 阶段 4：以四条真实调用链复核 Turn/Segment
+
+不预先假设还存在第二套 lifecycle owner。每条链路先对照 owner 表画出现有调用顺序，再确认协议事件、身份、状态读写、任务取消和资源清理。仅在发现同一事实有两个可写 owner 时提出迁移。
+
+1. **普通文本 Turn**：输入消息 → Turn identity/admission → AstrBot event → Provider 文本 → `OutputSegmentCoordinator` 聚合发布 → `InteractionOrchestrator` 唯一终态 → 桌面回执。核对一个输入只得到一份最终段序列和一个终态。
+2. **TTS + Motion Segment**：Persona speech/Provider 结果 → `persona_result_id`、段索引、`message_id` 和 sequence 绑定 → 音频 artifact 与动作关联 → Segment 发布 → 前端播放/动作结束。区分 Provider 完成、合成完成和桌面播放完成。
+3. **用户打断**：确认中断入口、当前 Turn/event、Orchestrator 终态、TTS/Motion/STT 取消通知、待发布输出清理和迟到回调处理。不得由 Adapter 伪造 `playback_finished`。
+4. **断连/重连**：确认 transport disconnect 到 Turn、SpeechIngress、session、identity map、媒体队列、Orchestrator 和重新连接的清理/初始化顺序；断连后旧连接任务不得向新连接发布。
+
+以下三个 owner 继续分开记录，不因字段名称相似而合并：`InteractionOrchestrator` 的生命周期/Provider Segment 快照、`PersonaTurnSessionRegistry` 的 Persona 结果身份、桌面运行时的实际播放 ledger。`OutputSegmentCoordinator` 仍是最终输出段聚合与发布 owner，桌面仍是播放时钟 owner。
+
+**完成标准：** 四条链均有当前源码调用路径和至少一条 AG99 真实运行证据；任何发现的重复 owner 通过一个小变更处理并复验。若链路运行正常且无重复写入，则保留现状，不为“统一结构”而重构。
+
+### 阶段 5：组合根 factory（条件性）
+
+当前 `platform_adapter.py` 是 Platform 生命周期 owner 和实例组合根。文件较长不是启动条件。只有阶段 0/4 或测试工作暴露以下具体问题之一，才提交单独提案：
+
+- 多处重复构造同一组服务，修复配置或生命周期缺陷必须复制改动；
+- 不能在不启动完整 AstrBot Platform 的情况下测试纯装配行为，且该隔离直接阻碍必要验证；
+- 启停、断连、reload 有组件遗漏或双重清理，且根因是构造/销毁职责无法集中表达。
+
+提案要指出现有调用路径、重复事实、预期 factory 输入/输出、生命周期 owner、改动文件和验证方式。获准开始后一次只抽一个职责。若没有以上证据，阶段 5 标为“不需要”，不拆文件。
+
+### 阶段 6：AstrBot 后续维护
+
+只有 AG99live 的阶段 0—4 验收完成、宿主边界稳定后，再启动 AstrBot 结构优化。AstrBot 当前有 19 个已修改文件和新增测试、`debug.log` 未跟踪内容；先独立归整和验证这批工作，不与 AG99live 架构改动混成一个提交。持续吸收官方更新仍是维护方向，不等于直接迁移到官方版本。
+
+## 执行模型的工作协议
+
+把本文交给其他模型执行时，要求每轮只处理一个编号事项：
+
+1. 先报告目标、风险、涉及文件、调用链、行为不变量和验证命令；此时不要顺手改相邻模块。
+2. 核对目标文件是否有未提交改动。只编辑 AG99live 插件源码和该事项直接对应的测试；本计划或状态文档只在实际进度/证据改变时更新。
+3. 先做最小实现，解释每个变更如何改变依赖方向或删除重复 owner；不以减少行数或达到百分比为目标。
+4. 运行一个最小相关测试/静态检查并复核 diff。失败时先判断实现缺陷、过时断言还是测试 stub 不完整，不准删断言、放宽协议、加 fallback 来“变绿”。
+5. 汇报通过项、失败项、未执行项和运行时证据缺口，然后停止，等待审阅后再取下一项。不要自动提交或继续下一阶段。
+
+允许编辑范围：`astrbot_plugin_ag99live_adapter/` 中与当前事项直接相关的源码和测试；必要时更新本文的对应状态。AG99live 的部署目录 `data/plugins/astrbot_plugin_ag99live_adapter` 是生成运行目录，不是源码；不要直接编辑或删除，也不要覆盖用户数据，包括 `debug_exports` 和 `live2ds/*/ag99`。不得顺手改 `D:\GitHub\AstrBot` 或官方 checkout。
+
+开始时执行 `git status --short` 并保留已有改动。对源码改动按事项选择检查，例如：
+
+```powershell
+Set-Location D:\GitHub\AG99live\astrbot_plugin_ag99live_adapter
+python -m pytest tests/unit/runtime/<相关测试文件>.py -q
+python -m ruff check <本次修改的Python文件>
+python -m compileall -q <本次修改的Python文件>
+git diff --check
+```
+
+仓库现有工具以实际环境安装情况为准；命令不可用时报告，不要擅自安装或扩展依赖。架构/跨仓库契约变更、测试结果无法解释、工作区出现相关未提交改动、运行验收不可执行或发现需要改 AG99 Core 时，停止在当前事项并提交证据与阻塞原因。
 
 ## 验收标准
 
 ### 静态和契约
 
 - 官方及 AG99 版本/commit 和兼容矩阵明确。
-- 应用协调层/Domain 不直接导入 `astrbot.core`；剩余私有调用归属清楚。
+- 公开 API 已使用当前维护分支实际提供的导出；剩余 `astrbot.core` 调用均标注为宿主扩展、当前分支缺少公开替代品，或待单项迁移，不以静态归零为目标。
 - 中立 Provider contract 不携带完整宿主 event。
 - Turn/Segment 身份、事件顺序、失败状态与唯一终态保持当前协议语义。
-- `protocol/schema_manifest.json` 与 TypeScript/Native 生成契约检查通过。
-- Platform 多实例、插件 reload、任务取消和资源关闭 owner 已确认。
+- 只有触及协议时才运行 `protocol/schema_manifest.json`、TypeScript/Native 对应契约检查；纯 Python 依赖收口不扩大成全仓测试。
+- Platform 多实例、插件 reload、任务取消和资源关闭 owner 有明确源码路径与实际宿主证据。
+- 每个阶段的测试结果区分成功、失败、未运行；旧结果重跑后再作为当前基线。
 
 ### 真实宿主验收
 
-- 插件在官方 AstrBot 和 AG99 分别成功加载，Platform Adapter 可启动、停止和重连。
-- 官方基础模式完成文本 Turn、会话历史及可用的 TTS/媒体路径。
-- AG99 增强模式验证 Persona Motion、Prompt/segment hooks、reply-ready 和 Observation 能力。
+- 近期提交先在当前 AG99 宿主验证；官方 AstrBot 的双宿主兼容矩阵不是本轮第一门槛，除非用户明确将官方兼容列为本次交付范围。
+- 当前 AG99 插件可加载，Platform Adapter 可启动、停止和重连。
+- 普通文本 Turn 完成一次最小回归；用户已确认常规对话链路可用，不重复把常规行为写成未验收。
+- TTS/Motion、用户打断、断连清理和旧结果迟到按阶段 0 清单核验。
+- 官方基础模式和 AG99 增强模式分别记录能力差异；缺失 `interaction` hooks 不得报告为 Persona Motion 等价通过。
 - Provider 失败、TTS/Motion 失败、用户打断、断连和迟到结果均正确收口。
-- 控制页的配置读写和持久化在支持的宿主中符合约定。
+- 配置和插件数据路径保持兼容，真实读写通过。
 - 缺失增强 capability 时，降级清晰且不伪造成功。
 
 上述宿主验证不能替代既有真实桌面、模型和音频验收；那些缺口仍记在[当前状态与验收边界](../01-架构与结构/06-当前状态与验收边界.md)。
@@ -247,4 +361,8 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 
 ## 下一步
 
-插件数据目录已从 `astrbot.core.utils.astrbot_path.get_astrbot_plugin_data_path()` 切换到公开 `StarTools.get_data_dir(plugin_name)`；当前 checkout 与官方 checkout 均有该 API，且数据目录命名保持不变。`MessageType` 已改为公开导入；`MessageSession` 在当前分支尚未公开，仍需使用内部导入。TTS getter 的重复类型检查已移除；当前分支尚无官方 checkout 提供的异步 TTS getter。`InteractionExpressionError` 暂保留为宿主扩展契约，因为 AG99 Core 依赖该类型识别阅读评论播放失败。所有改动以当前 AstrBot 分支为主验收环境；官方 checkout 用于持续吸收更新时的兼容性对照。
+临时媒体目录的宿主依赖已收口到 AstrBot adapter 边界，路径和文件生命周期未主动改变；真实读取、写入和清理仍待用户重载后验证。4 项环境配方测试和断连 stub 测试的修正由用户处理，不作为本轮架构改造的前置任务。
+
+下一项架构工作是运行时配置目录审计：先追踪 `runtime/plugin_runtime.py` 的默认配置路径、AstrBot 注入的 `config_path`、读写及 reload 行为，确认当前配置文件实际位置和 owner；在证明路径可等价替换且旧用户配置不会迁移/丢失前，不改路径解析实现。Provider Motion event 去宿主化随后进行；组合根 factory 继续按条件触发。
+
+最近三项已完成提交的边界：`560fd92d` 将 `MessageType` 改为公开 API 并移除重复 TTS 类型检查；`70fdf15e` 令 Turn 生命周期必须由 `InteractionOrchestrator` 持有，删除约 900 行未挂接备用路径；`d0961812` 使用 `StarTools.get_data_dir(plugin_name)` 并保持插件数据目录位置。当前维护分支尚未公开 `MessageSession`，因此暂留内部导入；异步 TTS getter 尚未进入当前分支，未来随上游更新再单独评估。`InteractionExpressionError` 继续作为 AG99 Core 调用契约保留。上述源码提交已部署，但 AstrBot 尚未重载；部署同步不能记作运行验收。
