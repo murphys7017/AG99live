@@ -9,13 +9,13 @@ import threading
 from typing import Any
 
 from astrbot.api import logger
-from astrbot.core.utils.astrbot_path import get_astrbot_config_path
 
 _state_lock = threading.RLock()
 _plugin_context: Any = None
 _plugin_config: dict[str, Any] = {}
 _plugin_config_object: Any = None
 _plugin_config_path: str | None = None
+_default_plugin_config_paths: tuple[str, ...] = ()
 _control_platforms: dict[str, Any] = {}
 ADAPTER_PLATFORM_NAME = "olv_pet_adapter"
 ADAPTER_DISPLAY_NAME = "AG99live 桌宠适配器"
@@ -83,12 +83,6 @@ _RETIRED_PLUGIN_CONFIG_KEYS = (
     "remote_operator_probe_max_failures",
     "remote_operator_profiles",
 )
-_default_plugin_config_paths = tuple(
-    os.path.join(get_astrbot_config_path(), filename)
-    for filename in (PLUGIN_CONFIG_BASENAME,)
-)
-
-
 @dataclass(frozen=True)
 class PluginConfigSnapshot:
     config: dict[str, Any]
@@ -228,16 +222,26 @@ def get_live_control_platform(context: Any, platform_id: str) -> Any | None:
     return get_control_platform(platform_id)
 
 
-def set_plugin_config(config: Mapping[str, Any] | None) -> None:
+def set_plugin_config(
+    config: Mapping[str, Any] | None,
+    *,
+    default_config_dir: str | os.PathLike[str] | None = None,
+) -> None:
     global _plugin_config
     global _plugin_config_object
     global _plugin_config_path
+    global _default_plugin_config_paths
     with _state_lock:
         # AstrBotConfig is a dict subclass with framework-owned state that is not deepcopy-safe.
         _plugin_config = dict(config or {})
         _plugin_config_object = config
         config_path = getattr(config, "config_path", None)
         _plugin_config_path = config_path if isinstance(config_path, str) and config_path else None
+        _default_plugin_config_paths = (
+            (os.path.join(os.fspath(default_config_dir), PLUGIN_CONFIG_BASENAME),)
+            if default_config_dir is not None
+            else ()
+        )
 
 
 def _write_plugin_config_locked(config: Mapping[str, Any]) -> None:
@@ -259,7 +263,9 @@ def _write_plugin_config_locked(config: Mapping[str, Any]) -> None:
         _plugin_config = normalized
         return
 
-    path = _plugin_config_path or _default_plugin_config_paths[0]
+    path = _plugin_config_path or next(iter(_default_plugin_config_paths), None)
+    if path is None:
+        raise RuntimeError("plugin_config_path_unavailable")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temporary_path = f"{path}.tmp"
     with open(temporary_path, "w", encoding="utf-8") as handle:

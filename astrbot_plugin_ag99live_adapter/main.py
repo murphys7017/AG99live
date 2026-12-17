@@ -127,6 +127,7 @@ class MyPlugin(Star):
             set_plugin_config,
             set_plugin_context,
         )
+        from .adapters.astrbot.paths import get_astrbot_config_dir
 
         self.context = context
         self.config = config if config is not None else {}
@@ -143,7 +144,10 @@ class MyPlugin(Star):
                 ",".join(sorted(removed_config_fields)),
             )
         set_plugin_context(context)
-        set_plugin_config(self.config)
+        set_plugin_config(
+            self.config,
+            default_config_dir=get_astrbot_config_dir(),
+        )
 
         from .platform_adapter import OLVPetPlatformAdapter  # noqa: F401
 
