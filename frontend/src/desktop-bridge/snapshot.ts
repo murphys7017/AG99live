@@ -11,12 +11,6 @@ export {
 } from "./snapshot/modelProjectionSnapshot.js";
 
 export {
-  defaultProfileAuthoringSnapshot,
-  normalizeProfileAuthoringSnapshot,
-  safeNormalizeProfileAuthoringSnapshot,
-} from "./snapshot/profileAuthoringSnapshot.js";
-
-export {
   normalizeMotionTuningSamples,
   normalizeMotionTuningSamplesStatus,
 } from "./snapshot/motionTuningSnapshot.js";

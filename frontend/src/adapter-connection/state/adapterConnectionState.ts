@@ -4,7 +4,6 @@ import type {
   DesktopMotionTuningSample,
   DesktopMotionTuningSamplesStatus,
   DesktopPttHookStatus,
-  DesktopSemanticAxisProfileSaveResult,
 } from "../../types/desktop.js";
 import type { SystemServerInfoPayload } from "../../types/protocol.js";
 import type { MicrophoneDeviceInfo } from "../runtime/microphoneDevices.js";
@@ -58,7 +57,6 @@ export function createAdapterConnectionState() {
     turnFinishedTurnId: null as string | null,
     turnFinishedSuccess: true,
     turnFinishedReason: "",
-    latestSemanticAxisProfileSaveResult: null as DesktopSemanticAxisProfileSaveResult | null,
     motionTuningSamples: [] as DesktopMotionTuningSample[],
     motionTuningSamplesStatus: {
       rootError: "",

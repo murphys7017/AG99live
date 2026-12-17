@@ -26,8 +26,6 @@ import type {
   SystemDesktopSettingsQueryPayload,
   SystemDesktopSettingsSyncCompletePayload,
   SystemDesktopObservationRequestPayload,
-  SystemSemanticAxisProfileSavedPayload,
-  SystemSemanticAxisProfileSaveFailedPayload,
   SystemServerInfoPayload,
 } from "../../types/protocol.js";
 import { INBOUND_MESSAGE_TYPES } from "../core/protocolMessageTypes.js";
@@ -44,8 +42,6 @@ import {
   parseOutputSegmentPayload,
   parseOutputTranscriptionPayload,
   parseOutputExecutionPayload,
-  parseSemanticAxisProfileSaveFailedPayload,
-  parseSemanticAxisProfileSavedPayload,
   parseSystemModelSyncPayload,
   parseSystemServerInfoPayload,
 } from "./inboundPayloads.js";
@@ -103,14 +99,6 @@ function requireTurnId(
 type InboundPassthroughEvent =
   | { kind: "server_info"; envelope: ProtocolEnvelope<SystemServerInfoPayload> }
   | { kind: "model_sync"; envelope: ProtocolEnvelope<SystemModelSyncPayload> }
-  | {
-    kind: "semantic_axis_profile_saved";
-    envelope: ProtocolEnvelope<SystemSemanticAxisProfileSavedPayload>;
-  }
-  | {
-    kind: "semantic_axis_profile_save_failed";
-    envelope: ProtocolEnvelope<SystemSemanticAxisProfileSaveFailedPayload>;
-  }
   | { kind: "motion_tuning_samples_state"; envelope: ProtocolEnvelope<SystemMotionTuningSamplesStatePayload> }
   | {
     kind: "motion_lab_raw_event_recorded";
@@ -204,26 +192,6 @@ export function mapInboundEnvelopeToEvent(
           envelope: withPayload(envelope, parsed.payload),
         };
       }
-    case INBOUND_MESSAGE_TYPES.SYSTEM_SEMANTIC_AXIS_PROFILE_SAVED: {
-      const parsed = parseSemanticAxisProfileSavedPayload(envelope);
-      if (!parsed.ok) {
-        return protocolPayloadError(envelope, parsed.error);
-      }
-      return {
-        kind: "semantic_axis_profile_saved",
-        envelope: withPayload(envelope, parsed.payload),
-      };
-    }
-    case INBOUND_MESSAGE_TYPES.SYSTEM_SEMANTIC_AXIS_PROFILE_SAVE_FAILED: {
-      const parsed = parseSemanticAxisProfileSaveFailedPayload(envelope);
-      if (!parsed.ok) {
-        return protocolPayloadError(envelope, parsed.error);
-      }
-      return {
-        kind: "semantic_axis_profile_save_failed",
-        envelope: withPayload(envelope, parsed.payload),
-      };
-    }
     case INBOUND_MESSAGE_TYPES.SYSTEM_MOTION_TUNING_SAMPLES_STATE:
       {
         const parsed = parseMotionTuningSamplesStatePayload(envelope);

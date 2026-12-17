@@ -13,7 +13,6 @@ import type {
   DesktopPttKeyBinding,
   DesktopPttHookStatus,
   DesktopRuntimeSnapshot,
-  DesktopSemanticAxisProfileSaveResult,
   DesktopMotionTuningSamplesStatus,
 } from "../types/desktop";
 import type { ModelSummary, SystemServerInfoPayload } from "../types/protocol";
@@ -52,7 +51,6 @@ interface PetRuntimeSnapshotAdapterPort {
     readonly historyEntries: readonly DesktopHistoryEntry[];
     readonly motionTuningSamples: readonly unknown[];
     readonly motionTuningSamplesStatus: DesktopMotionTuningSamplesStatus;
-    readonly latestSemanticAxisProfileSaveResult: DesktopSemanticAxisProfileSaveResult | null;
   };
 }
 
@@ -63,9 +61,6 @@ interface PetRuntimeSnapshotBridgePort {
     status: DesktopMotionTuningSamplesStatus,
   ) => void;
   publishModelProjectionSnapshot: (snapshot: DesktopModelProjectionSnapshot) => void;
-  publishProfileAuthoringSnapshot: (snapshot: {
-    latestSemanticAxisProfileSaveResult: DesktopSemanticAxisProfileSaveResult | null;
-  }) => void;
 }
 
 interface PetRuntimeSnapshotPublisherOptions {
@@ -141,7 +136,6 @@ export function createPetRuntimeSnapshotPublisher(
   const snapshotDebounce = createDebounce();
   const motionTuningDebounce = createDebounce();
   const modelProjectionDebounce = createDebounce();
-  const profileDebounce = createDebounce();
   let lastPublishedMotionRecordId: string | null = null;
   function buildRuntimeSnapshotInput() {
     const a = options.adapter.state;
@@ -319,31 +313,13 @@ export function createPetRuntimeSnapshotPublisher(
     { deep: true, immediate: true },
   );
 
-  // ── Profile authoring snapshot ───────────────────────────────────
-
-  const stopProfileWatch = watch(
-    () => options.adapter.state.latestSemanticAxisProfileSaveResult,
-    () => {
-      profileDebounce.schedule(() => {
-        options.bridge.publishProfileAuthoringSnapshot({
-          latestSemanticAxisProfileSaveResult: options.adapter.state.latestSemanticAxisProfileSaveResult
-            ? cloneJson(options.adapter.state.latestSemanticAxisProfileSaveResult)
-            : null,
-        });
-      });
-    },
-    { deep: true, immediate: true },
-  );
-
   function dispose(): void {
     stopRuntimeSnapshotWatch();
     stopMotionTuningWatch();
     stopModelProjectionWatch();
-    stopProfileWatch();
     snapshotDebounce.flush();
     motionTuningDebounce.flush();
     modelProjectionDebounce.flush();
-    profileDebounce.flush();
   }
 
   return {

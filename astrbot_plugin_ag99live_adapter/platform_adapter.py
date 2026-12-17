@@ -249,7 +249,6 @@ class OLVPetPlatformAdapter(Platform):
             platform_id=self.platform_id,
             client_uid=self.client_uid,
             speaker_name=self.speaker_name,
-            chat_buffer=self.chat_buffer,
         )
         self.frontend_system_handler = FrontendSystemCommandHandler(
             runtime_state=self.runtime_state,
@@ -925,7 +924,6 @@ class OLVPetPlatformAdapter(Platform):
         await self.frontend_system_handler.handle(
             message,
             send_json=self.transport.bind_current_client_sender(),
-            refresh_and_send_model=self._refresh_and_send_current_model_and_conf,
         )
 
     async def terminate(self) -> None:

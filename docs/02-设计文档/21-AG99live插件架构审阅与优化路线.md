@@ -1,6 +1,6 @@
 # AG99live 插件架构审阅与优化路线
 
-> **状态：阶段 1 静态盘点基本完成；阶段 2 的宿主路径与 Provider 能力收口已完成源码改造；真实运行验收待用户执行。**
+> **状态：阶段 1 静态盘点基本完成；阶段 2 的宿主依赖收口和本轮 Electron/Python 定向清理已完成源码改造；Turn/Segment 真实链路核验仍待推进，最终运行验收待用户执行。**
 >
 > **更新日期：2026-12-17**
 >
@@ -8,7 +8,7 @@
 > 官方对照：`C:\Users\Administrator\Downloads\AstrBot\AstrBot`，`master`，
 > `7164625377d7bb2f0386048b08461b68862fea55`，项目版本 `4.30.5`。
 >
-> 官方 checkout 仅作为版本对照；不要把官方 checkout、当前维护分支和 AG99live 生成部署目录混作同一源码。当前维护中的 AstrBot 工作区有未提交改动，AG99live 源码工作区在本次更新前干净。
+> 官方 checkout 仅作为版本对照；不要把官方 checkout、当前维护分支和 AG99live 生成部署目录混作同一源码。当前维护中的 AstrBot 工作区有未提交改动；AG99live 工作区含本轮之前已存在的历史只读化、Electron Profile Editor 移除和本轮改动，均未提交。
 
 ### 文档职责
 
@@ -24,12 +24,14 @@
 | 阶段 2：宿主依赖收口 | 已完成公开 API、媒体/配置路径、文本流能力和 pre-action Persona 投影收口；Memory 预热已移除 | `560fd92d` 使用公开 `MessageType` 并移除重复 TTS 类型检查；`d0961812` 改用 `StarTools.get_data_dir()`；`d633c41c` 将媒体临时路径移到 AstrBot adapter；`cdbb7610` 将文本流能力判断移到 ProviderRegistry；`21f15154` 从 AstrBot adapter 注入配置目录；`5abd05c6` 曾加入 Memory 预热，现按宿主职责边界移除；本轮将 Persona 解析与 Prompt 投影移到 AstrBot adapter |
 | Turn 生命周期单一 owner | 源码改造完成，运行验收未完成 | `70fdf15e` 删除 `TurnCoordinator` 未挂接 Orchestrator 时的本地生命周期和协议备用实现；生产入口要求 `InteractionOrchestrator` |
 | 旧 Motion Provider 通道清理 | 源码已移除 | 旧通道没有生产调用方；实际 Persona/独立/被动动作生成及 Turn 动作任务取消继续由 AG99live 动作域持有 |
+| Electron Profile Editor 与 WebSocket 保存协议 | Editor 窗口已移除；旧保存协议本轮移除 | Web 控制页 Profile Editor 仍通过已认证 REST `/control/profile` 保存；Profile 校验、revision 检查、落盘与模型同步保留 |
+| 会话历史职责 | 已收敛为只读 | Web 控制页保留会话列表、查看和刷新；Adapter 只读 AstrBot 会话记录，不创建、切换或删除会话 |
 | 阶段 4：Turn/Segment 协作核验 | 静态 owner 已列出，真实链路待核验 | 不因状态字段或名称相似合并不同事实 |
 | 阶段 5：组合根 factory | 暂缓，条件性工作 | 只有真实测试隔离、重复装配或生命周期问题能证明收益时才启动 |
 | 运行验收 | 待用户执行 | 已提交改动经 post-commit 钩子部署；部署不等于 AstrBot 已重载或运行通过 |
-| 自动化测试基线 | 失败性质已由用户核实，测试修正/运行待用户处理 | 4 项旧断言只统计 Segment；当前协议先发含 `turn_id`/`message_id` 的 `output.ambient_recipe`，再发 `output.segment`，应按事件类型、身份和顺序验证。断连用例的 stub 缺少 `subtitle_web`，修正时保留清理顺序和异常传播覆盖。该测试基线不再阻塞本轮架构小项 |
+| 自动化测试基线 | 本轮不作为架构决策依据 | 用户将自行执行实际测试；本轮以调用链审阅、类型检查、构建与源码静态检查验证改动，不运行完整测试套件 |
 
-近期定向检查曾有 15 项测试通过、插件数据 API 适配导入检查 1 项通过，Ruff、Python 编译和 diff 检查通过。这些是源码级验证，不代表 AstrBot 已重载或桌面链路已运行。
+既往定向测试结果只代表当时源码状态，不作为本轮验证结果或运行验收证据。
 
 ## 结论
 
@@ -60,7 +62,7 @@ Use Cases / Turn and Segment Coordination
 
 本轮检查了插件源码、AG99live 架构图和设计文档，以及用户提供的官方 AstrBot checkout。静态搜索统计出 13 个生产模块引用 `astrbot.core`；额外 5 个命中来自测试。
 
-没有启动官方 AstrBot 或 AG99，没有真实验证插件加载、Platform 实例生命周期、Provider/TTS、桌面播放或 Live2D。没有逐符号审阅 AG99live Electron/Native 运行时。源码行数用于定位审阅热点，不直接证明冗余或应拆分。
+没有启动官方 AstrBot 或 AG99，没有真实验证插件加载、Platform 实例生命周期、Provider/TTS、桌面播放或 Live2D。本轮完成 Electron IPC 调用面与 Python 历史、Profile、Stream Host 边界的定向审阅，但不等同于逐符号审阅所有 Electron/Native 运行时。源码行数用于定位审阅热点，不直接证明冗余或应拆分。
 
 官方对照仅代表该本地 checkout 的当前状态，不代表所有历史或未来官方版本。兼容范围还需由项目明确支持的最低/目标版本与 CI 矩阵定义。
 
@@ -90,7 +92,7 @@ Use Cases / Turn and Segment Coordination
 | `MessageSession`、`MessageType` | 官方 checkout 经 `astrbot.api.platform` 导出；当前维护分支只公开 `MessageType` | 两个模块已改用公开 `MessageType`；`MessageSession` 仍需从当前分支内部路径导入，不能只按官方 checkout 改写 |
 | `TTSProvider` | 当前从 `astrbot.core.provider.provider` 导入，未由 `astrbot.api.provider` 导出 | 仍依赖内部类型；需核对 Context 公开 TTS 获取 API 是否足以删除 `isinstance` 绑定 |
 | `register_persona_effect`、interaction result contributor、Prompt extension、reply-ready consumer 和 Persona segment hooks | 官方 checkout 中没有 AG99 使用的 `astrbot.core.interaction` API/类型 | `core_compatibility.py` 将增强能力判为不可用，注册入口返回失败并关闭 AG99live Persona Motion 等增强交互 |
-| `astrbot.core.memory.*` | 官方 checkout 的 Memory 由 AstrBot Prompt `MemoryCollector` 和 Memory service 管理 | AG99live 不直接调用 Memory API；正式回复上下文由 AstrBot 自己收集。AG99live 的 `ConversationHistoryBridge` 只读取/管理 AstrBot 会话历史供桌面展示和切换，两者职责不同 |
+| `astrbot.core.memory.*` | 官方 checkout 的 Memory 由 AstrBot Prompt `MemoryCollector` 和 Memory service 管理 | AG99live 不直接调用 Memory API；正式回复上下文由 AstrBot 自己收集。AG99live 的 `ConversationHistoryBridge` 只读取 AstrBot 会话记录供 Web 控制页查看，两者职责不同 |
 | `get_astrbot_*_path` | 当前和官方 checkout 均提供公开 `StarTools.get_data_dir(plugin_name)`；临时目录和运行时配置路径仍使用内部 helper | 插件数据目录已改走 StarTools 公共 API，且保持原目录；通用临时媒体目录和配置目录仍待单独评估，不能将临时文件、用户数据和宿主配置目录互相替换 |
 | `plugin_admission`、运行时 Observation sensor、AG99 专用 body reaction | AG99 扩展未出现在官方源码中 | 属于 AG99 专属能力；要么作为可选扩展降级，要么向官方提出通用公共接口 |
 
@@ -178,10 +180,19 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 | `middleware/body_reaction_dispatcher.py` | `astrbot.core.interaction.reply_ready` | 依赖 AG99 专属 reply-ready 生命周期 | 将宿主回调接线集中在 adapter；增强能力缺失时明确关闭 |
 | `middleware/interaction_motion/independent.py` | `interaction.turn_state`、`interaction.context_builder` | 读取宿主 Turn deadline 和 persona prompt projection | 通过显式 Motion 请求 DTO/能力端口传入所需字段 |
 | `motion/text_stream.py` | `astrbot.core.provider.supports_text_chat_stream` | Provider 流式能力探测 | 由 AstrBot Provider adapter 提供中立 capability，不让 Motion 层探测宿主 |
-| `services/history_service.py` | 内部 `MessageSession`；`MessageType` 已改用公开 API | 读取 AstrBot 会话历史并支持桌面端创建、加载、删除会话；不读写 Memory snapshots 或 Prompt 上下文 | 保留会话历史桥接；`MessageSession` 暂留内部导入，待当前维护分支公开导出后再迁移 |
-| `services/media_service.py` | 内部 `astrbot_path` 临时目录 | 临时媒体文件路径耦合，清理期和可见范围需先确认 | 查清调用方、文件生命周期和宿主约定后，再考虑注入专用临时目录；不得直接改用插件持久化目录 |
-| `runtime/plugin_runtime.py` | 内部 `astrbot_path` 配置目录 | 插件运行配置路径及模块级 Context/config 状态 | 先确认配置文件的既有位置、迁移语义和多实例 owner；不得仅为隐藏 Core import 改变用户配置路径 |
-| `runtime/pre_action.py` | 内部 persona resolver、prompt persona segment builder | 可选预动作需要宿主 persona 解析和 Prompt 转换 | 将解析结果投影为中立输入；区分官方基础行为与 AG99 扩展行为 |
+| `services/history_service.py` | 内部 `MessageSession`；`MessageType` 使用公开 API | 只读 AstrBot 会话记录并投影到 Web 历史页；不创建、切换或删除会话，也不读写 Memory/Prompt 上下文 | 保留只读桥接；`MessageSession` 暂留内部导入，待当前维护分支公开导出后再迁移 |
+| `services/media_service.py` | 由 AstrBot adapter 注入临时目录 | MediaService 不再导入 AstrBot Core；保留既有路径根、Provider 可读范围和清理责任 | 源码依赖已收口；按阶段 0 验证真实媒体读写和清理 |
+| `runtime/plugin_runtime.py` | 由 AstrBot adapter 注入配置目录 | 运行时模块不再导入 Core 或自行猜测配置目录；原文件路径和配置所有权保持不变 | 源码依赖已收口；按阶段 0 验证设置读写和重启读取 |
+| `motion/text_stream.py` | 经 ProviderRegistry 查询流式 capability | Motion 层不再直接探测 AstrBot Core；不支持流式的 Provider 按既定语义明确失败 | 源码依赖已收口；核对实际 Provider 流式行为 |
+| `runtime/pre_action.py` | 接收已投影的 Persona 核心文本 | AstrBot event、Persona resolver 与 Prompt builder 已迁至 `adapters/astrbot/pre_action_persona.py` | 源码依赖已收口；按阶段 0 验证 Persona 缺失、覆盖和取消场景 |
+
+### Electron 与 Python 定向审阅（2026-12-17）
+
+- **已清理：重复 Profile 写入路径。** Electron Profile Editor 专用窗口已删除后，残留的 `system.semantic_axis_profile_save` 仍从 WebSocket 进入 Python，并通过另一组回执更新桌面状态；实际仍在使用的 Web Profile Editor 走已认证 REST `/control/profile`。本轮删除旧消息的 parser、handler、builder、前端收发/回执 DTO 与无调用者的状态投影。REST 保存仍执行模型归属、payload、revision 和 Profile 校验，保存后仍广播模型同步。
+- **已清理：历史写操作。** Web 历史页只读会话列表和消息；`ConversationHistoryBridge` 只查 AstrBot conversation manager。AG99live 不拥有 AstrBot 会话创建、切换、删除，也不拥有 Memory。
+- **保留：Stream Host 集成。** `astrbot_plugin_ag99live_stream_host` 由 Web 控制路由读取字幕/流式状态，与 Adapter 协作构成不同模块；不能按“跨插件依赖”误判为越界功能。
+- **待讨论：Electron IPC 调用方权限。** IPC sender 校验并未在所有 handler 上采用同一策略。此项影响 Electron 主进程权限边界，用户已暂缓选择优化方案；本轮没有改变授权行为。后续应按每个 renderer role 和所需能力建立映射，再单独审阅。
+- **本轮未发现更多可直接删除的死功能。** `desktop:get-pet-cursor-target`、Spout、原生麦克风、ESP32 Display、桌面拖动/窗口控制均能追到实际调用点。文件体量、`fallback` 字样或跨模块引用本身不作为删除依据；其余候选须先确认产品用途和唯一 owner。
 
 ### Turn 与 Segment owner 表
 
@@ -246,7 +257,7 @@ AG99 commit / AstrBot commit / 插件部署版本 / 桌面版本：
 1. **临时媒体目录**：源码依赖已收口。AstrBot 临时目录由 `adapters/astrbot/paths.py` 解析，Platform 组合根注入 `MediaService.temp_dir`；MediaService 不再导入 AstrBot Core。路径根、文件名前缀、Provider 可读范围、图片信任根和既有回收责任保持不变。剩余验收：用户重载后验证输入图片可读、STT WAV 可供 Provider 读取、桌面快照保留/清理策略正常。
 2. **运行时配置目录**：源码依赖已收口。AstrBot adapter 在插件初始化时解析配置目录并注入 `plugin_runtime`；模块不再导入 Core 或在 import 时解析默认目录。宿主注入的 `config_path` 仍优先，原默认文件名和目录不变；未提供任何路径时写入会明确失败，不会写到猜测位置。剩余验收：重载后检查配置加载、控制页/桌面设置写入及重启后的读取。
 3. **文本流 capability probe**：源码依赖已收口。`ProviderRegistry` 通过 AstrBot adapter 调用 Core 的“是否覆写基类流式方法”检查；Motion、性能曲线、预动作和被动行为统一使用该能力。静态调用链保留流式、不支持和诊断路径；实际 Provider 行为待用户运行确认。
-4. **Memory 职责边界**：AG99live 不负责 Memory 查询、预热、写入或 Prompt 注入。普通文本和语音最终都通过 AstrBot `commit_event` 进入宿主处理；AstrBot 的 `MemoryCollector` 在正式 Prompt 上下文构建阶段读取 Memory。已移除仅用于采集期间提前调用 `get_prompt_snapshot` 的 `InputPreparation` 及其 AstrBot adapter。AG99live 保留 `ConversationHistoryBridge`，用于读取 AstrBot 会话历史并支持桌面历史列表、创建、切换和删除；此功能不等同于 Memory。
+4. **Memory 与历史边界**：AG99live 不负责 Memory 查询、预热、写入或 Prompt 注入。普通文本和语音最终都通过 AstrBot `commit_event` 进入宿主处理；AstrBot 的 `MemoryCollector` 在正式 Prompt 上下文构建阶段读取 Memory。已移除仅用于采集期间提前调用 `get_prompt_snapshot` 的 `InputPreparation` 及其 AstrBot adapter。AG99live 的 `ConversationHistoryBridge` 只读 AstrBot 会话记录，供 Web 控制页浏览；不创建、切换或删除宿主会话。
 5. **pre-action persona 解析**：源码边界已收口。`runtime/pre_action.py` 只接收投影后的角色核心文本；AstrBot event、Persona resolver 和 Prompt builder 留在 `adapters/astrbot/pre_action_persona.py`。未进入动作请求的 `persona_id`、`umo` 投影已删除。剩余验收：用户运行预动作成功、Persona 缺失、自定义角色核心覆盖及取消场景。
 6. **`MessageSession`**：当前维护分支尚未公开该类型，即使官方 checkout 有导出也先保留内部导入。等上游更新进入维护分支后，单独迁移 `platform_adapter`、`provider_registry`、`history_service` 的调用并验证会话提交和历史读取。
 
@@ -358,4 +369,6 @@ git diff --check
 
 旧 Motion Provider 通道已按调用链审阅结果移除；下一步回到阶段 4，继续核对普通文本、TTS + Motion Segment、用户打断和断连/重连四条真实链路。动作生成仍在 AG99live Motion 域内，桌面仍负责实际播放与动作执行事实；不要把这次 Provider 清理误读为删除 Motion 功能。
 
-阶段 2 相关提交包括：`560fd92d` 使用公开 `MessageType` 并移除重复 TTS 类型检查；`70fdf15e` 删除 TurnCoordinator 的备用生命周期实现；`d0961812` 使用 `StarTools.get_data_dir()`；`d633c41c` 收口媒体临时路径；`cdbb7610` 收口文本流能力 probe；`21f15154` 注入配置目录；`5abd05c6` 曾加入 Memory 预热，已在本轮按职责边界移除。本次完成 pre-action Persona 投影源码改造，待提交。当前维护分支尚未公开 `MessageSession`，因此暂留内部导入；异步 TTS getter 尚未进入当前分支，未来随上游更新再单独评估。`InteractionExpressionError` 继续作为 AG99 Core 调用契约保留。部署同步不能记作运行验收。
+阶段 2 的公开 API、媒体临时目录、运行配置目录、Provider 流式 capability、pre-action Persona 投影均已完成源码边界调整；Memory 仍由 AstrBot 管理。当前维护分支尚未公开 `MessageSession`，因此 `platform_adapter`、Provider registry 和只读历史桥仍暂留内部导入；异步 TTS getter 尚未进入当前分支，未来随上游更新再单独评估。`InteractionExpressionError` 继续作为 AG99 Core 调用契约保留。部署同步不能记作运行验收。
+
+本轮源码改动尚未提交，包含：删除 Electron Profile Editor 移除后无调用者的 WebSocket Profile 保存协议和桌面回执状态；保留 Web REST Profile 编辑/保存；保留 Web 历史只读能力；移除 Python system handler 已不再使用的模型刷新回调。AstrBot 进程、桌面 Electron 和 Provider/Live2D 链路尚未由本轮启动验证。

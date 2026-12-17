@@ -33,41 +33,6 @@ def test_parse_inbound_message_accepts_desktop_settings_update() -> None:
     assert envelope.payload["value"] == "0.75"
 
 
-def test_parse_inbound_message_accepts_semantic_axis_profile_save() -> None:
-    envelope = parse_inbound_message(
-        _message(
-            "system.semantic_axis_profile_save",
-            {
-                "request_id": "request-1",
-                "model_name": "DemoModel",
-                "profile_id": "DemoModel.semantic.v1",
-                "expected_revision": 3,
-                "profile": {"schema_version": "ag99.semantic_axis_profile.v3"},
-            },
-        ),
-    )
-
-    assert envelope.type == "system.semantic_axis_profile_save"
-    assert envelope.payload["request_id"] == "request-1"
-    assert envelope.payload["model_name"] == "DemoModel"
-    assert envelope.payload["expected_revision"] == 3
-
-
-def test_parse_inbound_message_rejects_invalid_semantic_axis_profile_save_payload() -> None:
-    with pytest.raises(ProtocolError):
-        parse_inbound_message(
-            _message(
-                "system.semantic_axis_profile_save",
-                {
-                    "request_id": "request-1",
-                    "model_name": "DemoModel",
-                    "expected_revision": "3",
-                    "profile": {"schema_version": "ag99.semantic_axis_profile.v3"},
-                },
-            ),
-        )
-
-
 def test_parse_inbound_message_accepts_motion_tuning_sample_save() -> None:
     envelope = parse_inbound_message(
         _message(

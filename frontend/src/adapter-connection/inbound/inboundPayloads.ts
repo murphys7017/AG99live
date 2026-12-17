@@ -6,8 +6,6 @@ import type {
   OutputExecutionPayload,
   OutputTranscriptionPayload,
   ProtocolEnvelope,
-  SystemSemanticAxisProfileSavedPayload,
-  SystemSemanticAxisProfileSaveFailedPayload,
   SystemMotionTuningSamplesStatePayload,
   SystemMotionLabRawEventRecordedPayload,
   SystemDesktopSettingsQueryPayload,
@@ -579,71 +577,6 @@ export function parseMotionTuningSamplesStatePayload(
       load_error: loadError,
       diagnostics,
       effective_examples: effectiveExamples as SystemMotionTuningSamplesStatePayload["effective_examples"],
-    },
-  };
-}
-
-export function parseSemanticAxisProfileSavedPayload(
-  envelope: ProtocolEnvelope<unknown>,
-): PayloadParseResult<SystemSemanticAxisProfileSavedPayload> {
-  const record = parseObjectPayload(envelope);
-  if (!record.ok) return record;
-  const requestId = requiredString(envelope.type, record.payload, "request_id");
-  if (!requestId.ok) return requestId;
-  const modelName = requiredString(envelope.type, record.payload, "model_name");
-  if (!modelName.ok) return modelName;
-  const profileId = requiredString(envelope.type, record.payload, "profile_id");
-  if (!profileId.ok) return profileId;
-  const revision = requiredNumber(envelope.type, record.payload, "revision");
-  if (!revision.ok) return revision;
-  const sourceHash = requiredString(envelope.type, record.payload, "source_hash");
-  if (!sourceHash.ok) return sourceHash;
-  const savedAt = requiredString(envelope.type, record.payload, "saved_at");
-  if (!savedAt.ok) return savedAt;
-  return {
-    ok: true,
-    payload: {
-      request_id: requestId.payload,
-      model_name: modelName.payload,
-      profile_id: profileId.payload,
-      revision: revision.payload,
-      source_hash: sourceHash.payload,
-      saved_at: savedAt.payload,
-    },
-  };
-}
-
-export function parseSemanticAxisProfileSaveFailedPayload(
-  envelope: ProtocolEnvelope<unknown>,
-): PayloadParseResult<SystemSemanticAxisProfileSaveFailedPayload> {
-  const record = parseObjectPayload(envelope);
-  if (!record.ok) return record;
-  const requestId = requiredString(envelope.type, record.payload, "request_id");
-  if (!requestId.ok) return requestId;
-  const modelName = requiredString(envelope.type, record.payload, "model_name");
-  if (!modelName.ok) return modelName;
-  const profileId = requiredString(envelope.type, record.payload, "profile_id");
-  if (!profileId.ok) return profileId;
-  const errorCode = requiredString(envelope.type, record.payload, "error_code");
-  if (!errorCode.ok) return errorCode;
-  const message = requiredString(envelope.type, record.payload, "message");
-  if (!message.ok) return message;
-  const expectedRevision = record.payload.expected_revision;
-  if (
-    expectedRevision !== undefined
-    && (typeof expectedRevision !== "number" || !Number.isFinite(expectedRevision))
-  ) {
-    return invalidPayload(envelope.type, "payload.expected_revision", "finite number | undefined");
-  }
-  return {
-    ok: true,
-    payload: {
-      request_id: requestId.payload,
-      model_name: modelName.payload,
-      profile_id: profileId.payload,
-      expected_revision: expectedRevision,
-      error_code: errorCode.payload,
-      message: message.payload,
     },
   };
 }

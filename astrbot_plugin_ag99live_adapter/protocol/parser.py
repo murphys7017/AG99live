@@ -35,7 +35,6 @@ from .constants import (
     TYPE_SYSTEM_MOTION_LAB_RAW_EVENT,
     TYPE_SYSTEM_MOTION_TUNING_SAMPLE_DELETE,
     TYPE_SYSTEM_MOTION_TUNING_SAMPLE_SAVE,
-    TYPE_SYSTEM_SEMANTIC_AXIS_PROFILE_SAVE,
 )
 from .models import (
     InboundMessage,
@@ -283,34 +282,6 @@ def _validate_payload(message_type: str, payload: dict[str, Any]) -> None:
             raise ProtocolError(
                 "`input.audio_stream_end` requires `payload.desktop_snapshot_requested` "
                 "to be a boolean when provided."
-            )
-        return
-
-    if message_type == TYPE_SYSTEM_SEMANTIC_AXIS_PROFILE_SAVE:
-        request_id = payload.get("request_id")
-        if not isinstance(request_id, str) or not request_id.strip():
-            raise ProtocolError(
-                "`system.semantic_axis_profile_save` requires `payload.request_id` to be a non-empty string."
-            )
-        model_name = payload.get("model_name")
-        if not isinstance(model_name, str) or not model_name.strip():
-            raise ProtocolError(
-                "`system.semantic_axis_profile_save` requires `payload.model_name` to be a non-empty string."
-            )
-        profile_id = payload.get("profile_id")
-        if not isinstance(profile_id, str) or not profile_id.strip():
-            raise ProtocolError(
-                "`system.semantic_axis_profile_save` requires `payload.profile_id` to be a non-empty string."
-            )
-        expected_revision = payload.get("expected_revision")
-        if not isinstance(expected_revision, int) or expected_revision <= 0:
-            raise ProtocolError(
-                "`system.semantic_axis_profile_save` requires `payload.expected_revision` to be a positive integer."
-            )
-        profile = payload.get("profile")
-        if not isinstance(profile, Mapping):
-            raise ProtocolError(
-                "`system.semantic_axis_profile_save` requires `payload.profile` to be an object."
             )
         return
 

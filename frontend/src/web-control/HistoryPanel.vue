@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import type {
   DesktopBackendHistoryMessage,
   DesktopBackendHistorySummary,
@@ -14,22 +14,15 @@ const props = defineProps<{
   busy: boolean;
   available: boolean;
   error: string;
-  notice: string;
 }>();
 const emit = defineEmits<{
   refresh: [];
-  create: [];
   view: [uid: string];
-  load: [uid: string];
-  delete: [uid: string];
 }>();
 
 const PAGE_SIZE = 100;
 const historyPage = ref(0);
 const messagePage = ref(0);
-const deleteConfirmationUid = ref("");
-const cancelDeleteButton = ref<HTMLButtonElement | null>(null);
-const deleteButton = ref<HTMLButtonElement | null>(null);
 const disabled = computed(() => props.busy || !props.available);
 const historyPageCount = computed(() => Math.max(1, Math.ceil(props.histories.length / PAGE_SIZE)));
 const messagePageCount = computed(() => Math.max(1, Math.ceil(props.messages.length / PAGE_SIZE)));
@@ -56,41 +49,10 @@ watch(messagePageCount, (count) => {
 });
 watch(() => props.viewedHistoryUid, () => {
   messagePage.value = 0;
-  deleteConfirmationUid.value = "";
-});
-watch(() => props.activeHistoryUid, () => {
-  deleteConfirmationUid.value = "";
 });
 
 function viewHistory(uid: string): void {
   if (!disabled.value && uid !== props.viewedHistoryUid) emit("view", uid);
-}
-
-function loadHistory(uid: string): void {
-  if (disabled.value || uid === props.activeHistoryUid) return;
-  if (window.confirm("载入此会话后，桌宠的后续对话将使用这段历史。继续载入？")) {
-    emit("load", uid);
-  }
-}
-
-async function beginDelete(): Promise<void> {
-  if (disabled.value || !props.viewedHistoryUid) return;
-  deleteConfirmationUid.value = props.viewedHistoryUid;
-  await nextTick();
-  cancelDeleteButton.value?.focus();
-}
-
-async function cancelDelete(): Promise<void> {
-  deleteConfirmationUid.value = "";
-  await nextTick();
-  deleteButton.value?.focus();
-}
-
-function confirmDelete(): void {
-  const uid = deleteConfirmationUid.value;
-  if (disabled.value || !uid || uid !== props.viewedHistoryUid) return;
-  deleteConfirmationUid.value = "";
-  emit("delete", uid);
 }
 
 function messageRole(message: DesktopBackendHistoryMessage): string {
@@ -111,10 +73,8 @@ function messageLabel(message: DesktopBackendHistoryMessage): string {
     <div class="web-history__toolbar">
       <span class="web-history__status" role="status">{{ busy ? "正在处理…" : `${histories.length} 个会话` }}</span>
       <button type="button" :disabled="disabled" @click="emit('refresh')">刷新</button>
-      <button type="button" class="web-history__primary" :disabled="disabled" @click="emit('create')">新建会话</button>
     </div>
     <p v-if="error" class="web-history__error" role="alert">{{ error }}</p>
-    <p v-else-if="notice" class="web-history__notice" role="status">{{ notice }}</p>
     <p v-if="!available" class="web-history__empty">当前没有可用的桌宠实例（Adapter）。</p>
 
     <div class="web-history__columns">
@@ -137,20 +97,12 @@ function messageLabel(message: DesktopBackendHistoryMessage): string {
             </div>
             <p class="web-history__preview">{{ history.latestMessage?.content || "空白会话" }}</p>
             <span class="web-history__uid">{{ history.uid }}</span>
-            <div class="web-history__session-actions">
-              <button
-                type="button"
-                :disabled="disabled || history.uid === viewedHistoryUid"
-                :aria-label="`查看会话 ${history.uid}`"
-                @click="viewHistory(history.uid)"
-              >{{ history.uid === viewedHistoryUid ? "正在查看" : "查看" }}</button>
-              <button
-                type="button"
-                :disabled="disabled || history.uid === activeHistoryUid"
-                :aria-label="`载入会话 ${history.uid}`"
-                @click="loadHistory(history.uid)"
-              >{{ history.uid === activeHistoryUid ? "当前已载入" : "载入会话" }}</button>
-            </div>
+            <button
+              type="button"
+              :disabled="disabled || history.uid === viewedHistoryUid"
+              :aria-label="`查看会话 ${history.uid}`"
+              @click="viewHistory(history.uid)"
+            >{{ history.uid === viewedHistoryUid ? "正在查看" : "查看" }}</button>
           </li>
         </ul>
         <p v-if="!histories.length && available" class="web-history__empty">{{ busy ? "正在读取会话…" : "暂无会话。" }}</p>
@@ -166,30 +118,7 @@ function messageLabel(message: DesktopBackendHistoryMessage): string {
             <h2 id="web-history-messages-heading">{{ viewedHistoryUid ? "会话消息" : "未选择会话" }}</h2>
             <span v-if="viewedHistoryUid" class="web-history__uid">{{ viewedHistoryUid }}</span>
           </div>
-          <button
-            v-if="viewedHistoryUid"
-            ref="deleteButton"
-            type="button"
-            class="web-history__danger"
-            :disabled="disabled"
-            @click="beginDelete"
-          >删除此会话</button>
         </header>
-        <div
-          v-if="deleteConfirmationUid"
-          class="web-history__confirmation"
-          role="dialog"
-          aria-labelledby="web-history-delete-heading"
-          aria-describedby="web-history-delete-description"
-          @keydown.esc.prevent.stop="cancelDelete"
-        >
-          <strong id="web-history-delete-heading">确认删除此会话？</strong>
-          <p id="web-history-delete-description">{{ deleteConfirmationUid === activeHistoryUid ? "当前正在使用的会话将被删除。" : "这段历史将被删除。" }}此操作无法撤销。</p>
-          <div class="web-history__session-actions">
-            <button ref="cancelDeleteButton" type="button" @click="cancelDelete">取消</button>
-            <button type="button" class="web-history__danger" :disabled="disabled" @click="confirmDelete">确认删除</button>
-          </div>
-        </div>
         <p v-if="viewedHistoryUid" class="web-history__status">{{ messageRange }}</p>
         <ol class="web-history__list">
           <li v-for="message in visibleMessages" :key="message.id" class="web-history__message" :data-role="messageRole(message)">
@@ -243,18 +172,6 @@ function messageLabel(message: DesktopBackendHistoryMessage): string {
 .web-history button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
-}
-
-.web-history button.web-history__primary {
-  border-color: var(--wc-accent);
-  background: var(--wc-accent);
-  color: var(--wc-accent-ink);
-}
-
-.web-history button.web-history__danger {
-  border-color: var(--wc-danger-border);
-  background: var(--wc-danger-bg);
-  color: var(--wc-danger-ink);
 }
 
 .web-history__toolbar,
@@ -403,23 +320,7 @@ function messageLabel(message: DesktopBackendHistoryMessage): string {
   margin-top: 12px;
 }
 
-.web-history__confirmation {
-  padding: 14px;
-  margin-top: 14px;
-  border: 1px solid var(--wc-danger-border);
-  border-radius: 5px;
-  background: var(--wc-danger-bg);
-  color: var(--wc-danger-ink);
-  overflow-wrap: anywhere;
-}
-
-.web-history__confirmation p {
-  margin: 8px 0;
-  line-height: 1.6;
-}
-
 .web-history__empty,
-.web-history__notice,
 .web-history__error {
   margin: 14px 0;
   line-height: 1.6;
@@ -428,10 +329,6 @@ function messageLabel(message: DesktopBackendHistoryMessage): string {
 
 .web-history__empty {
   color: var(--ink-soft);
-}
-
-.web-history__notice {
-  color: var(--wc-accent);
 }
 
 .web-history__error {

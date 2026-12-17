@@ -156,7 +156,6 @@ async function apiPost<T>(path: string, body: unknown): Promise<T> {
 
 const history = useWebHistory(selectedPlatformId, computed(() => section.value === "history"), {
   get: apiGet,
-  post: apiPost,
 });
 
 function showError(error: unknown): void {
@@ -1008,12 +1007,8 @@ onMounted(() => void loadOverview());
           :busy="history.busy.value"
           :available="!!selectedPlatformId"
           :error="history.error.value"
-          :notice="history.notice.value"
           @refresh="void history.refresh()"
-          @create="void history.create()"
           @view="void history.view($event)"
-          @load="void history.load($event)"
-          @delete="void history.delete($event)"
         />
       </section>
       <section v-else-if="section === 'reading'" class="web-control-content">

@@ -13,7 +13,6 @@
  *   - 任何业务级停播都走 ctx.stopAudioAndSettleTurn，由它先把段终态写回再停播。
  */
 
-import type { SystemSemanticAxisProfileSavePayload } from "../../types/protocol.js";
 import {
   normalizeTurnIdForComparison,
 } from "../core/turnIds.js";
@@ -156,35 +155,6 @@ export function interruptCurrentTurn(ctx: OutboundActionContext): boolean {
   }
   ctx.markTurnInterrupted(interruptTurnId);
   ctx.state.statusMessage = "已发送中断请求。";
-  ctx.pushHistory("system", ctx.state.statusMessage);
-  return true;
-}
-
-/**
- * 把档案编辑器整理好的语义轴档案保存到后端。
- *
- * 走 `system.semantic_axis_profile_save`，由后端落盘并广播 saved/save_failed 回执。
- * 不属于对话轮次，因此不携带 turn_id。
- */
-export function sendSemanticAxisProfileSave(
-  ctx: OutboundActionContext,
-  payload: SystemSemanticAxisProfileSavePayload,
-): boolean {
-  if (!ctx.outboundClient.canSend()) {
-    ctx.state.lastError = "当前还没有连上适配器，无法保存主轴配置。";
-    ctx.state.statusMessage = ctx.state.lastError;
-    ctx.pushHistory("error", ctx.state.lastError);
-    return false;
-  }
-
-  if (!ctx.outboundClient.send("system.semantic_axis_profile_save", payload)) {
-    ctx.state.lastError = "当前还没有连上适配器，无法保存主轴配置。";
-    ctx.state.statusMessage = ctx.state.lastError;
-    ctx.pushHistory("error", ctx.state.lastError);
-    return false;
-  }
-  ctx.state.lastError = "";
-  ctx.state.statusMessage = `已提交模型 ${payload.model_name} 的主轴配置保存请求。`;
   ctx.pushHistory("system", ctx.state.statusMessage);
   return true;
 }

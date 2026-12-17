@@ -113,7 +113,6 @@ export class WindowManager {
     subtitle: null,
     settings: null,
     action_lab: null,
-    profile_editor: null,
   };
 
   createWindows(): void {
@@ -553,7 +552,6 @@ export class WindowManager {
       subtitleVisible: Boolean(this.windows.subtitle?.isVisible()),
       settingsVisible: Boolean(this.windows.settings?.isVisible()),
       actionLabVisible: Boolean(this.windows.action_lab?.isVisible()),
-      profileEditorVisible: Boolean(this.windows.profile_editor?.isVisible()),
     };
   }
 
@@ -811,21 +809,9 @@ export class WindowManager {
   }
 
   private createUtilityWindow(role: DesktopAuxWindowRole): BrowserWindow {
-    const title = role === "settings"
-      ? "AG99live Settings"
-      : role === "action_lab"
-        ? "AG99live Action Lab"
-        : "AG99live Profile Editor";
-    const width = role === "settings"
-      ? 520
-      : role === "action_lab"
-        ? 940
-        : 1180;
-    const height = role === "settings"
-      ? 700
-      : role === "action_lab"
-        ? 760
-        : 860;
+    const title = role === "settings" ? "AG99live Settings" : "AG99live Action Lab";
+    const width = role === "settings" ? 520 : 940;
+    const height = role === "settings" ? 700 : 760;
     const utilityWindow = new BrowserWindow({
       width,
       height,

@@ -182,24 +182,6 @@ export interface SystemDesktopSettingsResultPayload {
 
 export interface SystemDesktopSettingsSyncCompletePayload {}
 
-export interface SystemSemanticAxisProfileSavedPayload {
-  request_id: string;
-  model_name: string;
-  profile_id: string;
-  revision: number;
-  source_hash: string;
-  saved_at: string;
-}
-
-export interface SystemSemanticAxisProfileSaveFailedPayload {
-  request_id: string;
-  model_name: string;
-  profile_id: string;
-  expected_revision?: number;
-  error_code: string;
-  message: string;
-}
-
 export interface StandardChannelInfo {
   label: string;
   available: boolean;
@@ -677,14 +659,6 @@ export interface ModelSyncInfo {
 export interface SystemModelSyncPayload {
   model_info: ModelSyncInfo;
   runtime_cache_errors: RuntimeCacheErrorsPayload;
-}
-
-export interface SystemSemanticAxisProfileSavePayload {
-  request_id: string;
-  model_name: string;
-  profile_id: string;
-  expected_revision: number;
-  profile: SemanticAxisProfile;
 }
 
 export interface MotionTuningSampleProtocolPayload {

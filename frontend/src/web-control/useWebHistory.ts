@@ -10,7 +10,6 @@ import type {
 
 interface HistoryApi {
   get: (path: string, params: Record<string, string>) => Promise<unknown>;
-  post: (path: string, body: Record<string, string>) => Promise<unknown>;
 }
 
 export interface WebHistoryState {
@@ -46,10 +45,8 @@ export function normalizeWebHistoryState(value: unknown, platformId: string): We
 
 const HISTORY_ERRORS: Record<string, string> = {
   history_not_found: "该会话已不存在，或不属于当前桌宠实例。请刷新会话列表。",
-  history_uid_required: "请选择要操作的会话。",
   history_uid_invalid: "会话标识格式不正确，请刷新会话列表。",
   history_operation_failed: "无法确认会话操作结果，请先刷新列表核对，再决定是否重试。",
-  history_delete_failed: "删除失败，会话可能仍然存在。请刷新确认。",
   history_response_invalid: "会话响应与当前桌宠实例不一致，请刷新重试。",
   platform_not_found: "当前桌宠实例（Adapter）已不可用，请刷新运行概况。",
   astrbot_dashboard_login_required: "请先登录 AstrBot。",
@@ -70,7 +67,6 @@ export function useWebHistory(platformId: Ref<string>, enabled: Readonly<Ref<boo
   const viewedHistoryUid = ref("");
   const busy = ref(false);
   const error = ref("");
-  const notice = ref("");
   let revision = 0;
 
   function reset(): void {
@@ -81,42 +77,28 @@ export function useWebHistory(platformId: Ref<string>, enabled: Readonly<Ref<boo
     viewedHistoryUid.value = "";
     busy.value = false;
     error.value = "";
-    notice.value = "";
   }
 
-  async function request(
-    action: "view" | "create" | "load" | "delete",
-    historyUid = "",
-  ): Promise<void> {
+  async function request(historyUid = ""): Promise<void> {
     const id = platformId.value;
     if (!id || busy.value) return;
-    if ((action === "load" || action === "delete") && !historyUid.trim()) return;
     const currentRevision = ++revision;
     const isCurrent = () => currentRevision === revision && platformId.value === id;
     busy.value = true;
     error.value = "";
-    notice.value = "";
     try {
       const params: Record<string, string> = { platform_id: id };
       if (historyUid) params.history_uid = historyUid;
-      const response = action === "view"
-        ? await api.get("control/history", params)
-        : await api.post(`control/history/${action}`, params);
+      const response = await api.get("control/history", params);
       if (!isCurrent()) return;
       const next = normalizeWebHistoryState(response, id);
       histories.value = next.histories;
       messages.value = next.messages;
       activeHistoryUid.value = next.activeHistoryUid;
       viewedHistoryUid.value = next.viewedHistoryUid;
-      notice.value = ({
-        view: "",
-        create: "新会话已创建，并设为当前对话。",
-        load: "当前对话已切换。",
-        delete: "会话已删除。",
-      })[action];
     } catch (cause) {
-      if (isCurrent() && action === "view" && historyUid && historyErrorMessage(cause).includes("该会话已不存在")) {
-        await request("view");
+      if (isCurrent() && historyUid && historyErrorMessage(cause).includes("该会话已不存在")) {
+        await request();
         return;
       }
       if (isCurrent()) error.value = historyErrorMessage(cause);
@@ -128,10 +110,10 @@ export function useWebHistory(platformId: Ref<string>, enabled: Readonly<Ref<boo
   // Invalidating synchronously also rejects an old A -> B -> A response.
   watch(platformId, () => {
     reset();
-    if (enabled.value) void request("view");
+    if (enabled.value) void request();
   }, { flush: "sync" });
   watch(enabled, (visible) => {
-    if (visible) void request("view", viewedHistoryUid.value);
+    if (visible) void request(viewedHistoryUid.value);
   }, { immediate: true });
   onBeforeUnmount(() => { revision += 1; });
 
@@ -142,11 +124,7 @@ export function useWebHistory(platformId: Ref<string>, enabled: Readonly<Ref<boo
     viewedHistoryUid,
     busy,
     error,
-    notice,
-    refresh: () => request("view", viewedHistoryUid.value),
-    view: (uid: string) => request("view", uid),
-    create: () => request("create"),
-    load: (uid: string) => request("load", uid),
-    delete: (uid: string) => request("delete", uid),
+    refresh: () => request(viewedHistoryUid.value),
+    view: (uid: string) => request(uid),
   };
 }

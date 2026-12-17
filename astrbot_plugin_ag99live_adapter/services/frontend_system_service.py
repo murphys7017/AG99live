@@ -5,24 +5,17 @@ from typing import Awaitable, Callable
 
 from astrbot.api import logger
 
-from ..live2d.semantic_axis_profile import (
-    SemanticAxisProfileError,
-    SemanticAxisProfileRevisionError,
-)
 from ..protocol.builder import (
     build_control_error,
     build_system_heartbeat_ack,
     build_system_motion_tuning_samples_state,
     build_system_motion_lab_raw_event_recorded,
-    build_system_semantic_axis_profile_save_failed,
-    build_system_semantic_axis_profile_saved,
 )
 from ..protocol.constants import (
     TYPE_SYSTEM_HEARTBEAT,
     TYPE_SYSTEM_MOTION_LAB_RAW_EVENT,
     TYPE_SYSTEM_MOTION_TUNING_SAMPLE_DELETE,
     TYPE_SYSTEM_MOTION_TUNING_SAMPLE_SAVE,
-    TYPE_SYSTEM_SEMANTIC_AXIS_PROFILE_SAVE,
 )
 from ..motion.observation import record_motion_observation
 
@@ -31,7 +24,6 @@ SUPPORTED_SYSTEM_MESSAGE_TYPES = {
     TYPE_SYSTEM_MOTION_LAB_RAW_EVENT,
     TYPE_SYSTEM_MOTION_TUNING_SAMPLE_SAVE,
     TYPE_SYSTEM_MOTION_TUNING_SAMPLE_DELETE,
-    TYPE_SYSTEM_SEMANTIC_AXIS_PROFILE_SAVE,
 }
 
 
@@ -86,7 +78,6 @@ class FrontendSystemCommandHandler:
         message,
         *,
         send_json: Callable[[dict], Awaitable[bool]],
-        refresh_and_send_model: Callable[..., Awaitable[None]],
     ) -> None:
         msg_type = message.type
         payload = message.payload
@@ -171,53 +162,3 @@ class FrontendSystemCommandHandler:
                     effective_examples=self._runtime_state.list_effective_motion_tuning_examples(),
                 )
             )
-        elif msg_type == TYPE_SYSTEM_SEMANTIC_AXIS_PROFILE_SAVE:
-            request_id = str(payload.get("request_id") or "").strip()
-            model_name = str(payload.get("model_name") or "").strip()
-            profile_id = str(payload.get("profile_id") or "").strip()
-            expected_revision = payload.get("expected_revision")
-            try:
-                saved_profile = self._runtime_state.save_semantic_axis_profile_update(
-                    model_name=model_name,
-                    profile_payload=payload.get("profile"),
-                    expected_revision=expected_revision,
-                )
-            except (FileNotFoundError, SemanticAxisProfileError, SemanticAxisProfileRevisionError) as exc:
-                error_code = _semantic_profile_error_code(exc)
-                await send_json(
-                    build_system_semantic_axis_profile_save_failed(
-                        turn_id=message.turn_id,
-                        request_id=request_id,
-                        model_name=model_name,
-                        profile_id=profile_id,
-                        expected_revision=expected_revision if isinstance(expected_revision, int) else None,
-                        error_code=error_code,
-                        message=str(exc),
-                    )
-                )
-                return
-            await send_json(
-                build_system_semantic_axis_profile_saved(
-                    turn_id=message.turn_id,
-                    request_id=request_id,
-                    model_name=model_name,
-                    profile_id=str(saved_profile.get("profile_id") or profile_id),
-                    revision=int(saved_profile.get("revision") or 0),
-                    source_hash=str(saved_profile.get("source_hash") or ""),
-                    saved_at=str(saved_profile.get("updated_at") or ""),
-                )
-            )
-            await refresh_and_send_model(force=True)
-
-
-def _semantic_profile_error_code(exc: Exception) -> str:
-    if isinstance(exc, SemanticAxisProfileRevisionError):
-        message = str(exc).lower()
-        if "source_hash" in message:
-            return "source_hash_conflict"
-        if "revision" in message:
-            return "revision_conflict"
-        return "profile_revision_error"
-    if isinstance(exc, FileNotFoundError):
-        return "profile_not_found"
-    return "profile_validation_error"

@@ -37,8 +37,6 @@ from .constants import (
     TYPE_SYSTEM_MODEL_SYNC,
     TYPE_SYSTEM_MOTION_TUNING_SAMPLES_STATE,
     TYPE_SYSTEM_MOTION_LAB_RAW_EVENT_RECORDED,
-    TYPE_SYSTEM_SEMANTIC_AXIS_PROFILE_SAVED,
-    TYPE_SYSTEM_SEMANTIC_AXIS_PROFILE_SAVE_FAILED,
     TYPE_SYSTEM_SERVER_INFO,
 )
 from .schema_versions import OUTPUT_SEGMENT_SCHEMA_VERSION, PRODUCT_VERSION, SCHEMA_MANIFEST
@@ -102,58 +100,6 @@ def build_system_heartbeat_ack(
         TYPE_SYSTEM_HEARTBEAT_ACK,
         source=SOURCE_ADAPTER,
         payload={},
-    )
-
-
-def build_system_semantic_axis_profile_saved(
-    *,
-    request_id: str,
-    model_name: str,
-    profile_id: str,
-    revision: int,
-    source_hash: str,
-    saved_at: str,
-    turn_id: str | None = None,
-) -> dict[str, Any]:
-    return build_message_envelope(
-        TYPE_SYSTEM_SEMANTIC_AXIS_PROFILE_SAVED,
-        turn_id=turn_id,
-        source=SOURCE_ADAPTER,
-        payload={
-            "request_id": request_id,
-            "model_name": model_name,
-            "profile_id": profile_id,
-            "revision": revision,
-            "source_hash": source_hash,
-            "saved_at": saved_at,
-        },
-    )
-
-
-def build_system_semantic_axis_profile_save_failed(
-    *,
-    request_id: str,
-    model_name: str,
-    profile_id: str,
-    expected_revision: int | None = None,
-    error_code: str,
-    message: str,
-    turn_id: str | None = None,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "request_id": request_id,
-        "model_name": model_name,
-        "profile_id": profile_id,
-        "error_code": error_code,
-        "message": message,
-    }
-    if expected_revision is not None:
-        payload["expected_revision"] = expected_revision
-    return build_message_envelope(
-        TYPE_SYSTEM_SEMANTIC_AXIS_PROFILE_SAVE_FAILED,
-        turn_id=turn_id,
-        source=SOURCE_ADAPTER,
-        payload=payload,
     )
 
 

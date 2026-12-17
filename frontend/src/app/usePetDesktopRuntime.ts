@@ -1037,9 +1037,6 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   });
 
   const detachBridgeListener = bridge.onCommand(commandHandler.handleCommand);
-  const detachProfileAuthoringBridgeListener = bridge.onProfileAuthoringCommand(
-    commandHandler.handleProfileAuthoringCommand,
-  );
 
   onMounted(async () => {
     await adapter.initialize();
@@ -1091,7 +1088,6 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       ["motion Timeline run tracker clear", () => motionTimelineRunTracker.clear()],
       ["ModelEngine stop", () => modelEngine.stop("unmount")],
       ["desktop bridge listener detach", detachBridgeListener],
-      ["profile authoring bridge listener detach", detachProfileAuthoringBridgeListener],
       ["runtime snapshot publisher dispose", () => snapshotPublisher?.dispose()],
     ];
     for (const [step, cleanup] of cleanupSteps) {

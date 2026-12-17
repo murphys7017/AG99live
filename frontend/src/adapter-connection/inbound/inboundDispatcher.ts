@@ -57,8 +57,6 @@ export interface InboundDispatchState {
   pttModeEnabled: boolean;
   // server info
   serverInfo: SystemServerInfoPayload | null;
-  // profile save result
-  latestSemanticAxisProfileSaveResult: unknown;
 }
 
 export interface InboundDispatchDeps {
@@ -131,8 +129,6 @@ export async function dispatchInboundEvent(
       dispatchInboundConnectionEvent(deps, event);
       return;
     case "model_sync":
-    case "semantic_axis_profile_saved":
-    case "semantic_axis_profile_save_failed":
     case "motion_tuning_samples_state":
     case "motion_lab_raw_event_recorded":
       if (event.kind === "motion_lab_raw_event_recorded") {

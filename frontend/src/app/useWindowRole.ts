@@ -16,8 +16,7 @@ export function getWindowRole(): DesktopWindowRole {
     value === "overlay" ||
     value === "subtitle" ||
     value === "settings" ||
-    value === "action_lab" ||
-    value === "profile_editor"
+    value === "action_lab"
   ) {
     return value;
   }

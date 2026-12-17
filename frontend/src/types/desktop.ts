@@ -16,9 +16,8 @@ export type DesktopWindowRole =
   | "overlay"
   | "subtitle"
   | "settings"
-  | "action_lab"
-  | "profile_editor";
-export type DesktopAuxWindowRole = "settings" | "action_lab" | "profile_editor";
+  | "action_lab";
+export type DesktopAuxWindowRole = "settings" | "action_lab";
 
 export interface DesktopWindowVisibilityState {
   petVisible: boolean;
@@ -26,7 +25,6 @@ export interface DesktopWindowVisibilityState {
   subtitleVisible: boolean;
   settingsVisible: boolean;
   actionLabVisible: boolean;
-  profileEditorVisible?: boolean;
 }
 
 export interface DesktopSpoutSenderStatus {
@@ -323,10 +321,6 @@ export interface DesktopSemanticAxisProfileSaveResult {
   receivedAt: string;
 }
 
-export interface DesktopProfileAuthoringSnapshot {
-  latestSemanticAxisProfileSaveResult: DesktopSemanticAxisProfileSaveResult | null;
-}
-
 export interface DesktopModelProjectionSnapshot {
   selectedModelName: string;
   selectedModelIconUrl: string;
@@ -335,15 +329,6 @@ export interface DesktopModelProjectionSnapshot {
   baseActionPreview: DesktopBaseActionPreview | null;
   motionTuningEffectiveExamples: DesktopMotionTuningEffectiveExample[];
 }
-
-export type DesktopProfileAuthoringCommand = {
-  type: "save_semantic_axis_profile";
-  requestId: string;
-  modelName: string;
-  profileId: string;
-  expectedRevision: number;
-  profile: SemanticAxisProfile;
-};
 
 export interface DesktopRuntimeSnapshot {
   /** 快照发布者标识符（窗口实例 mount 时随机生成） */

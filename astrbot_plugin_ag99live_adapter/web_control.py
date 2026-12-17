@@ -6,7 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import isfinite
-from typing import Any, Literal, Mapping
+from typing import Any, Mapping
 from uuid import uuid4
 
 from quart import g, jsonify, request
@@ -1337,9 +1337,6 @@ def register_web_control_page(context: Any, plugin: Any) -> bool:
         ("/settings", api.get_settings, ["GET"], "Read AG99live adapter settings"),
         ("/settings", api.save_settings, ["POST"], "Save AG99live adapter settings"),
         ("/history", api.get_history, ["GET"], "Read AG99live conversation history"),
-        ("/history/create", api.create_history, ["POST"], "Create an AG99live conversation"),
-        ("/history/load", api.load_history, ["POST"], "Select an AG99live conversation"),
-        ("/history/delete", api.delete_history, ["POST"], "Delete an AG99live conversation"),
         ("/reading/state", api.get_reading_state, ["GET"], "Read Stream Host reading progress"),
         ("/reading/events", api.get_reading_events, ["GET"], "Subscribe to reading progress"),
         ("/reading/preview", api.preview_reading, ["POST"], "Preview reading passages"),
@@ -1535,15 +1532,6 @@ class WebControlPageApi:
         except RuntimeError as exc:
             return _error("共读服务暂不可用。", 503, detail=str(exc))
 
-    async def create_history(self):
-        return await self._mutate_history("create")
-
-    async def load_history(self):
-        return await self._mutate_history("load")
-
-    async def delete_history(self):
-        return await self._mutate_history("delete")
-
     async def get_motion_lab_events(self):
         """Read recent live and persisted motion events for the control page."""
         if response := _require_dashboard_user():
@@ -1587,38 +1575,18 @@ class WebControlPageApi:
         reason = await platform.request_motion_preview(motion, semantic_motion)
         return jsonify({"ok": not reason, "reason": reason})
 
-    async def _mutate_history(self, action: Literal["create", "load", "delete"]):
-        if response := _require_dashboard_user():
-            return response
-        body = await _read_json_body()
-        if isinstance(body, tuple):
-            return body[1]
-        platform, error = _resolve_platform_from_body(body)
-        if error:
-            return error
-        history_uid = None
-        if action != "create":
-            history_uid, error = _read_history_uid(body.get("history_uid"))
-            if error:
-                return error
-        return await self._history_response(platform, history_uid=history_uid, action=action)
-
     async def _history_response(
         self,
         platform: Any,
         *,
         history_uid: str | None = None,
-        action: Literal["create", "load", "delete"] | None = None,
     ):
         try:
-            if action is None:
-                state = await platform.history_bridge.read_history_state(history_uid)
-            else:
-                state = await platform.history_bridge.mutate_history_state(action, history_uid)
+            state = await platform.history_bridge.read_history_state(history_uid)
         except HistoryNotFoundError:
             return _error("history_not_found", 404)
         except Exception:
-            logger.exception("AG99live web history operation failed: action=%s", action or "read")
+            logger.exception("AG99live web history read failed")
             return _error("history_operation_failed", 500)
         return jsonify(state)
 

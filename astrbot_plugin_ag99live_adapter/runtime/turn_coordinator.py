@@ -329,9 +329,6 @@ class TurnCoordinator:
                 if callable(observe):
                     observe(message.payload["segment_id"])
             return
-        if message.type == "system.semantic_axis_profile_save":
-            self._pre_action_input_id = None
-            await self.pre_action.cancel()
         await self._handle_frontend_system(message)
 
     def _dispatch_audio_credit(

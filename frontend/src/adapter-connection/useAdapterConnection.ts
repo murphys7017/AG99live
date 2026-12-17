@@ -12,14 +12,12 @@ import type {
   ProtocolEnvelope,
   SystemDesktopSettingsSyncCompletePayload,
   SystemDesktopRuntimeSettingsPayload,
-  SystemSemanticAxisProfileSavePayload,
 } from "../types/protocol";
 import {
   clearPlaybackGroupContext as clearPlaybackGroup,
   interruptCurrentTurn as sendInterrupt,
   sendMotionLabRawEvent as sendMotionLabRawEventAction,
   sendPlaybackFinished as sendPlaybackFinishedAction,
-  sendSemanticAxisProfileSave as sendProfileSave,
   sendText as sendTextAction,
 } from "./outbound/outboundActions.js";
 import { createAdapterOutboundClient } from "./outbound/outboundClient.js";
@@ -123,7 +121,6 @@ export interface AdapterConnectionInstance {
   disconnect: () => Promise<void>;
   sendText: (text: string) => Promise<boolean>;
   interruptCurrentTurn: () => boolean;
-  sendSemanticAxisProfileSave: (payload: SystemSemanticAxisProfileSavePayload) => boolean;
   saveMotionTuningSample: (sample: DesktopMotionTuningSample) => boolean;
   deleteMotionTuningSample: (sampleId: string) => boolean;
   sendMotionLabRawEvent: (
@@ -264,10 +261,6 @@ export function createAdapterConnection(
     payload: TPayload,
     turnId: string | null = null,
   ): ProtocolEnvelope<TPayload> {
-    if (type === "system.semantic_axis_profile_save") {
-      preActionInputId = null;
-      preActionObserver?.({ action: "cancel", turnId: null });
-    }
     if ((type === "input.text" || type === "input.audio_stream_start") && turnId) {
       preActionInputId = turnId;
       preActionReceived.clear();
@@ -1136,12 +1129,6 @@ export function createAdapterConnection(
     return sendInterrupt(outboundCtx) || Boolean(inputInterrupted);
   }
 
-  function sendSemanticAxisProfileSave(
-    payload: SystemSemanticAxisProfileSavePayload,
-  ): boolean {
-    return sendProfileSave(outboundCtx, payload);
-  }
-
   function saveMotionTuningSample(sample: DesktopMotionTuningSample): boolean {
     return motionTuningAdapter?.saveMotionTuningSample(sample) ?? false;
   }
@@ -1237,7 +1224,6 @@ export function createAdapterConnection(
       motionPreviewHandler = handler;
     },
     interruptCurrentTurn,
-    sendSemanticAxisProfileSave,
     saveMotionTuningSample,
     deleteMotionTuningSample,
     sendMotionLabRawEvent,

@@ -4,12 +4,8 @@ import type {
   DesktopMotionTuningSample,
   DesktopMotionTuningSamplesStatus,
   DesktopPttKeyBinding,
-  DesktopProfileAuthoringCommand,
   DesktopRuntimeCommand,
 } from "../types/desktop.js";
-import type {
-  SystemSemanticAxisProfileSavePayload,
-} from "../types/protocol.js";
 import type { MotionPlanPayload } from "../types/protocol.js";
 import type { CompiledSemanticMotion } from "../types/compiledSemanticMotion.js";
 import { cloneJson } from "../utils/cloneJson.js";
@@ -40,7 +36,6 @@ interface DesktopRuntimeCommandAdapterPort {
   toggleMicrophoneCapture: () => Promise<unknown>;
   setPttMode: (enabled: boolean) => void;
   setPttKeyBinding: (binding: DesktopPttKeyBinding) => void;
-  sendSemanticAxisProfileSave: (payload: SystemSemanticAxisProfileSavePayload) => boolean;
 }
 
 interface DesktopRuntimeSnapshotPublisherPort {
@@ -81,7 +76,6 @@ export function createDesktopRuntimeCommandHandler(
   deps: DesktopRuntimeCommandDeps,
 ): {
   handleCommand: (command: DesktopRuntimeCommand) => void;
-  handleProfileAuthoringCommand: (command: DesktopProfileAuthoringCommand) => void;
 } {
   function handleCommand(command: DesktopRuntimeCommand): void {
     switch (command.type) {
@@ -235,24 +229,7 @@ export function createDesktopRuntimeCommandHandler(
     }
   }
 
-  function handleProfileAuthoringCommand(
-    command: DesktopProfileAuthoringCommand,
-  ): void {
-    if (command.type !== "save_semantic_axis_profile") {
-      return;
-    }
-
-    deps.adapter.sendSemanticAxisProfileSave({
-      request_id: command.requestId,
-      model_name: command.modelName,
-      profile_id: command.profileId,
-      expected_revision: command.expectedRevision,
-      profile: cloneJson(command.profile),
-    });
-  }
-
   return {
     handleCommand,
-    handleProfileAuthoringCommand,
   };
 }

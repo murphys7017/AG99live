@@ -10,8 +10,6 @@ import type {
 import type {
   DesktopModelProjectionSnapshot,
   DesktopMotionPreviewStatus,
-  DesktopProfileAuthoringCommand,
-  DesktopProfileAuthoringSnapshot,
   DesktopMotionTuningSample,
   DesktopMotionTuningSamplesStatus,
   DesktopRuntimeCommand,
@@ -20,24 +18,19 @@ import type {
 } from "../types/desktop";
 import {
   defaultModelProjectionSnapshot,
-  defaultProfileAuthoringSnapshot,
   defaultSnapshot,
   normalizeModelProjectionSnapshot,
   normalizeMotionTuningSamples,
   normalizeMotionTuningSamplesStatus,
-  normalizeProfileAuthoringSnapshot,
   normalizeSnapshot,
   safeNormalizeModelProjectionSnapshot,
-  safeNormalizeProfileAuthoringSnapshot,
   safeNormalizeSnapshot,
 } from "./snapshot.js";
 import { cloneJson } from "../utils/cloneJson.js";
 import { desktopHostPort } from "./desktopHostPort.js";
 
 const RUNTIME_CHANNEL_NAME = "ag99live.desktop.runtime";
-const PROFILE_AUTHORING_CHANNEL_NAME = "ag99live.desktop.profile_authoring";
 const RUNTIME_SNAPSHOT_STORAGE_KEY = "ag99live.desktop.snapshot.v2";
-const PROFILE_AUTHORING_SNAPSHOT_STORAGE_KEY = "ag99live.desktop.profile_authoring.snapshot";
 
 type RuntimeBridgeMessage =
   | { kind: "snapshot"; snapshot: DesktopRuntimeSnapshot }
@@ -52,23 +45,12 @@ type RuntimeBridgeMessage =
   | { kind: "motion_preview_status"; status: DesktopMotionPreviewStatus }
   | { kind: "command"; command: DesktopRuntimeCommand };
 
-type ProfileAuthoringBridgeMessage =
-  | {
-    kind: "profile_authoring_snapshot";
-    snapshot: DesktopProfileAuthoringSnapshot;
-  }
-  | {
-    kind: "profile_authoring_command";
-    command: DesktopProfileAuthoringCommand;
-  };
-
 interface DesktopBridgeState {
   snapshot: DesktopRuntimeSnapshot;
   modelProjectionSnapshot: DesktopModelProjectionSnapshot;
   motionTuningSamples: DesktopMotionTuningSample[];
   motionTuningSamplesStatus: DesktopMotionTuningSamplesStatus;
   motionPreviewStatus: DesktopMotionPreviewStatus | null;
-  profileAuthoringSnapshot: DesktopProfileAuthoringSnapshot;
   windowState: DesktopWindowVisibilityState;
 }
 
@@ -83,15 +65,8 @@ export interface DesktopBridgeInstance {
     status?: DesktopMotionTuningSamplesStatus,
   ) => void;
   publishMotionPreviewStatus: (status: DesktopMotionPreviewStatus) => void;
-  publishProfileAuthoringSnapshot: (
-    snapshot: DesktopProfileAuthoringSnapshot,
-  ) => void;
   sendCommand: (command: DesktopRuntimeCommand) => void;
-  sendProfileAuthoringCommand: (command: DesktopProfileAuthoringCommand) => void;
   onCommand: (callback: (command: DesktopRuntimeCommand) => void) => () => void;
-  onProfileAuthoringCommand: (
-    callback: (command: DesktopProfileAuthoringCommand) => void,
-  ) => () => void;
 }
 
 export const desktopBridgeKey: InjectionKey<DesktopBridgeInstance> =
@@ -133,36 +108,6 @@ function loadModelProjectionSnapshot(): DesktopModelProjectionSnapshot {
   return normalizeModelProjectionSnapshot(defaultModelProjectionSnapshot);
 }
 
-function loadProfileAuthoringSnapshot(): DesktopProfileAuthoringSnapshot {
-  if (typeof window === "undefined") {
-    return defaultProfileAuthoringSnapshot;
-  }
-
-  const rawValue = window.localStorage.getItem(PROFILE_AUTHORING_SNAPSHOT_STORAGE_KEY);
-  if (!rawValue) {
-    return defaultProfileAuthoringSnapshot;
-  }
-
-  try {
-    const nextSnapshot = safeNormalizeProfileAuthoringSnapshot(
-      JSON.parse(rawValue),
-      "storage",
-    );
-    if (nextSnapshot) {
-      return nextSnapshot;
-    }
-    window.localStorage.removeItem(PROFILE_AUTHORING_SNAPSHOT_STORAGE_KEY);
-    return defaultProfileAuthoringSnapshot;
-  } catch (error) {
-    console.warn(
-      "[DesktopBridge] persisted profile authoring snapshot rejected; using defaults.",
-      error,
-    );
-    window.localStorage.removeItem(PROFILE_AUTHORING_SNAPSHOT_STORAGE_KEY);
-    return defaultProfileAuthoringSnapshot;
-  }
-}
-
 function persistRuntimeSnapshot(snapshot: DesktopRuntimeSnapshot): void {
   if (typeof window === "undefined") {
     return;
@@ -171,22 +116,6 @@ function persistRuntimeSnapshot(snapshot: DesktopRuntimeSnapshot): void {
     window.localStorage.setItem(RUNTIME_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
   } catch (error) {
     console.warn("[DesktopBridge] Failed to persist runtime snapshot.", error);
-  }
-}
-
-function persistProfileAuthoringSnapshot(
-  snapshot: DesktopProfileAuthoringSnapshot,
-): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  try {
-    window.localStorage.setItem(
-      PROFILE_AUTHORING_SNAPSHOT_STORAGE_KEY,
-      JSON.stringify(snapshot),
-    );
-  } catch (error) {
-    console.warn("[DesktopBridge] Failed to persist profile authoring snapshot.", error);
   }
 }
 
@@ -248,7 +177,6 @@ export function createDesktopBridge(): DesktopBridgeInstance {
       effectiveExamples: [],
     },
     motionPreviewStatus: null,
-    profileAuthoringSnapshot: loadProfileAuthoringSnapshot(),
     windowState: defaultWindowState,
   });
 
@@ -257,14 +185,10 @@ export function createDesktopBridge(): DesktopBridgeInstance {
   let publishedRecords: DesktopRuntimeSnapshot["motionPlaybackRecords"] | null = null;
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
   let runtimeChannel: BroadcastChannel | null = null;
-  let profileAuthoringChannel: BroadcastChannel | null = null;
   let removeRuntimeBridgeListener: (() => void) | null = null;
   let removeStorageListener: (() => void) | null = null;
   let removeWindowStateListener: (() => void) | null = null;
   const commandListeners = new Set<(command: DesktopRuntimeCommand) => void>();
-  const profileAuthoringCommandListeners = new Set<
-    (command: DesktopProfileAuthoringCommand) => void
-  >();
 
   function sendRuntimeBridgeMessage(payload: RuntimeBridgeMessage): void {
     const nextPayload = cloneJson(payload);
@@ -374,43 +298,9 @@ export function createDesktopBridge(): DesktopBridgeInstance {
       });
     }
 
-    if ("BroadcastChannel" in window) {
-      profileAuthoringChannel = new BroadcastChannel(PROFILE_AUTHORING_CHANNEL_NAME);
-      profileAuthoringChannel.addEventListener(
-        "message",
-        (event: MessageEvent<ProfileAuthoringBridgeMessage>) => {
-          const payload = event.data;
-          if (!payload || typeof payload !== "object") {
-            return;
-          }
-
-          if (payload.kind === "profile_authoring_command") {
-            for (const listener of profileAuthoringCommandListeners) {
-              listener(payload.command);
-            }
-            return;
-          }
-
-          if (payload.kind !== "profile_authoring_snapshot") {
-            return;
-          }
-
-          const nextSnapshot = safeNormalizeProfileAuthoringSnapshot(
-            payload.snapshot,
-            "broadcast",
-          );
-          if (!nextSnapshot) {
-            return;
-          }
-          state.profileAuthoringSnapshot = nextSnapshot;
-        },
-      );
-    }
-
     sendRuntimeBridgeMessage({ kind: "snapshot_request" });
     const useRuntimeStorageFallback = !desktopHostPort.getApi() && !("BroadcastChannel" in window);
-    const useProfileStorageFallback = !("BroadcastChannel" in window);
-    if (useRuntimeStorageFallback || useProfileStorageFallback) {
+    if (useRuntimeStorageFallback) {
       const onStorage = (event: StorageEvent) => {
         if (
           useRuntimeStorageFallback
@@ -427,22 +317,6 @@ export function createDesktopBridge(): DesktopBridgeInstance {
           return;
         }
 
-        if (
-          useProfileStorageFallback
-          && event.key === PROFILE_AUTHORING_SNAPSHOT_STORAGE_KEY
-          && event.newValue
-        ) {
-          try {
-            state.profileAuthoringSnapshot = normalizeProfileAuthoringSnapshot(
-              JSON.parse(event.newValue) as DesktopProfileAuthoringSnapshot,
-            );
-          } catch (error) {
-            console.warn(
-              "[DesktopBridge] malformed cross-window profile authoring snapshot rejected.",
-              error,
-            );
-          }
-        }
       };
       window.addEventListener("storage", onStorage);
       removeStorageListener = () => {
@@ -477,10 +351,7 @@ export function createDesktopBridge(): DesktopBridgeInstance {
     removeRuntimeBridgeListener = null;
     runtimeChannel?.close();
     runtimeChannel = null;
-    profileAuthoringChannel?.close();
-    profileAuthoringChannel = null;
     commandListeners.clear();
-    profileAuthoringCommandListeners.clear();
   }
 
   function publishSnapshot(snapshot: DesktopRuntimeSnapshot): void {
@@ -559,21 +430,6 @@ export function createDesktopBridge(): DesktopBridgeInstance {
     } satisfies RuntimeBridgeMessage);
   }
 
-  function publishProfileAuthoringSnapshot(
-    snapshot: DesktopProfileAuthoringSnapshot,
-  ): void {
-    const nextSnapshot = safeNormalizeProfileAuthoringSnapshot(snapshot, "publish");
-    if (!nextSnapshot) {
-      throw new Error("[DesktopBridge] publish profile authoring snapshot rejected.");
-    }
-    state.profileAuthoringSnapshot = nextSnapshot;
-    persistProfileAuthoringSnapshot(nextSnapshot);
-    profileAuthoringChannel?.postMessage({
-      kind: "profile_authoring_snapshot",
-      snapshot: nextSnapshot,
-    } satisfies ProfileAuthoringBridgeMessage);
-  }
-
   function sendCommand(command: DesktopRuntimeCommand): void {
     sendRuntimeBridgeMessage({
       kind: "command",
@@ -581,28 +437,10 @@ export function createDesktopBridge(): DesktopBridgeInstance {
     } satisfies RuntimeBridgeMessage);
   }
 
-  function sendProfileAuthoringCommand(
-    command: DesktopProfileAuthoringCommand,
-  ): void {
-    profileAuthoringChannel?.postMessage({
-      kind: "profile_authoring_command",
-      command: cloneJson(command),
-    } satisfies ProfileAuthoringBridgeMessage);
-  }
-
   function onCommand(callback: (command: DesktopRuntimeCommand) => void): () => void {
     commandListeners.add(callback);
     return () => {
       commandListeners.delete(callback);
-    };
-  }
-
-  function onProfileAuthoringCommand(
-    callback: (command: DesktopProfileAuthoringCommand) => void,
-  ): () => void {
-    profileAuthoringCommandListeners.add(callback);
-    return () => {
-      profileAuthoringCommandListeners.delete(callback);
     };
   }
 
@@ -614,11 +452,8 @@ export function createDesktopBridge(): DesktopBridgeInstance {
     publishModelProjectionSnapshot,
     publishMotionTuningSamples,
     publishMotionPreviewStatus,
-    publishProfileAuthoringSnapshot,
     sendCommand,
-    sendProfileAuthoringCommand,
     onCommand,
-    onProfileAuthoringCommand,
   };
 }
 

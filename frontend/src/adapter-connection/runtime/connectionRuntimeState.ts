@@ -10,7 +10,6 @@ export interface ConnectionRuntimeState {
   turnFinishedTurnId: string | null;
   turnFinishedSuccess: boolean;
   turnFinishedReason: string;
-  latestSemanticAxisProfileSaveResult: unknown;
 }
 
 export interface ConnectionRuntimeDeps {
@@ -56,7 +55,6 @@ export async function resetConnectionRuntimeState(
     s.turnFinishedTurnId = null;
     s.turnFinishedSuccess = true;
     s.turnFinishedReason = "";
-    s.latestSemanticAxisProfileSaveResult = null;
   });
   await resetStep("model sync reset", () => deps.modelSyncAdapter?.resetModelSyncState());
   if (errors.length > 0) {

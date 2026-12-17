@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any
 
 from astrbot.api import logger
 from astrbot.api.platform import MessageType
@@ -16,7 +16,7 @@ class HistoryNotFoundError(LookupError):
 
 
 class ConversationHistoryBridge:
-    """Project AstrBot conversation history for desktop and authenticated Web clients."""
+    """Project AstrBot conversation history for authenticated Web control clients."""
 
     def __init__(
         self,
@@ -25,13 +25,11 @@ class ConversationHistoryBridge:
         platform_id: str,
         client_uid: str,
         speaker_name: str,
-        chat_buffer,
     ) -> None:
         self._plugin_context = plugin_context
         self._platform_id = platform_id
         self._client_uid = client_uid
         self._speaker_name = speaker_name
-        self._chat_buffer = chat_buffer
         self._lock = asyncio.Lock()
 
     def set_client_uid(self, client_uid: str) -> None:
@@ -44,25 +42,6 @@ class ConversationHistoryBridge:
                 self._build_unified_msg_origin(),
                 history_uid,
             )
-
-    async def mutate_history_state(
-        self,
-        action: Literal["create", "load", "delete"],
-        history_uid: str | None = None,
-    ) -> dict[str, Any]:
-        async with self._lock:
-            conv_mgr = self._get_conversation_manager()
-            umo = self._build_unified_msg_origin()
-            if action == "create":
-                await self._create_history(conv_mgr, umo)
-            elif action == "load" and history_uid:
-                await self._fetch_history(conv_mgr, umo, history_uid)
-            elif action == "delete" and history_uid:
-                if not await self._delete_history(conv_mgr, umo, history_uid):
-                    raise RuntimeError("history_operation_failed")
-            else:
-                raise ValueError("history_operation_invalid")
-            return await self._read_history_state(conv_mgr, umo)
 
     async def _list_histories(self, conv_mgr: Any, umo: str) -> list[dict[str, Any]]:
         conversations = await conv_mgr.get_conversations(
@@ -127,52 +106,6 @@ class ConversationHistoryBridge:
             "histories": histories,
             "messages": messages,
         }
-
-    async def _fetch_history(
-        self, conv_mgr: Any, umo: str, history_uid: str
-    ) -> list[dict[str, Any]]:
-        conversation = await self._get_owned_conversation(conv_mgr, umo, history_uid)
-        messages = self._conversation_to_frontend_messages(conversation)
-        await conv_mgr.switch_conversation(umo, history_uid)
-        self._sync_chat_buffer(messages)
-        return messages
-
-    async def _create_history(self, conv_mgr: Any, umo: str) -> str:
-        history_uid = await conv_mgr.new_conversation(
-            umo,
-            platform_id=self._platform_id,
-        )
-        if not isinstance(history_uid, str) or not history_uid.strip():
-            raise RuntimeError("Conversation manager returned an empty conversation ID.")
-        self._sync_chat_buffer([])
-        return history_uid.strip()
-
-    async def _delete_history(self, conv_mgr: Any, umo: str, history_uid: str) -> bool:
-        await self._get_owned_conversation(conv_mgr, umo, history_uid)
-        try:
-            await conv_mgr.delete_conversation(
-                unified_msg_origin=umo,
-                conversation_id=history_uid,
-            )
-        except Exception as exc:
-            logger.warning("Failed to delete conversation `%s`: %s", history_uid, exc)
-            return False
-
-        remaining = await self._list_histories(conv_mgr, umo)
-        current_cid = await conv_mgr.get_curr_conversation_id(umo)
-        remaining_uids = {item["uid"] for item in remaining}
-        if current_cid not in remaining_uids:
-            current_cid = remaining[0]["uid"] if remaining else ""
-            if current_cid:
-                await conv_mgr.switch_conversation(umo, current_cid)
-
-        if not current_cid:
-            self._sync_chat_buffer([])
-            return True
-
-        conversation = await self._get_owned_conversation(conv_mgr, umo, current_cid)
-        self._sync_chat_buffer(self._conversation_to_frontend_messages(conversation))
-        return True
 
     def _get_conversation_manager(self) -> Any:
         context = self._plugin_context
@@ -328,14 +261,6 @@ class ConversationHistoryBridge:
         except (OverflowError, OSError, ValueError) as exc:
             logger.warning("Conversation timestamp is invalid: %r", timestamp)
             return None
-
-    def _sync_chat_buffer(self, messages: list[dict[str, Any]]) -> None:
-        self._chat_buffer.clear()
-        for message in messages:
-            if message.get("type") != "text":
-                continue
-            role = "assistant" if message.get("role") == "ai" else "user"
-            self._chat_buffer.add(role, str(message.get("content") or ""))
 
     @staticmethod
     def _pick_latest_text_message(
