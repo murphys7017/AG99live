@@ -7,6 +7,7 @@ import { WindowManager } from "./window-manager";
 import { WebControlLauncher } from "./web-control-launcher";
 import { setupNativeMicrophoneIpc } from "./native-microphone";
 import { registerEsp32DisplayIpc, shutdownEsp32DisplayBridge } from "./esp32-display-bridge";
+import { startDevInputApi, type DevInputApiHandle } from "./dev-input-api";
 import { SpoutSender } from "./spout-sender";
 import { createDesktopPresenceMonitor } from "./desktop-presence";
 import type {
@@ -23,8 +24,10 @@ let menuManager: MenuManager;
 let webControl: WebControlLauncher;
 let spoutSender: SpoutSender | null = null;
 let desktopPresence: ReturnType<typeof createDesktopPresenceMonitor> | null = null;
+let devInputApi: DevInputApiHandle | null = null;
 const WM_DWMCOMPOSITIONCHANGED = 0x031e;
 const WINDOW_RECOVERY_DEBOUNCE_MS = 5000;
+const DEV_INPUT_API_PORT = 17899;
 
 app.commandLine.appendSwitch("enable-media-stream");
 
@@ -807,6 +810,17 @@ app.whenReady().then(async () => {
   setupIpc();
   setupNativeMicrophoneIpc();
   registerEsp32DisplayIpc();
+  if (!app.isPackaged) {
+    devInputApi = startDevInputApi({
+      port: DEV_INPUT_API_PORT,
+      sendCommand: (command) => {
+        broadcastToAllWindows("desktop:runtime-bridge-message", {
+          kind: "command",
+          command,
+        });
+      },
+    });
+  }
 
   if (!app.isPackaged) {
     globalShortcut.register("CommandOrControl+Shift+L", () => {
@@ -860,6 +874,7 @@ app.on("before-quit", (event) => {
   menuManager?.dispose();
   spoutSender?.stop();
   void shutdownEsp32DisplayBridge();
+  void devInputApi?.close();
 });
 
 app.on("window-all-closed", () => {
