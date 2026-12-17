@@ -5,6 +5,7 @@ import json
 import math
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -21,7 +22,6 @@ from .text_stream import (
     TextChatStreamOutputTooLarge,
     TextChatStreamUnavailable,
     read_text_chat_stream,
-    supports_text_chat_stream,
 )
 
 CURVE_FAMILIES = {
@@ -47,6 +47,7 @@ async def _request_curve_text(
     prompt: str,
     system_prompt: str,
     turn_id: str,
+    capability_probe: Callable[[Any], bool],
 ) -> tuple[str, str]:
     def _on_first_chunk() -> None:
         logger.info(
@@ -62,6 +63,7 @@ async def _request_curve_text(
             prompt=prompt,
             system_prompt=system_prompt,
             on_first_chunk=_on_first_chunk,
+            capability_probe=capability_probe,
         ),
         "stream",
     )
@@ -86,6 +88,8 @@ class PerformanceCurveRuntimeContext(Protocol):
     enable_performance_curve: bool
     selected_performance_curve_provider: Any
     motion_lab_recorder: Any
+
+    def supports_text_chat_stream(self, provider: Any) -> bool: ...
 
 
 class PerformanceCurveRuntime:
@@ -122,7 +126,8 @@ class PerformanceCurveRuntime:
         if key in self._requested_keys:
             return False
         provider = getattr(self.runtime_state, "selected_performance_curve_provider", None)
-        if provider is not None and not supports_text_chat_stream(provider):
+        supports_stream = self.runtime_state.supports_text_chat_stream
+        if provider is not None and not supports_stream(provider):
             # A legacy final-only provider cannot serve this stream-only
             # feature. Treat the request as handled, but do not retain an
             # ownership record that could block the next segment.
@@ -256,7 +261,7 @@ class PerformanceCurveRuntime:
                 "DIAG latency.performance_curve_provider_request_started "
                 "turn_id=%s transport=%s timestamp_epoch_ms=%s",
                 request.turn_id,
-                "stream" if supports_text_chat_stream(provider) else "unsupported",
+                "stream" if supports_stream(provider) else "unsupported",
                 time.time_ns() // 1_000_000,
             )
             completion_text, transport = await asyncio.wait_for(
@@ -265,6 +270,7 @@ class PerformanceCurveRuntime:
                     prompt=prompt,
                     system_prompt=PERFORMANCE_CURVE_SYSTEM_PROMPT,
                     turn_id=request.turn_id,
+                    capability_probe=supports_stream,
                 ),
                 timeout=self._request_timeout_seconds,
             )

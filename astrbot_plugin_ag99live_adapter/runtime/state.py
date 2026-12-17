@@ -196,6 +196,11 @@ class RuntimeState:
         self._motion_tuning_store.load()
         self.last_sent_model_signature: str | None = None
 
+    def supports_text_chat_stream(self, provider: Any) -> bool:
+        if self.provider_registry is None:
+            return False
+        return self.provider_registry.supports_text_chat_stream(provider)
+
     def _build_motion_lab_recorder(self) -> MotionLabRecorder | None:
         if self.state_dir is None:
             return None

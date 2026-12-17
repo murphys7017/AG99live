@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from astrbot.api.platform import MessageType
 from astrbot.api.provider import Provider, STTProvider
 from astrbot.core.platform.message_session import MessageSession
+from astrbot.core.provider import supports_text_chat_stream
 
 
 class AstrBotProviderRegistry:
@@ -17,6 +20,9 @@ class AstrBotProviderRegistry:
             return None
         provider = self._context.get_provider_by_id(provider_id)
         return provider if isinstance(provider, Provider) else None
+
+    def supports_text_chat_stream(self, provider: Any) -> bool:
+        return bool(supports_text_chat_stream(provider))
 
     def get_stt_provider(
         self, *, platform_id: str, client_uid: str, provider_id: str = ""

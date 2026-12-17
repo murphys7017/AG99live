@@ -459,6 +459,7 @@ class PreActionRuntime:
                     on_complete_json=accept,
                     stop_after_complete_json=True,
                     request_options={"max_tokens": 128},
+                    capability_probe=self.state.supports_text_chat_stream,
                 )
         except asyncio.CancelledError:
             raise

@@ -5,7 +5,7 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from time import monotonic, perf_counter, time_ns
 from typing import Any
@@ -35,7 +35,6 @@ from ...motion.text_stream import (
     TextChatStreamOutputTooLarge,
     TextChatStreamUnavailable,
     read_text_chat_stream,
-    supports_text_chat_stream,
 )
 from .prompt_builder import (
     _build_motion_capability_prompt_payload,
@@ -101,6 +100,7 @@ def resolve_stream_motion_budget_seconds(runtime_state: Any, *, event: Any = Non
 async def _request_motion_provider_text(
     provider: Any,
     *,
+    capability_probe: Callable[[Any], bool],
     prompt: str,
     system_prompt: str,
     contexts: list[dict[str, str]] | tuple[dict[str, str], ...] | None,
@@ -140,6 +140,7 @@ async def _request_motion_provider_text(
             on_first_chunk=_on_first_chunk,
             on_complete_json=on_complete_json,
             decode_next_record=ExpressionPrefixDecoder(),
+            capability_probe=capability_probe,
         )
         status = "completed"
         return text, "stream"
@@ -1026,9 +1027,8 @@ async def generate_independent_motion(
                     runtime_payload,
                 ),
             )
-        expected_transport = (
-            "stream" if supports_text_chat_stream(provider) else "unsupported"
-        )
+        supports_stream = bundle.runtime_state.supports_text_chat_stream
+        expected_transport = "stream" if supports_stream(provider) else "unsupported"
         sample_input_context = {
             "user_text": current_user_text,
             "recent_context": contexts,
@@ -1160,6 +1160,7 @@ async def generate_independent_motion(
         provider_started = perf_counter()
         provider_request = _request_motion_provider_text(
             provider,
+            capability_probe=supports_stream,
             prompt=prompt,
             system_prompt=system_prompt,
             contexts=contexts or None,

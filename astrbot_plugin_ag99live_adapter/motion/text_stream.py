@@ -20,13 +20,7 @@ MAX_TEXT_CHAT_STREAM_CHARS = 16_000
 
 def supports_text_chat_stream(provider: Any) -> bool:
     stream = getattr(provider, "text_chat_stream", None)
-    if not callable(stream):
-        return False
-    try:
-        from astrbot.core.provider import supports_text_chat_stream as supports
-    except (ImportError, AttributeError):
-        return True
-    return bool(supports(provider))
+    return callable(stream)
 
 
 def _consume_close_error(task: asyncio.Task[Any]) -> None:
@@ -69,6 +63,7 @@ async def read_text_chat_stream(
     decode_next_record: Callable[[str], dict[str, Any] | None] | None = None,
     stop_after_complete_json: bool = False,
     request_options: dict[str, Any] | None = None,
+    capability_probe: Callable[[Any], bool] | None = None,
 ) -> str:
     """Collect a Provider chat stream without a non-streaming fallback.
 
@@ -80,7 +75,8 @@ async def read_text_chat_stream(
     can pass request-local Provider options without mutating its configuration.
     """
 
-    if not supports_text_chat_stream(provider):
+    supports = capability_probe or supports_text_chat_stream
+    if not supports(provider):
         raise TextChatStreamUnavailable("text_chat_stream_unsupported")
 
     iterator = None

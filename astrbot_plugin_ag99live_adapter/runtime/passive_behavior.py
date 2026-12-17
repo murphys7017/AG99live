@@ -145,6 +145,13 @@ class PassiveBehaviorRuntime:
             self._suppressed_invalid_outputs = 0
         if provider_identity == self._unsupported_provider_identity:
             return
+        if not self.runtime_state.supports_text_chat_stream(provider):
+            self._unsupported_provider_identity = provider_identity
+            logger.error(
+                "NeuroBrain passive behavior provider does not implement text_chat_stream: provider=%s",
+                provider_id or "<unknown>",
+            )
+            return
         if now < self._retry_not_before:
             return
         self._last_request_at = now
