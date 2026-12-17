@@ -21,7 +21,7 @@
 | 项目 | 状态 | 依据/限制 |
 |---|---|---|
 | 阶段 1：静态依赖与 owner 盘点 | 基本完成 | 本文已有宿主依赖清单和 Turn/Segment owner 表；真实取消、断连和多实例行为仍需运行核验 |
-| 阶段 2：宿主依赖收口 | 已完成公开 API、媒体/配置路径、文本流能力及可选 Memory 预热的源码收口；pre-action Persona 投影仍待处理 | `560fd92d` 使用公开 `MessageType` 并移除重复 TTS 类型检查；`d0961812` 改用 `StarTools.get_data_dir()`；`d633c41c` 将媒体临时路径移到 AstrBot adapter；`cdbb7610` 将文本流能力判断移到 ProviderRegistry；`21f15154` 从 AstrBot adapter 注入配置目录；本轮将 Memory API 调用移到 AstrBot adapter |
+| 阶段 2：宿主依赖收口 | 已完成公开 API、媒体/配置路径、文本流能力、Memory 预热及 pre-action Persona 投影的源码收口 | `560fd92d` 使用公开 `MessageType` 并移除重复 TTS 类型检查；`d0961812` 改用 `StarTools.get_data_dir()`；`d633c41c` 将媒体临时路径移到 AstrBot adapter；`cdbb7610` 将文本流能力判断移到 ProviderRegistry；`21f15154` 从 AstrBot adapter 注入配置目录；`5abd05c6` 将 Memory API 调用移到 AstrBot adapter；本轮将 Persona 解析与 Prompt 投影移到 AstrBot adapter |
 | Turn 生命周期单一 owner | 源码改造完成，运行验收未完成 | `70fdf15e` 删除 `TurnCoordinator` 未挂接 Orchestrator 时的本地生命周期和协议备用实现；生产入口要求 `InteractionOrchestrator` |
 | 阶段 3：Provider 上下文去宿主化 | 未开始 | Motion 请求仍可从 Provider context 读取完整 AstrBot event |
 | 阶段 4：Turn/Segment 协作核验 | 静态 owner 已列出，真实链路待核验 | 不因状态字段或名称相似合并不同事实 |
@@ -250,7 +250,7 @@ AG99 commit / AstrBot commit / 插件部署版本 / 桌面版本：
 2. **运行时配置目录**：源码依赖已收口。AstrBot adapter 在插件初始化时解析配置目录并注入 `plugin_runtime`；模块不再导入 Core 或在 import 时解析默认目录。宿主注入的 `config_path` 仍优先，原默认文件名和目录不变；未提供任何路径时写入会明确失败，不会写到猜测位置。剩余验收：重载后检查配置加载、控制页/桌面设置写入及重启后的读取。
 3. **文本流 capability probe**：源码依赖已收口。`ProviderRegistry` 通过 AstrBot adapter 调用 Core 的“是否覆写基类流式方法”检查；Motion、性能曲线、预动作和被动行为统一使用该能力。静态调用链保留流式、不支持和诊断路径；实际 Provider 行为待用户运行确认。
 4. **可选 memory/input preparation**：源码边界已收口。`services/input_preparation.py` 仅负责 capture 期间的有界任务、取消和诊断；`adapters/astrbot/memory_preparation.py` 持有 AstrBot Memory API。API 缺失返回 `unsupported`，Memory 未启用返回 `disabled`，预热失败仍不会影响正式对话。剩余验收：在 AG99 中确认 PTT/VAD 开始、结束、取消及 Memory 开关的诊断行为。
-5. **pre-action persona 解析**：追踪 `runtime/pre_action.py` 到 Persona resolver、Prompt builder、动作请求和用户打断。只把动作请求真实使用的文本/身份/能力投影给中立层；AG99 专属 Persona 能力缺失时遵循明确降级行为。
+5. **pre-action persona 解析**：源码边界已收口。`runtime/pre_action.py` 只接收投影后的角色核心文本；AstrBot event、Persona resolver 和 Prompt builder 留在 `adapters/astrbot/pre_action_persona.py`。未进入动作请求的 `persona_id`、`umo` 投影已删除。剩余验收：用户运行预动作成功、Persona 缺失、自定义角色核心覆盖及取消场景。
 6. **`MessageSession`**：当前维护分支尚未公开该类型，即使官方 checkout 有导出也先保留内部导入。等上游更新进入维护分支后，单独迁移 `platform_adapter`、`provider_registry`、`history_service` 的调用并验证会话提交和历史读取。
 
 阶段 2 明确保留的边界：
@@ -361,8 +361,8 @@ git diff --check
 
 ## 下一步
 
-临时媒体、运行时配置目录、文本流能力检查和可选 Memory 预热的宿主依赖已收口到 AstrBot adapter/ProviderRegistry 边界；媒体路径、配置文件位置、流式支持语义与正式对话输入保持原约定。相关运行行为仍待用户重载后验证。4 项环境配方测试和断连 stub 测试的修正由用户处理，不作为本轮架构改造的前置任务。
+临时媒体、运行时配置目录、文本流能力检查、可选 Memory 预热和 pre-action Persona 投影的宿主依赖已收口到 AstrBot adapter/ProviderRegistry 边界；媒体路径、配置文件位置、流式支持语义与正式对话输入保持原约定。相关运行行为仍待用户重载后验证。4 项环境配方测试和断连 stub 测试的修正由用户处理，不作为本轮架构改造的前置任务。
 
-下一项架构工作是 pre-action Persona 投影：追踪 `runtime/pre_action.py` 的 Persona 解析、Prompt 投影、动作请求和取消链，确认哪些字段供中立层实际使用，再决定最窄的宿主能力接口。之后处理 Provider Motion event 去宿主化；组合根 factory 继续按条件触发。
+下一项架构工作是 Provider Motion event 去宿主化：从 `AstrBotCapabilityBinding.generate_motion()` 沿真实调用链列出 `event` 的每个读取点和对应字段 owner，定义只包含动作领域实际需要数据的不可变请求对象；不再把完整 event 放入 `MotionRequest.context`。组合根 factory 继续按条件触发。
 
-阶段 2 相关提交包括：`560fd92d` 使用公开 `MessageType` 并移除重复 TTS 类型检查；`70fdf15e` 删除 TurnCoordinator 的备用生命周期实现；`d0961812` 使用 `StarTools.get_data_dir()`；`d633c41c` 收口媒体临时路径；`cdbb7610` 收口文本流能力 probe；`21f15154` 注入配置目录并更新本路线状态。当前 Memory 预热收口已完成源码修改，待本次提交。当前维护分支尚未公开 `MessageSession`，因此暂留内部导入；异步 TTS getter 尚未进入当前分支，未来随上游更新再单独评估。`InteractionExpressionError` 继续作为 AG99 Core 调用契约保留。部署同步不能记作运行验收。
+阶段 2 相关提交包括：`560fd92d` 使用公开 `MessageType` 并移除重复 TTS 类型检查；`70fdf15e` 删除 TurnCoordinator 的备用生命周期实现；`d0961812` 使用 `StarTools.get_data_dir()`；`d633c41c` 收口媒体临时路径；`cdbb7610` 收口文本流能力 probe；`21f15154` 注入配置目录；`5abd05c6` 收口 Memory 预热。本次完成 pre-action Persona 投影源码改造，待提交。当前维护分支尚未公开 `MessageSession`，因此暂留内部导入；异步 TTS getter 尚未进入当前分支，未来随上游更新再单独评估。`InteractionExpressionError` 继续作为 AG99 Core 调用契约保留。部署同步不能记作运行验收。

@@ -74,6 +74,7 @@ from .adapters.astrbot.provider_bridge import (
 )
 from .adapters.astrbot.capabilities import AstrBotCapabilityBinding
 from .adapters.astrbot.memory_preparation import prepare_memory_cache
+from .adapters.astrbot.pre_action_persona import resolve_pre_action_persona_prompt
 from .adapters.astrbot.provider_registry import AstrBotProviderRegistry
 from .adapters.astrbot.composition import (
     AstrBotProviderBinding,
@@ -318,6 +319,12 @@ class OLVPetPlatformAdapter(Platform):
             send_json=self.transport.send_json,
             output_port=self.avatar_output_port,
             build_platform_event=self._build_platform_event,
+            resolve_pre_action_persona_prompt=lambda: resolve_pre_action_persona_prompt(
+                plugin_context=self._plugin_context,
+                build_event=lambda: self._build_platform_event(
+                    self.message_factory.build_message_object(text="", raw_message={})
+                ),
+            ),
             commit_event=self.commit_event,
             create_vad_engine=lambda: create_stream_vad_engine(
                 engine_type="silero_vad",

@@ -110,6 +110,7 @@ class TurnCoordinator:
         send_json: Callable[[dict[str, Any]], Awaitable[bool]],
         output_port: AvatarOutputPort | None = None,
         build_platform_event: Callable[[Any], Any],
+        resolve_pre_action_persona_prompt: Callable[[], Awaitable[str]],
         commit_event: Callable[[Any], None],
         create_vad_engine: Callable[[], Any],
         input_preparation=None,
@@ -137,9 +138,7 @@ class TurnCoordinator:
         self.pre_action = PreActionRuntime(
             runtime_state=self.runtime_state,
             send_json=self._send_json,
-            build_event=lambda: self._build_platform_event(
-                self._build_message_object(text="", raw_message={})
-            ),
+            resolve_persona_prompt=resolve_pre_action_persona_prompt,
         )
         self._passive_behavior_interrupt_handler: (
             Callable[[], Awaitable[None]] | None
