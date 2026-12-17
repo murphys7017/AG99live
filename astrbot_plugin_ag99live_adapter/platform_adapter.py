@@ -29,7 +29,6 @@ from .services.frontend_system_service import FrontendSystemCommandHandler
 from .services.history_service import ConversationHistoryBridge
 from .services.media_service import MediaService
 from .services.message_factory import MessageFactory
-from .services.input_preparation import InputPreparation
 from .transport.static_routes import build_static_routes
 from .runtime.plugin_runtime import (
     ADAPTER_PLATFORM_NAME,
@@ -73,7 +72,6 @@ from .adapters.astrbot.provider_bridge import (
     ProviderBridgeCallbacks,
 )
 from .adapters.astrbot.capabilities import AstrBotCapabilityBinding
-from .adapters.astrbot.memory_preparation import prepare_memory_cache
 from .adapters.astrbot.pre_action_persona import resolve_pre_action_persona_prompt
 from .adapters.astrbot.provider_registry import AstrBotProviderRegistry
 from .adapters.astrbot.composition import (
@@ -296,15 +294,6 @@ class OLVPetPlatformAdapter(Platform):
             send_json=self.transport.send_json,
         )
         self.turn_coordinator = TurnCoordinator(
-            input_preparation=InputPreparation(
-                prepare_memory_cache=lambda event: prepare_memory_cache(
-                    plugin_context=self._plugin_context,
-                    event=event,
-                ),
-                build_event=lambda: self._build_platform_event(
-                    self.message_factory.build_message_object(text="", raw_message={})
-                ),
-            ),
             session_state=self.session_state,
             turn_identity_map=self.turn_identity_map,
             runtime_state=self.runtime_state,
