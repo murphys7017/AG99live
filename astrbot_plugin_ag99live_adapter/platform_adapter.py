@@ -73,6 +73,7 @@ from .adapters.astrbot.provider_bridge import (
     ProviderBridgeCallbacks,
 )
 from .adapters.astrbot.capabilities import AstrBotCapabilityBinding
+from .adapters.astrbot.memory_preparation import prepare_memory_cache
 from .adapters.astrbot.provider_registry import AstrBotProviderRegistry
 from .adapters.astrbot.composition import (
     AstrBotProviderBinding,
@@ -295,7 +296,10 @@ class OLVPetPlatformAdapter(Platform):
         )
         self.turn_coordinator = TurnCoordinator(
             input_preparation=InputPreparation(
-                plugin_context=self._plugin_context,
+                prepare_memory_cache=lambda event: prepare_memory_cache(
+                    plugin_context=self._plugin_context,
+                    event=event,
+                ),
                 build_event=lambda: self._build_platform_event(
                     self.message_factory.build_message_object(text="", raw_message={})
                 ),
