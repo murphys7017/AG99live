@@ -12,8 +12,8 @@ from uuid import uuid4
 from astrbot.api import logger
 from astrbot.api.platform import AstrBotMessage, Platform, PlatformMetadata
 from astrbot.api.platform import register_platform_adapter
+from astrbot.api.star import StarTools
 from astrbot.core.platform.astr_message_event import MessageSesion
-from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 
 from .services.audio_runtime import create_vad_engine as create_stream_vad_engine
 from .runtime.chat_buffer import ChatBuffer
@@ -81,7 +81,7 @@ from .providers.contracts import ConversationInput
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 LIVE2DS_DIR = PLUGIN_DIR / "live2ds"
-PLUGIN_DATA_DIR = Path(get_astrbot_plugin_data_path()) / PLUGIN_DIR.name
+PLUGIN_DATA_DIR = StarTools.get_data_dir(PLUGIN_DIR.name)
 RUNTIME_CACHE_DIR = PLUGIN_DATA_DIR / "cache"
 PUBLIC_CACHE_DIR = PLUGIN_DATA_DIR / "public_cache"
 AUDIO_CACHE_DIR = PUBLIC_CACHE_DIR / "audio"

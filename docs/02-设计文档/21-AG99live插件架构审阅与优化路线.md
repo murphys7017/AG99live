@@ -70,7 +70,7 @@ Use Cases / Turn and Segment Coordination
 | `TTSProvider` | 当前从 `astrbot.core.provider.provider` 导入，未由 `astrbot.api.provider` 导出 | 仍依赖内部类型；需核对 Context 公开 TTS 获取 API 是否足以删除 `isinstance` 绑定 |
 | `register_persona_effect`、interaction result contributor、Prompt extension、reply-ready consumer 和 Persona segment hooks | 官方 checkout 中没有 AG99 使用的 `astrbot.core.interaction` API/类型 | `core_compatibility.py` 将增强能力判为不可用，注册入口返回失败并关闭 AG99live Persona Motion 等增强交互 |
 | `astrbot.core.memory.*` | 官方 checkout 中没有该目录 | `services/input_preparation.py` 将其按可选能力导入；预热/准备路径不可用，不等同于主要对话路径失效 |
-| `get_astrbot_*_path` | 当前 checkout 实际提供内部模块 `astrbot_path.py`；官方 AGENTS 提到的 `path_utils` 模块在该 checkout 中不存在 | 功能可能存在，但路径 API 仍属内部模块耦合；应先核对实际公开的插件数据目录 API，不照搬 AGENTS 中未落地的模块路径 |
+| `get_astrbot_*_path` | 当前和官方 checkout 均提供公开 `StarTools.get_data_dir(plugin_name)`；当前的 `astrbot.api.util` 尚未导出路径 helper | 插件专属数据目录可走 StarTools 公共 API；通用 AstrBot 临时目录仍依赖内部 helper | 插件数据目录已切到 `StarTools.get_data_dir`；临时媒体目录另行评估，不把数据与临时文件混用 |
 | `plugin_admission`、运行时 Observation sensor、AG99 专用 body reaction | AG99 扩展未出现在官方源码中 | 属于 AG99 专属能力；要么作为可选扩展降级，要么向官方提出通用公共接口 |
 
 静态调用链 `main.py -> middleware.register_ag99live_interaction_contributors()` 在当前官方缺少完整 interaction contract 时会提前返回；body reaction dispatcher 在该分支不会被导入。由此不能断言“缺少 `astrbot.core.interaction` 就必然导致插件 import 失败”。正确结论是增强交互能力被禁用；实际插件能否加载仍需在官方 checkout 运行验收。
@@ -152,8 +152,8 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 | 模块 | 依赖 API/用途 | 当前性质与影响 | 收口方向 |
 |---|---|---|---|
 | `core_compatibility.py` | `astrbot.core.interaction`、`astrbot.core.prompt` 能力探测 | AG99 增强交互的可选宿主扩展；缺失时关闭增强交互 | 保留显式 capability boundary；避免业务层直接导入这些类型 |
-| `platform_adapter.py` | 内部 `MessageSesion` 类型、`astrbot_path` 插件数据路径 | 平台宿主边界；session 类型在官方公开 API 中有导出，路径函数仍是内部 API | session 改用公开导出；核实插件数据目录的正式接口 |
-| `platform_event.py` | `InteractionExpressionError` | AG99 persona 表达式解析异常，不是官方通用事件 API | 将自有表达式异常放回插件领域模块，避免宿主类型承载插件错误 |
+| `platform_adapter.py` | 内部 `MessageSesion` 类型、插件数据路径 | 平台宿主边界；当前分支尚未公开 session 类型；插件数据路径已改用 `StarTools.get_data_dir` | 等维护分支公开等价 session API 后迁移；继续盘点其他内部宿主依赖 |
+| `platform_event.py` | `InteractionExpressionError` | 阅读评论回调的跨边界异常契约；AG99 Core 按此类型分类播放失败 | 暂留在宿主边界；更换类型需要同步调整 AG99 Core 调用方 |
 | `adapters/astrbot/admission.py` | `astrbot.core.plugin_admission` | 可选宿主接纳/准入扩展；缺失时不提供该扩展能力 | 保持在 AstrBot adapter，明确无该能力时的行为 |
 | `adapters/astrbot/provider_registry.py` | 内部 `MessageSession`；`MessageType` 使用公开 API | 宿主的 TTS 获取方法本身校验并返回 TTS 类型；Adapter 的重复 `isinstance` 已移除。官方同步 getter 已标记待迁移，当前分支尚未提供异步 getter | `MessageSession` 等上游公开导出后再迁移；吸收异步 TTS getter 后再调整调用接口 |
 | `middleware/body_reaction_dispatcher.py` | `astrbot.core.interaction.reply_ready` | 依赖 AG99 专属 reply-ready 生命周期 | 将宿主回调接线集中在 adapter；增强能力缺失时明确关闭 |
@@ -247,4 +247,4 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 
 ## 下一步
 
-`MessageType` 已在 AG99Live 的 `provider_registry.py` 和 `history_service.py` 改为从 `astrbot.api.platform` 导入；当前 AstrBot 分支与官方 checkout 都导出该类型。官方 checkout 也公开导出了 `MessageSession`，但当前分支尚未导出，因此该类型暂留在宿主 adapter 的内部导入。TTS getter 自身会校验返回类型，Adapter 的重复 `isinstance` 已移除；官方同步 getter 已标记待迁移，但当前分支尚无异步 getter。待吸收 `MessageSession` 和异步 TTS API 后，再迁移对应调用。所有改动以当前 AstrBot 分支为主验收环境；官方 checkout 用于持续吸收更新时的兼容性对照。
+插件数据目录已从 `astrbot.core.utils.astrbot_path.get_astrbot_plugin_data_path()` 切换到公开 `StarTools.get_data_dir(plugin_name)`；当前 checkout 与官方 checkout 均有该 API，且数据目录命名保持不变。`MessageType` 已改为公开导入；`MessageSession` 在当前分支尚未公开，仍需使用内部导入。TTS getter 的重复类型检查已移除；当前分支尚无官方 checkout 提供的异步 TTS getter。`InteractionExpressionError` 暂保留为宿主扩展契约，因为 AG99 Core 依赖该类型识别阅读评论播放失败。所有改动以当前 AstrBot 分支为主验收环境；官方 checkout 用于持续吸收更新时的兼容性对照。
