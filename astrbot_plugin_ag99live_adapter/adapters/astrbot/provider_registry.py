@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+from astrbot.api.platform import MessageType
 from astrbot.api.provider import Provider, STTProvider
-from astrbot.core.provider.provider import TTSProvider
 from astrbot.core.platform.message_session import MessageSession
-from astrbot.core.platform.message_type import MessageType
 
 
 class AstrBotProviderRegistry:
@@ -41,8 +40,7 @@ class AstrBotProviderRegistry:
     def get_tts_provider(self, *, umo: str):
         if self._context is None:
             return None
-        provider = self._context.get_using_tts_provider(umo=umo or None)
-        return provider if isinstance(provider, TTSProvider) else None
+        return self._context.get_using_tts_provider(umo=umo or None)
 
 
 __all__ = ["AstrBotProviderRegistry"]

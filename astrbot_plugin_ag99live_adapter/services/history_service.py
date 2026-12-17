@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from astrbot.api import logger
+from astrbot.api.platform import MessageType
 from astrbot.core.platform.message_session import MessageSession
-from astrbot.core.platform.message_type import MessageType
 from ..motion.output_sanitizer import sanitize_assistant_output_text
 
 
