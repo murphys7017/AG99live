@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 
 from astrbot.api import logger
 
 from ...providers.contracts import (
     AudioArtifact,
-    MotionEventKind,
-    MotionLifecycleEvent,
-    MotionOrigin,
     TtsEventKind,
     TtsLifecycleEvent,
 )
@@ -109,51 +105,6 @@ class AstrBotLifecycleBridge:
                 request_id,
                 exc_info=True,
             )
-
-    @staticmethod
-    async def publish_motion_state(
-        event: Any,
-        *,
-        request_id: str,
-        turn_id: str | None,
-        message_id: str | None,
-        payload: Mapping[str, Any] | None,
-        reason: str | None,
-        origin: str = "turn",
-    ) -> None:
-        publish_event = _provider_publisher(event, "motion")
-        if publish_event is None:
-            return
-        normalized_request_id = str(request_id or "").strip()
-        if not normalized_request_id:
-            return
-        normalized_origin = (
-            MotionOrigin.PASSIVE
-            if str(origin or "").strip() == MotionOrigin.PASSIVE.value
-            else MotionOrigin.TURN
-        )
-        lifecycle_event = MotionLifecycleEvent(
-            request_id=normalized_request_id,
-            kind=(
-                MotionEventKind.READY
-                if isinstance(payload, Mapping)
-                else MotionEventKind.FAILED
-            ),
-            origin=normalized_origin,
-            turn_id=str(turn_id or "").strip() or None,
-            message_id=str(message_id or "").strip() or None,
-            payload=dict(payload) if isinstance(payload, Mapping) else None,
-            reason=str(reason or "").strip() or None,
-        )
-        try:
-            await publish_event(lifecycle_event)
-        except Exception:  # noqa: BLE001 - observation cannot stop motion.
-            logger.debug(
-                "WIRING motion_provider_event_publish_failed request_id=%s",
-                normalized_request_id,
-                exc_info=True,
-            )
-
 
 def _provider_publisher(event: Any, capability: str):
     adapter = getattr(event, "adapter", None)

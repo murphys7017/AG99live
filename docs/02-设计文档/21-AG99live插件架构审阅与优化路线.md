@@ -23,7 +23,7 @@
 | 阶段 1：静态依赖与 owner 盘点 | 基本完成 | 本文已有宿主依赖清单和 Turn/Segment owner 表；真实取消、断连和多实例行为仍需运行核验 |
 | 阶段 2：宿主依赖收口 | 已完成公开 API、媒体/配置路径、文本流能力和 pre-action Persona 投影收口；Memory 预热已移除 | `560fd92d` 使用公开 `MessageType` 并移除重复 TTS 类型检查；`d0961812` 改用 `StarTools.get_data_dir()`；`d633c41c` 将媒体临时路径移到 AstrBot adapter；`cdbb7610` 将文本流能力判断移到 ProviderRegistry；`21f15154` 从 AstrBot adapter 注入配置目录；`5abd05c6` 曾加入 Memory 预热，现按宿主职责边界移除；本轮将 Persona 解析与 Prompt 投影移到 AstrBot adapter |
 | Turn 生命周期单一 owner | 源码改造完成，运行验收未完成 | `70fdf15e` 删除 `TurnCoordinator` 未挂接 Orchestrator 时的本地生命周期和协议备用实现；生产入口要求 `InteractionOrchestrator` |
-| 阶段 3：Provider 上下文去宿主化 | 未开始 | Motion 请求仍可从 Provider context 读取完整 AstrBot event |
+| 旧 Motion Provider 通道清理 | 源码已移除 | 旧通道没有生产调用方；实际 Persona/独立/被动动作生成及 Turn 动作任务取消继续由 AG99live 动作域持有 |
 | 阶段 4：Turn/Segment 协作核验 | 静态 owner 已列出，真实链路待核验 | 不因状态字段或名称相似合并不同事实 |
 | 阶段 5：组合根 factory | 暂缓，条件性工作 | 只有真实测试隔离、重复装配或生命周期问题能证明收益时才启动 |
 | 运行验收 | 待用户执行 | 已提交改动经 post-commit 钩子部署；部署不等于 AstrBot 已重载或运行通过 |
@@ -122,13 +122,11 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 
 应把这两个模式作为明确产品契约和 CI 目标，而不是在 UI 或发布描述中笼统称为“兼容”。向上游提交宿主改动时，优先提出可服务多插件的一般 API，不要求官方接纳 AG99 特有产品决策。
 
-### A3. 中立 Provider 请求仍能夹带宿主 event
+### A3. 旧 Motion Provider 通道越过当前动作边界
 
-**风险：高。** 中立协调器的独立性受到隐式宿主上下文影响。
+**状态：源码已清理。** Provider 迁移阶段曾加入 `MotionRequest.context`、`AstrBotCapabilityBinding.generate_motion()` 和 Orchestrator Motion Provider 端口，但实际 Persona 动作生成始终由 `main.py`/`interaction_motion` 调用；旧端口没有生产生成调用方。其生命周期事件只写入调试日志和无生产读取者的 Turn 快照。
 
-`providers/contracts.py` 的 `metadata/context` 接受 `Mapping[str, Any]`。`adapters/astrbot/capabilities.py` 的 `generate_motion()` 从 request context 读取 `event`，之后调用 `independent.py` 中依赖 AstrBot event/runtime bundle 的动作路径。端口签名中立，但部分真实语义仍由宿主对象承载。
-
-建议按能力显式传递动作所需的准备上下文、身份、取消控制及诊断关联。AstrBot adapter 负责从 event 构造该 DTO；Orchestrator/Provider contract 不携带完整 event。先做静态调用链和字段 owner 清单，不先创建新的宽泛 Context wrapper。
+已移除旧 Motion Provider 请求/结果/事件契约、AstrBot 生成与取消回调、Orchestrator 订阅和 Motion 快照字段，以及对应生命周期发布桥。当前动作生成、结构化输出、被动行为和 Turn 任务取消仍保留在 AG99live 的动作运行时中。未来若出现独立运行时复用需求，再按实际调用者设计窄接口，不预留空通道。
 
 ### A4. Turn/Segment 协调事实横跨多个组件
 
@@ -152,7 +150,7 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 
 **风险：中高。** 请求级取消接口与实际 Turn/event 取消不是同一条机制。
 
-`AstrBotCapabilityBinding.cancel_tts()` 和 `cancel_motion()` 当前仅记录诊断日志；实际停止通过其他 Turn/event 路径发生。该实现未必错误，但接口名称容易让读者以为两个能力支持 request-level cancellation。
+`AstrBotCapabilityBinding.cancel_tts()` 当前仅记录诊断日志；实际 TTS 停止通过 Turn/event 路径发生。旧 `cancel_motion()` 回调已随无人调用的 Motion Provider 通道移除。现行动作任务取消仍由 Orchestrator 到 TurnCoordinator 的 `active_event_motion_cancel` 注入路径处理，不等同于 Provider request-level cancellation。
 
 建议明确区分请求取消与 Turn 级取消，之后在真实 AG99 和官方模式核对 TTS/Motion/STT 的中断、插件或 Platform terminate、断连和迟到回调；确认哪个 owner 终止请求、哪个 owner只接收取消通知。
 
@@ -260,17 +258,13 @@ AG99 commit / AstrBot commit / 插件部署版本 / 桌面版本：
 
 **单项完成标准：** 调用方只依赖新边界；数据和异常语义保持不变；旧实现没有活跃调用方后删除；针对实际边界运行最小检查；无法在当前宿主满足契约时，停止并记录所需上游 API，不继续扩大改造。
 
-### 阶段 3：Provider 请求去除完整宿主 event
+### 阶段 3：移除无生产调用方的 Motion Provider 通道
 
-当前 `AstrBotCapabilityBinding.generate_motion()` 从 request context 取回完整 `event`，再把它传入 `independent.py` 的动作生成路径。这是本阶段唯一首要目标。
+**源码处理完成，运行验收待用户执行。** 本阶段确认旧 Motion Provider 生成接口没有生产调用者，生命周期事件也没有生产消费者，因此删除整条旧通道，不再为它设计 DTO 或保留兼容包装。具体包括中立 Motion 请求/结果/生命周期类型、AstrBot Provider bridge 与 capability 回调、Orchestrator Motion 端口/事件快照，以及 `main.py` 中只向该通道发布事件的接线。
 
-1. 从 `generate_motion()` 沿调用链追到所有读取 `event` 的位置，列出实际读取字段及调用原因，包括 Persona prompt、身份、deadline、取消信号和日志关联；不得根据猜测设计 DTO。
-2. 区分字段 owner：宿主 event 只由 AstrBot adapter 持有；中立 Motion 请求只包含领域真正需要的数据；取消 token/deadline 等控制字段使用明确类型。
-3. 定义最窄不可变 DTO，把 event 转换放在 adapter 边界。禁止新建承载任意对象的 `MotionContext`、`Mapping[str, Any]` 或另一份完整 event 快照。
-4. 更新 Provider contract、AstrBot binding 和调用端，确保请求身份、错误、超时和取消行为不变；确认迟到结果仍按 Orchestrator 当前 Turn/Segment owner 丢弃。
-5. 运行针对 Motion 请求的最小测试、静态检查，并在 AG99 实际验证一次 Motion 成功、失败/超时或打断的收口。
+动作领域仍由 AG99live 当前 Persona/独立动作/被动行为路径负责；Turn 拥有的动作后台任务仍由 Turn/event 清理路径取消。现有结构化 Motion 输出和桌面播放事实不变。此项不代表 Motion 子系统或 Motion 生成 Provider 被移除。
 
-**完成标准：** 中立 Provider 请求中没有完整宿主 event 或能反向取得该 event 的容器；Motion 的输入字段及其来源可逐项解释；取消和迟到结果仍正确；真实运行证据已记录。没有真实运行条件则标记未完成。
+**完成标准：** 生产代码没有旧 Motion Provider/生命周期事件引用；当前动作生成、输出和 Turn 任务取消仍保留；文档不再把旧 Motion Provider 列为待完成目标。真实 AG99 + 桌面验收由用户重载后执行。
 
 ### 阶段 4：以四条真实调用链复核 Turn/Segment
 
@@ -278,10 +272,10 @@ AG99 commit / AstrBot commit / 插件部署版本 / 桌面版本：
 
 1. **普通文本 Turn**：输入消息 → Turn identity/admission → AstrBot event → Provider 文本 → `OutputSegmentCoordinator` 聚合发布 → `InteractionOrchestrator` 唯一终态 → 桌面回执。核对一个输入只得到一份最终段序列和一个终态。
 2. **TTS + Motion Segment**：Persona speech/Provider 结果 → `persona_result_id`、段索引、`message_id` 和 sequence 绑定 → 音频 artifact 与动作关联 → Segment 发布 → 前端播放/动作结束。区分 Provider 完成、合成完成和桌面播放完成。
-3. **用户打断**：确认中断入口、当前 Turn/event、Orchestrator 终态、TTS/Motion/STT 取消通知、待发布输出清理和迟到回调处理。不得由 Adapter 伪造 `playback_finished`。
+3. **用户打断**：确认中断入口、当前 Turn/event、Orchestrator 终态、TTS/STT 取消通知、Turn 所属动作任务清理、待发布输出清理和迟到回调处理。不得由 Adapter 伪造 `playback_finished`。
 4. **断连/重连**：确认 transport disconnect 到 Turn、SpeechIngress、session、identity map、媒体队列、Orchestrator 和重新连接的清理/初始化顺序；断连后旧连接任务不得向新连接发布。
 
-以下三个 owner 继续分开记录，不因字段名称相似而合并：`InteractionOrchestrator` 的生命周期/Provider Segment 快照、`PersonaTurnSessionRegistry` 的 Persona 结果身份、桌面运行时的实际播放 ledger。`OutputSegmentCoordinator` 仍是最终输出段聚合与发布 owner，桌面仍是播放时钟 owner。
+以下三个 owner 继续分开记录，不因字段名称相似而合并：`InteractionOrchestrator` 的 Turn/Segment 状态投影、`PersonaTurnSessionRegistry` 的 Persona 结果身份、桌面运行时的实际播放 ledger。`OutputSegmentCoordinator` 仍是最终输出段聚合与发布 owner，桌面仍是播放时钟 owner。
 
 **完成标准：** 四条链均有当前源码调用路径和至少一条 AG99 真实运行证据；任何发现的重复 owner 通过一个小变更处理并复验。若链路运行正常且无重复写入，则保留现状，不为“统一结构”而重构。
 
@@ -362,6 +356,6 @@ git diff --check
 
 临时媒体、运行时配置目录、文本流能力检查和 pre-action Persona 投影的宿主依赖已收口到 AstrBot adapter/ProviderRegistry 边界；AG99live 不再直接调用 AstrBot Memory API，由 AstrBot 的正式 Prompt collector 管理 Memory；会话历史桥接继续服务桌面历史 UI。媒体路径、配置文件位置、流式支持语义与正式对话输入保持原约定。相关运行行为仍待用户重载后验证。4 项环境配方测试和断连 stub 测试的修正由用户处理，不作为本轮架构改造的前置任务。
 
-下一项架构工作是 Provider Motion event 去宿主化：从 `AstrBotCapabilityBinding.generate_motion()` 沿真实调用链列出 `event` 的每个读取点和对应字段 owner，定义只包含动作领域实际需要数据的不可变请求对象；不再把完整 event 放入 `MotionRequest.context`。组合根 factory 继续按条件触发。
+旧 Motion Provider 通道已按调用链审阅结果移除；下一步回到阶段 4，继续核对普通文本、TTS + Motion Segment、用户打断和断连/重连四条真实链路。动作生成仍在 AG99live Motion 域内，桌面仍负责实际播放与动作执行事实；不要把这次 Provider 清理误读为删除 Motion 功能。
 
 阶段 2 相关提交包括：`560fd92d` 使用公开 `MessageType` 并移除重复 TTS 类型检查；`70fdf15e` 删除 TurnCoordinator 的备用生命周期实现；`d0961812` 使用 `StarTools.get_data_dir()`；`d633c41c` 收口媒体临时路径；`cdbb7610` 收口文本流能力 probe；`21f15154` 注入配置目录；`5abd05c6` 曾加入 Memory 预热，已在本轮按职责边界移除。本次完成 pre-action Persona 投影源码改造，待提交。当前维护分支尚未公开 `MessageSession`，因此暂留内部导入；异步 TTS getter 尚未进入当前分支，未来随上游更新再单独评估。`InteractionExpressionError` 继续作为 AG99 Core 调用契约保留。部署同步不能记作运行验收。

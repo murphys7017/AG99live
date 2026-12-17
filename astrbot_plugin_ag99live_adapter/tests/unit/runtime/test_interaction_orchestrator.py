@@ -6,7 +6,6 @@ import pytest
 
 from astrbot_plugin_ag99live_adapter.adapters.astrbot.provider_bridge import (
     AstrBotConversationProvider,
-    AstrBotMotionProvider,
     AstrBotSttProvider,
     AstrBotTtsProvider,
 )
@@ -14,8 +13,6 @@ from astrbot_plugin_ag99live_adapter.providers.contracts import (
     AudioArtifact,
     ConversationEvent,
     ConversationEventKind,
-    MotionRequest,
-    MotionOrigin,
     SegmentBoundary,
     TtsRequest,
 )
@@ -47,9 +44,6 @@ def test_orchestrator_routes_provider_facts_and_owns_unsubscribe() -> None:
             format="audio/wav",
         )
 
-    async def generate(_request):
-        return {"intent_tags": ["calm"]}
-
     async def cancel(_request_id):
         return None
 
@@ -60,12 +54,10 @@ def test_orchestrator_routes_provider_facts_and_owns_unsubscribe() -> None:
             close=close,
         )
         tts = AstrBotTtsProvider(synthesize=synthesize, cancel=cancel)
-        motion = AstrBotMotionProvider(generate=generate, cancel=cancel)
         _ = AstrBotSttProvider(recognize_audio=recognize)
         orchestrator = InteractionOrchestrator(
             conversation_provider=conversation,
             tts_provider=tts,
-            motion_provider=motion,
             event_sink=routed.append,
         )
         orchestrator.start()
@@ -80,15 +72,6 @@ def test_orchestrator_routes_provider_facts_and_owns_unsubscribe() -> None:
         await tts.synthesize(
             TtsRequest(
                 request_id="tts-1",
-                turn_id="turn-1",
-                message_id="message-1",
-                text="hello",
-            )
-        )
-        await motion.generate(
-            MotionRequest(
-                request_id="motion-1",
-                origin=MotionOrigin.TURN,
                 turn_id="turn-1",
                 message_id="message-1",
                 text="hello",
@@ -110,8 +93,6 @@ def test_orchestrator_routes_provider_facts_and_owns_unsubscribe() -> None:
         "conversation",
         "tts",
         "tts",
-        "motion",
-        "motion",
     ]
 
 
@@ -134,10 +115,6 @@ def test_orchestrator_rejects_sending_before_start() -> None:
             ),
             tts_provider=AstrBotTtsProvider(
                 synthesize=lambda _request: None,
-                cancel=lambda _request_id: None,
-            ),
-            motion_provider=AstrBotMotionProvider(
-                generate=lambda _request: None,
                 cancel=lambda _request_id: None,
             ),
         )
@@ -211,10 +188,6 @@ def test_orchestrator_terminal_owner_preserves_control_and_cleanup_order() -> No
                 synthesize=lambda _request: None,
                 cancel=lambda _request_id: None,
             ),
-            motion_provider=AstrBotMotionProvider(
-                generate=lambda _request: None,
-                cancel=lambda _request_id: None,
-            ),
             output_port=Output(),
         )
         orchestrator.attach_turn_lifecycle(
@@ -261,10 +234,6 @@ def test_orchestrator_terminal_owner_rolls_back_when_output_port_rejects() -> No
             ),
             tts_provider=AstrBotTtsProvider(
                 synthesize=lambda _request: None,
-                cancel=lambda _request_id: None,
-            ),
-            motion_provider=AstrBotMotionProvider(
-                generate=lambda _request: None,
                 cancel=lambda _request_id: None,
             ),
             output_port=Output(),
@@ -324,14 +293,9 @@ def test_orchestrator_owns_turn_and_segment_fact_snapshot() -> None:
             synthesize=lambda _request: None,
             cancel=lambda _request_id: None,
         )
-        motion = AstrBotMotionProvider(
-            generate=lambda _request: None,
-            cancel=lambda _request_id: None,
-        )
         orchestrator = InteractionOrchestrator(
             conversation_provider=conversation,
             tts_provider=tts,
-            motion_provider=motion,
         )
         orchestrator.start()
         orchestrator.admit_turn("turn-1", "hello")
@@ -373,14 +337,9 @@ def test_terminal_registry_rolls_back_then_commits_waiters() -> None:
             synthesize=lambda _request: None,
             cancel=lambda _request_id: None,
         )
-        motion = AstrBotMotionProvider(
-            generate=lambda _request: None,
-            cancel=lambda _request_id: None,
-        )
         orchestrator = InteractionOrchestrator(
             conversation_provider=conversation,
             tts_provider=tts,
-            motion_provider=motion,
         )
         orchestrator.start()
         first_waiter = asyncio.create_task(
@@ -436,10 +395,6 @@ def test_orchestrator_clear_lifecycle_state_resolves_pending_waiters() -> None:
             ),
             tts_provider=AstrBotTtsProvider(
                 synthesize=lambda _request: None,
-                cancel=lambda _request_id: None,
-            ),
-            motion_provider=AstrBotMotionProvider(
-                generate=lambda _request: None,
                 cancel=lambda _request_id: None,
             ),
         )

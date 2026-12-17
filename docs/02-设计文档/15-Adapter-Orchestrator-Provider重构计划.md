@@ -64,7 +64,7 @@ WebSocketTransport
 | `platform_event.py` | 继承 `AstrMessageEvent`，处理 Persona 分段、TTS 身份和输出投递 | 保留为 AstrBot Conversation Adapter 的实现细节 |
 | `runtime/state.py` | 直接解析 AstrBot `Provider`、`STTProvider` 并管理平台配置和模型资料 | 拆成运行配置、Provider Registry、模型资料和诊断几个边界 |
 | `services/speech_service.py` | 本地 Streaming ASR 与 AstrBot 消息构造、备用 STT 选择混在一起 | 拆为 STT Provider、语音输入运行时和平台输入转换 |
-| `middleware/interaction_motion/` | 依赖 AstrBot Persona Effect、Provider 流和事件上下文 | 以 Motion Provider Port 为核心，AstrBot hooks 作为一种实现 |
+| `middleware/interaction_motion/` | AG99 Persona、动作 Provider 选择及输出编排 | 保留为 AG99live 动作领域；动作生成不经过通用 Interaction Provider |
 | `protocol/` | 已提供 envelope、二进制帧、版本和输出段 DTO | 继续作为跨 Adapter 和前端的稳定边界 |
 
 当前代码中没有发现活动的 `<@anim>` 生成或解析路径。生产动作已经走结构化 Motion 和 `output.segment.v6`；残留样例属于文本清洗/透传回归测试，历史审计文档中的旧描述不作为当前实现规范。
@@ -171,50 +171,11 @@ Provider 可以在内存中生成音频，也可以先写入缓存，但返回 O
 `artifact` 与 `phoneme_cues` 至多各有一个结果形态；如果 Provider 同时拥有内存数据和 URL，必须在适配层选定一个 artifact，不能把两种存储语义继续暴露给 Orchestrator。`duration_ms` 可以由 Provider 提供，也可以由 Media 层补齐，但来源必须可诊断。
 
 
-### 4.4 Motion Provider
+### 4.4 Motion 所有权
 
-```python
-class MotionProvider(Protocol):
-    async def generate(self, request: MotionRequest) -> MotionResult: ...
-    async def cancel(self, request_id: str) -> None: ...
-```
+Motion 不属于通用 `InteractionOrchestrator` Provider 端口。当前动作由 AG99 Persona hooks、独立动作 Provider 和被动行为运行时按各自场景生成，再经既有 Persona/桌面输出协议传递；前端负责语义校验、参数编译和轨迹执行。
 
-Motion Provider 只输出语义动作，不直接写 Cubism 参数：
-
-```json
-{
-  "intent_tags": ["疑惑", "轻微调侃"],
-  "motion_steps": [
-    {
-      "axis_values": {
-        "head_yaw": 24.0,
-        "body_yaw": -12.0,
-        "head_roll": 8.0,
-        "brow_bias": 0.4
-      },
-      "duration_weight": 1
-    }
-  ]
-}
-```
-
-现有 Persona Effect、独立动作 Provider 和被动动作 Provider 都可以先作为实现接入。ModelEngine 继续在前端负责语义校验、参数编译和轨迹执行。
-
-Turn 动作和被动动作必须区分来源：
-
-```text
-Turn Motion
-  有 turn_id/message_id
-  关联文本或音频
-  受当前交互中断
-
-Passive Motion
-  不创建正式 Turn
-  不进入聊天输出队列
-  在 PTT、VAD 或新输入时取消
-```
-
-可以共用 Motion DTO，但请求必须带 `origin = turn | passive`；如果生命周期或取消语义继续不同，则保留 `PassiveBehaviorProvider` 独立接口。被动动作不能影响 `synth_finished` 或 `turn_finished`。
+Turn 动作与被动动作继续由各自运行时管理。Turn 所属后台动作任务由 Turn/event 中断路径取消；被动行为由 `PassiveBehaviorRuntime` 管理，并在 PTT、VAD 或新输入时中断。二者不共享 Turn 终态。只有出现明确的独立运行时复用需求时，才重新评估通用 Motion Provider 契约。
 
 ### 4.5 Avatar Output Port
 
@@ -310,7 +271,7 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 
 1. **STT**：将 sherpa-onnx 流式识别和 AstrBot STT 适配为两个 Provider；语音输入运行时只依赖 `SttProvider`，并固定 `stream_id`、取消和背压语义。
 2. **TTS**：先适配 AstrBot TTS 生命周期，保留现有音频缓存和段身份；用 `AudioArtifact` 固定音频资源所有权，再补充本地或远程实现。
-3. **Motion**：把 Persona Effect 和独立动作 Provider 统一成 Turn Motion Provider；被动动作保留独立生命周期或显式 `origin=passive`，不进入对话 Turn 收口。
+3. **Motion**：保留在 AG99live Persona/被动行为动作领域内；不再把当前动作生成迁入通用 Provider/Orchestrator。统一接口仅在出现独立运行时复用需求后重新评估。
 
 这里的“抽出”是依赖方向变化，不要求每个 Provider 立即成为独立进程。
 
@@ -336,7 +297,7 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 
 - sherpa-onnx 是否继续作为 Python 服务；
 - TTS 是否独立进程；
-- Motion Provider 是否切换到本地小模型服务；
+- 是否出现需要独立运行时复用的 Motion 能力边界；
 - Standalone/LocalModel Provider 是否需要独立部署。
 
 进程化不是本计划的前置条件，也不能改变唯一的 Turn/Segment 和播放终态规则。
@@ -364,9 +325,9 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 - 一条文本输入成功完成一个 Turn；
 - 一条输入被打断并正确发送终态；
 - 一段文本和音频成功形成一个 `output.segment.v6`；
-- 动作 Provider 失败时，文本和音频仍按明确失败状态收口；
+- 动作生成失败时，文本和音频仍按现有段输出规则收口；
 - `segment_boundary` 只能导致 Orchestrator 创建一个候选段，Provider 不能直接发布 `output.segment.v6`；
-- TTS 失败、Motion 迟到、连接断开和重复回调不会产生第二个 Turn 或第二个播放时钟。
+- TTS 失败、动作迟到、连接断开和重复回调不会产生第二个 Turn 或第二个播放时钟。
 
 ### 真实运行验收
 
@@ -388,8 +349,8 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 | Conversation Provider 直接生成 Segment | 段重复发布、TTS/Motion 无法汇合 | Provider 只报告文本和 `segment_boundary`，Segment 只能由 Orchestrator 收口 |
 | STT 没有流标识或消费背压 | 迟到音频、并行流和重连造成串流或内存增长 | 所有音频操作带 `stream_id`，内部使用有界队列并定义过载策略 |
 | 音频资源没有唯一 owner | 缓存泄漏、重复删除或播放期间文件失效 | Provider/Media 创建 `AudioArtifact`，由明确的 artifact owner 管理 URI 生命周期 |
-| Motion Provider 直接写前端 | 破坏 ModelEngine 和播放时钟边界 | Motion 只返回语义 payload，统一经输出段发布 |
-| 被动动作混入 Turn 生命周期 | idle 动作影响对话终态或无法被 PTT 打断 | 使用独立 PassiveBehaviorProvider 或显式 `origin=passive`，不创建正式 Turn |
+| Motion Provider 直接写前端 | 破坏 ModelEngine 和播放时钟边界 | Persona/被动动作沿既有结构化协议输出，前端 Motion runtime 独占参数编译和执行 |
+| 被动动作混入 Turn 生命周期 | idle 动作影响对话终态或无法被 PTT 打断 | `PassiveBehaviorRuntime` 持有被动动作生命周期，不创建正式 Turn |
 | 迁移时保留两套输出路径 | 结果重复、终态不确定 | 每迁移一个能力就统一调用者，删除旧内部路径 |
 | 过早拆成多个进程 | 延迟、取消和诊断复杂化 | 先逻辑分离，后基于真实数据决定进程边界 |
 | 文档把计划写成现状 | 后续实现误判 | 本文标记为“设计/计划”，当前事实仍以源码和实现文档为准 |

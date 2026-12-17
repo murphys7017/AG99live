@@ -7,7 +7,6 @@ import pytest
 from astrbot_plugin_ag99live_adapter.adapters.astrbot.provider_bridge import (
     AstrBotAvatarOutputPort,
     AstrBotConversationProvider,
-    AstrBotMotionProvider,
     AstrBotSttProvider,
     AstrBotTtsProvider,
     AstrBotProviderBridge,
@@ -22,10 +21,6 @@ from astrbot_plugin_ag99live_adapter.providers.contracts import (
     ConversationEvent,
     ConversationEventKind,
     ConversationInput,
-    MotionOrigin,
-    MotionResult,
-    MotionRequest,
-    MotionEventKind,
     OutputSegmentEnvelope,
     SegmentBoundary,
     SttResult,
@@ -118,7 +113,7 @@ def test_stt_bridge_rejects_audio_over_its_bound() -> None:
     asyncio.run(run())
 
 
-def test_tts_and_motion_bridges_normalize_callback_results() -> None:
+def test_tts_bridge_normalizes_callback_results() -> None:
     async def synthesize(_request):
         return AudioArtifact(
             artifact_id="audio-1",
@@ -129,18 +124,8 @@ def test_tts_and_motion_bridges_normalize_callback_results() -> None:
     async def cancel_tts(_request_id):
         return None
 
-    async def generate(request):
-        return {"intent_tags": [request.origin.value]}
-
-    async def cancel_motion(_request_id):
-        return None
-
-    async def run() -> tuple[str, MotionOrigin]:
+    async def run() -> str:
         tts = AstrBotTtsProvider(synthesize=synthesize, cancel=cancel_tts)
-        motion = AstrBotMotionProvider(
-            generate=generate,
-            cancel=cancel_motion,
-        )
         tts_result = await tts.synthesize(
             TtsRequest(
                 request_id="tts-1",
@@ -149,19 +134,10 @@ def test_tts_and_motion_bridges_normalize_callback_results() -> None:
                 text="hello",
             )
         )
-        motion_result = await motion.generate(
-            MotionRequest(
-                request_id="motion-1",
-                origin=MotionOrigin.TURN,
-                turn_id="turn-1",
-                message_id="message-1",
-                text="hello",
-            )
-        )
         assert tts_result.artifact is not None
-        return tts_result.artifact.artifact_id, motion_result.origin
+        return tts_result.artifact.artifact_id
 
-    assert asyncio.run(run()) == ("audio-1", MotionOrigin.TURN)
+    assert asyncio.run(run()) == "audio-1"
 
 
 def test_avatar_output_port_preserves_output_segment_v6_envelope() -> None:
@@ -234,9 +210,6 @@ def test_provider_bridge_reuses_the_composition_root_output_port() -> None:
     async def cancel(_request_id):
         return None
 
-    async def motion(_request):
-        raise AssertionError("not called")
-
     async def send_json(_payload):
         return True
 
@@ -249,8 +222,6 @@ def test_provider_bridge_reuses_the_composition_root_output_port() -> None:
             recognize_audio=recognize,
             synthesize_tts=synthesize,
             cancel_tts=cancel,
-            generate_motion=motion,
-            cancel_motion=cancel,
             send_json=send_json,
         ),
         avatar_output=avatar_output,
@@ -259,9 +230,8 @@ def test_provider_bridge_reuses_the_composition_root_output_port() -> None:
     assert bridge.avatar_output is avatar_output
 
 
-def test_tts_and_motion_bridges_publish_lifecycle_events() -> None:
+def test_tts_bridge_publishes_lifecycle_events() -> None:
     tts_events = []
-    motion_events = []
 
     async def synthesize(_request):
         return AudioArtifact(
@@ -270,29 +240,15 @@ def test_tts_and_motion_bridges_publish_lifecycle_events() -> None:
             format="audio/wav",
         )
 
-    async def generate(_request):
-        return {"intent_tags": ["calm"]}
-
     async def noop(_request_id):
         return None
 
     async def run() -> None:
         tts = AstrBotTtsProvider(synthesize=synthesize, cancel=noop)
-        motion = AstrBotMotionProvider(generate=generate, cancel=noop)
         tts.subscribe(tts_events.append)
-        motion.subscribe(motion_events.append)
         await tts.synthesize(
             TtsRequest(
                 request_id="tts-1",
-                turn_id="turn-1",
-                message_id="message-1",
-                text="hello",
-            )
-        )
-        await motion.generate(
-            MotionRequest(
-                request_id="motion-1",
-                origin=MotionOrigin.TURN,
                 turn_id="turn-1",
                 message_id="message-1",
                 text="hello",
@@ -304,10 +260,6 @@ def test_tts_and_motion_bridges_publish_lifecycle_events() -> None:
     assert [event.kind for event in tts_events] == [
         TtsEventKind.REQUESTED,
         TtsEventKind.READY,
-    ]
-    assert [event.kind for event in motion_events] == [
-        MotionEventKind.REQUESTED,
-        MotionEventKind.READY,
     ]
 
 
@@ -370,27 +322,6 @@ def test_provider_bridges_reject_cross_request_result_identity() -> None:
                     turn_id="turn-1",
                     message_id="message-1",
                     text="hello",
-                )
-            )
-
-        async def generate_wrong(_request):
-            return MotionResult(
-                request_id="other-request",
-                origin=MotionOrigin.TURN,
-                payload={},
-            )
-
-        motion = AstrBotMotionProvider(
-            generate=generate_wrong,
-            cancel=lambda _request_id: None,
-        )
-        with pytest.raises(ValueError, match="request_id_conflict"):
-            await motion.generate(
-                MotionRequest(
-                    request_id="motion-1",
-                    origin=MotionOrigin.TURN,
-                    turn_id="turn-1",
-                    message_id="message-1",
                 )
             )
 

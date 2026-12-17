@@ -42,23 +42,9 @@ class ExecutionEventKind(str, Enum):
     APPROVAL_REQUIRED = "approval_required"
 
 
-class MotionOrigin(str, Enum):
-    """Whether motion belongs to a conversational Turn or passive behavior."""
-
-    TURN = "turn"
-    PASSIVE = "passive"
-
-
 class TtsEventKind(str, Enum):
     REQUESTED = "requested"
     GENERATING = "generating"
-    READY = "ready"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-
-
-class MotionEventKind(str, Enum):
-    REQUESTED = "requested"
     READY = "ready"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -319,69 +305,6 @@ class ProviderCancellation:
 
 
 @dataclass(frozen=True)
-class MotionRequest:
-    request_id: str
-    origin: MotionOrigin
-    text: str = ""
-    turn_id: str | None = None
-    message_id: str | None = None
-    context: Mapping[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        _require_id(self.request_id, "motion_request_id")
-        if not isinstance(self.origin, MotionOrigin):
-            raise TypeError("motion_origin_invalid")
-        if not isinstance(self.text, str):
-            raise TypeError("motion_text_must_be_string")
-        normalized_turn_id = _optional_id(self.turn_id, "turn_id")
-        normalized_message_id = _optional_id(self.message_id, "message_id")
-        if self.origin is MotionOrigin.TURN and (
-            normalized_turn_id is None or normalized_message_id is None
-        ):
-            raise ValueError("turn_motion_identity_required")
-
-
-@dataclass(frozen=True)
-class MotionResult:
-    request_id: str
-    origin: MotionOrigin
-    payload: Mapping[str, Any]
-    metadata: Mapping[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        _require_id(self.request_id, "motion_request_id")
-        if not isinstance(self.origin, MotionOrigin):
-            raise TypeError("motion_origin_invalid")
-        if not isinstance(self.payload, Mapping):
-            raise TypeError("motion_payload_must_be_mapping")
-
-
-@dataclass(frozen=True)
-class MotionLifecycleEvent:
-    request_id: str
-    kind: MotionEventKind
-    origin: MotionOrigin
-    turn_id: str | None = None
-    message_id: str | None = None
-    payload: Mapping[str, Any] | None = None
-    reason: str | None = None
-    metadata: Mapping[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        _require_id(self.request_id, "motion_request_id")
-        if not isinstance(self.kind, MotionEventKind):
-            raise TypeError("motion_event_kind_invalid")
-        if not isinstance(self.origin, MotionOrigin):
-            raise TypeError("motion_origin_invalid")
-        _optional_id(self.turn_id, "turn_id")
-        _optional_id(self.message_id, "message_id")
-        if self.payload is not None and not isinstance(self.payload, Mapping):
-            raise TypeError("motion_event_payload_must_be_mapping")
-        if self.reason is not None and not str(self.reason).strip():
-            raise ValueError("motion_event_reason_invalid")
-
-
-@dataclass(frozen=True)
 class OutputSegmentEnvelope:
     """A final segment created by the Orchestrator for an output port."""
 
@@ -432,7 +355,6 @@ ExecutionListener: TypeAlias = Callable[[ExecutionEvent], ListenerResult]
 PartialTranscriptListener: TypeAlias = Callable[[str, str], ListenerResult]
 FinalTranscriptListener: TypeAlias = Callable[[SttResult], ListenerResult]
 TtsEventListener: TypeAlias = Callable[[TtsLifecycleEvent], ListenerResult]
-MotionEventListener: TypeAlias = Callable[[MotionLifecycleEvent], ListenerResult]
 
 
 class ConversationProvider(Protocol):
@@ -481,14 +403,6 @@ class TtsProvider(Protocol):
     def subscribe(self, listener: TtsEventListener) -> Unsubscribe: ...
 
 
-class MotionProvider(Protocol):
-    async def generate(self, request: MotionRequest) -> MotionResult: ...
-
-    async def cancel(self, request_id: str) -> None: ...
-
-    def subscribe(self, listener: MotionEventListener) -> Unsubscribe: ...
-
-
 class AvatarOutputPort(Protocol):
     """The only port allowed to publish final Avatar protocol facts."""
 
@@ -531,13 +445,6 @@ __all__ = [
     "ExecutionProvider",
     "ControlEvent",
     "FinalTranscriptListener",
-    "MotionEventKind",
-    "MotionEventListener",
-    "MotionLifecycleEvent",
-    "MotionOrigin",
-    "MotionProvider",
-    "MotionRequest",
-    "MotionResult",
     "OutputSegmentEnvelope",
     "PartialTranscriptListener",
     "ProtocolError",

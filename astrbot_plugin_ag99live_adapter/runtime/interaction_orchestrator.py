@@ -21,8 +21,6 @@ from ..providers.contracts import (
     ConversationProvider,
     ControlEvent,
     ExecutionEvent,
-    MotionLifecycleEvent,
-    MotionProvider,
     ProtocolError,
     SttProvider,
     SttResult,
@@ -49,7 +47,7 @@ class ProviderEvent:
     """A tagged Provider fact routed to the future Orchestrator core."""
 
     source: str
-    value: ConversationEvent | ExecutionEvent | TtsLifecycleEvent | MotionLifecycleEvent | SttResult
+    value: ConversationEvent | ExecutionEvent | TtsLifecycleEvent | SttResult
 
 
 @dataclass(frozen=True)
@@ -58,7 +56,6 @@ class SegmentSnapshot:
     sequence: int | None
     published: bool
     tts_event: TtsLifecycleEvent | None
-    motion_event: MotionLifecycleEvent | None
 
 
 @dataclass(frozen=True)
@@ -108,7 +105,6 @@ class InteractionOrchestrator:
         conversation_provider: ConversationProvider,
         stt_provider: SttProvider | None = None,
         tts_provider: TtsProvider,
-        motion_provider: MotionProvider,
         output_port: AvatarOutputPort | None = None,
         event_sink: ProviderEventSink | None = None,
         active_event_motion_cancel: ActiveEventMotionCancel | None = None,
@@ -116,7 +112,6 @@ class InteractionOrchestrator:
         self.conversation_provider = conversation_provider
         self.stt_provider = stt_provider
         self.tts_provider = tts_provider
-        self.motion_provider = motion_provider
         self.output_port = output_port
         self._event_sink = event_sink
         self._active_event_motion_cancel = active_event_motion_cancel
@@ -147,9 +142,6 @@ class InteractionOrchestrator:
                 lambda event: self._route("conversation", event)
             ),
             self.tts_provider.subscribe(lambda event: self._route("tts", event)),
-            self.motion_provider.subscribe(
-                lambda event: self._route("motion", event)
-            ),
         ]
         subscribe_execution = getattr(
             self.conversation_provider, "subscribe_execution", None
@@ -171,10 +163,6 @@ class InteractionOrchestrator:
     async def synthesize_tts(self, request: Any) -> Any:
         self._require_started()
         return await self.tts_provider.synthesize(request)
-
-    async def generate_motion(self, request: Any) -> Any:
-        self._require_started()
-        return await self.motion_provider.generate(request)
 
     async def start_stt_session(self, stream_id: str, options: Any = None) -> None:
         self._require_started()
@@ -496,7 +484,6 @@ class InteractionOrchestrator:
         for provider in (
             self.stt_provider,
             self.tts_provider,
-            self.motion_provider,
         ):
             close_provider = getattr(provider, "close", None)
             if callable(close_provider):
@@ -764,7 +751,6 @@ class InteractionOrchestrator:
                     sequence=segment.sequence,
                     published=segment.published,
                     tts_event=segment.tts_event,
-                    motion_event=segment.motion_event,
                 )
                 for segment in state.segments.values()
             ),
@@ -848,8 +834,6 @@ class InteractionOrchestrator:
         )
         if source == "tts" and isinstance(value, TtsLifecycleEvent):
             segment.tts_event = value
-        elif source == "motion" and isinstance(value, MotionLifecycleEvent):
-            segment.motion_event = value
 
 
 @dataclass(slots=True)
@@ -858,7 +842,6 @@ class _SegmentState:
     sequence: int | None = None
     published: bool = False
     tts_event: TtsLifecycleEvent | None = None
-    motion_event: MotionLifecycleEvent | None = None
 
 
 @dataclass(slots=True)

@@ -334,8 +334,6 @@ class OLVPetPlatformAdapter(Platform):
                     recognize_audio=self._recognize_provider_audio,
                     synthesize_tts=self.astrbot_capabilities.synthesize_tts,
                     cancel_tts=self.astrbot_capabilities.cancel_tts,
-                    generate_motion=self.astrbot_capabilities.generate_motion,
-                    cancel_motion=self.astrbot_capabilities.cancel_motion,
                     send_json=self.transport.send_json,
                 ),
                 avatar_output=self.avatar_output_port,
@@ -345,7 +343,6 @@ class OLVPetPlatformAdapter(Platform):
             conversation_provider=self.provider_bridge.conversation,
             stt_provider=self.provider_bridge.stt,
             tts_provider=self.provider_bridge.tts,
-            motion_provider=self.provider_bridge.motion,
             output_port=self.avatar_output_port,
             event_sink=self._handle_provider_event,
             active_event_motion_cancel=(

@@ -10,7 +10,6 @@ from astrbot.api import logger
 
 from ...providers.contracts import (
     AudioArtifact,
-    MotionRequest,
     ProviderFailure,
     SttResult,
     SttSessionOptions,
@@ -96,72 +95,5 @@ class AstrBotCapabilityBinding:
 
     async def cancel_tts(self, request_id: str) -> None:
         logger.debug("WIRING tts_provider_cancel request_id=%s", request_id)
-
-    async def generate_motion(self, request: MotionRequest):
-        from ...middleware.interaction_motion.independent import (
-            generate_independent_motion,
-        )
-        from ...middleware.interaction_motion.shared import (
-            _resolve_motion_runtime_bundle,
-        )
-
-        event = request.context.get("event")
-        if event is None:
-            raise ProviderBridgeError(
-                ProviderFailure(
-                    provider="astrbot.motion",
-                    request_id=request.request_id,
-                    code="motion_event_context_missing",
-                    message="AstrBot Motion requires the owning event context.",
-                    turn_id=request.turn_id,
-                    message_id=request.message_id,
-                )
-            )
-        bundle = _resolve_motion_runtime_bundle(event)
-        provider = getattr(
-            getattr(bundle, "runtime_state", None),
-            "selected_independent_motion_provider",
-            None,
-        )
-        if bundle is None or provider is None:
-            raise ProviderBridgeError(
-                ProviderFailure(
-                    provider="astrbot.motion",
-                    request_id=request.request_id,
-                    code="motion_provider_unavailable",
-                    message="No AstrBot independent Motion provider is configured.",
-                    turn_id=request.turn_id,
-                    message_id=request.message_id,
-                )
-            )
-        result = await generate_independent_motion(
-            event,
-            bundle,
-            provider=provider,
-            assistant_text=request.text,
-            prepared_context=request.context.get("prepared_context"),
-            segment_intent=request.context.get("segment_intent"),
-            persona_result_id=request.context.get("persona_result_id"),
-            segment_index=request.context.get("segment_index"),
-            segment_message_id=request.message_id,
-            shadow=False,
-            shadow_tasks=None,
-        )
-        if result.motion_payload is None:
-            raise ProviderBridgeError(
-                ProviderFailure(
-                    provider="astrbot.motion",
-                    request_id=request.request_id,
-                    code=result.reason or "motion_payload_missing",
-                    message="AstrBot Motion did not produce an accepted payload.",
-                    turn_id=request.turn_id,
-                    message_id=request.message_id,
-                )
-            )
-        return result.motion_payload
-
-    async def cancel_motion(self, request_id: str) -> None:
-        logger.debug("WIRING motion_provider_cancel request_id=%s", request_id)
-
 
 __all__ = ["AstrBotCapabilityBinding"]

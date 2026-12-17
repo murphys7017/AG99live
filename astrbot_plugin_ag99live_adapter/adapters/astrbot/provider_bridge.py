@@ -9,25 +9,19 @@ bridges incrementally without changing its current output path.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
 from ...providers.contracts import (
     AudioArtifact,
     AvatarOutputPort,
-    ExecutionEvent,
     ControlEvent,
     ConversationEvent,
     ConversationInput,
     ConversationListener,
     ConversationProvider,
-    MotionProvider,
-    MotionEventListener,
-    MotionLifecycleEvent,
-    MotionOrigin,
-    MotionRequest,
-    MotionResult,
+    ExecutionEvent,
     OutputSegmentEnvelope,
     PartialTranscriptListener,
     ProviderFailure,
@@ -35,14 +29,13 @@ from ...providers.contracts import (
     SttProvider,
     SttResult,
     SttSessionOptions,
-    TtsProvider,
+    TtsEventKind,
     TtsEventListener,
     TtsLifecycleEvent,
+    TtsProvider,
     TtsRequest,
     TtsResult,
     Unsubscribe,
-    TtsEventKind,
-    MotionEventKind,
 )
 from ...protocol.builder import (
     build_control_error,
@@ -62,10 +55,6 @@ SttRecognize: TypeAlias = Callable[
 ]
 TtsSynthesize: TypeAlias = Callable[[TtsRequest], Awaitable[TtsResult | AudioArtifact]]
 TtsCancel: TypeAlias = Callable[[str], Awaitable[None]]
-MotionGenerate: TypeAlias = Callable[
-    [MotionRequest], Awaitable[MotionResult | Mapping[str, Any]]
-]
-MotionCancel: TypeAlias = Callable[[str], Awaitable[None]]
 SendJson: TypeAlias = Callable[[dict[str, Any]], Awaitable[bool]]
 
 
@@ -84,8 +73,6 @@ class ProviderBridgeCallbacks:
     recognize_audio: SttRecognize
     synthesize_tts: TtsSynthesize
     cancel_tts: TtsCancel
-    generate_motion: MotionGenerate
-    cancel_motion: MotionCancel
     send_json: SendJson
 
 
@@ -386,132 +373,6 @@ class AstrBotTtsProvider(TtsProvider):
         await self._events.publish(event)
 
 
-class AstrBotMotionProvider(MotionProvider):
-    """Adapt current Persona/independent motion generation callbacks."""
-
-    def __init__(
-        self,
-        *,
-        generate: MotionGenerate,
-        cancel: MotionCancel,
-    ) -> None:
-        self._generate = generate
-        self._cancel = cancel
-        self._events = _AsyncEventHub()
-        self._request_origins: dict[str, MotionOrigin] = {}
-        self._active_tasks: dict[str, asyncio.Task[Any]] = {}
-
-    async def generate(self, request: MotionRequest) -> MotionResult:
-        self._request_origins[request.request_id] = request.origin
-        current_task = asyncio.current_task()
-        if current_task is not None:
-            self._active_tasks[request.request_id] = current_task
-        try:
-            await self.publish_event(
-                MotionLifecycleEvent(
-                    request_id=request.request_id,
-                    kind=MotionEventKind.REQUESTED,
-                    origin=request.origin,
-                    turn_id=request.turn_id,
-                    message_id=request.message_id,
-                )
-            )
-        except Exception:
-            self._active_tasks.pop(request.request_id, None)
-            self._request_origins.pop(request.request_id, None)
-            raise
-        try:
-            result = await self._generate(request)
-            if isinstance(result, MotionResult):
-                if result.origin is not request.origin:
-                    raise ValueError("astrbot_motion_bridge_origin_conflict")
-                if result.request_id != request.request_id:
-                    raise ValueError("astrbot_motion_bridge_request_id_conflict")
-                normalized = result
-            elif isinstance(result, Mapping):
-                normalized = MotionResult(
-                    request_id=request.request_id,
-                    origin=request.origin,
-                    payload=dict(result),
-                )
-            else:
-                raise TypeError("astrbot_motion_bridge_result_invalid")
-        except asyncio.CancelledError:
-            self._request_origins.pop(request.request_id, None)
-            await self.publish_event(
-                MotionLifecycleEvent(
-                    request_id=request.request_id,
-                    kind=MotionEventKind.CANCELLED,
-                    origin=request.origin,
-                    turn_id=request.turn_id,
-                    message_id=request.message_id,
-                    reason="cancelled",
-                )
-            )
-            raise
-        except Exception as exc:
-            self._request_origins.pop(request.request_id, None)
-            await self.publish_event(
-                MotionLifecycleEvent(
-                    request_id=request.request_id,
-                    kind=MotionEventKind.FAILED,
-                    origin=request.origin,
-                    turn_id=request.turn_id,
-                    message_id=request.message_id,
-                    reason=str(exc) or "motion_generation_failed",
-                )
-            )
-            raise
-        finally:
-            self._active_tasks.pop(request.request_id, None)
-        await self.publish_event(
-            MotionLifecycleEvent(
-                request_id=normalized.request_id,
-                kind=MotionEventKind.READY,
-                origin=normalized.origin,
-                turn_id=request.turn_id,
-                message_id=request.message_id,
-                payload=normalized.payload,
-            )
-        )
-        self._request_origins.pop(request.request_id, None)
-        return normalized
-
-    async def cancel(self, request_id: str) -> None:
-        normalized_request_id = _require_id(request_id, "motion_request_id")
-        await self._cancel(normalized_request_id)
-        task = self._active_tasks.get(normalized_request_id)
-        if task is not None and task is not asyncio.current_task() and not task.done():
-            task.cancel()
-            return
-        origin = self._request_origins.pop(normalized_request_id, MotionOrigin.TURN)
-        await self.publish_event(
-            MotionLifecycleEvent(
-                request_id=normalized_request_id,
-                kind=MotionEventKind.CANCELLED,
-                origin=origin,
-                reason="cancelled",
-            )
-        )
-
-    async def close(self) -> None:
-        tasks = tuple(self._active_tasks.values())
-        self._active_tasks.clear()
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        self._request_origins.clear()
-        self._events.clear()
-
-    def subscribe(self, listener: MotionEventListener) -> Unsubscribe:
-        return self._events.subscribe(listener)
-
-    async def publish_event(self, event: MotionLifecycleEvent) -> None:
-        await self._events.publish(event)
-
-
 class AstrBotAvatarOutputPort(AvatarOutputPort):
     """Publish neutral output facts through the existing AstrBot WS sender."""
 
@@ -621,12 +482,11 @@ class AstrBotAvatarOutputPort(AvatarOutputPort):
 
 @dataclass(frozen=True)
 class AstrBotProviderBridge:
-    """All four neutral Provider ports backed by current AstrBot callbacks."""
+    """Neutral conversation, speech, and output ports backed by AstrBot."""
 
     conversation: AstrBotConversationProvider
     stt: AstrBotSttProvider
     tts: AstrBotTtsProvider
-    motion: AstrBotMotionProvider
     avatar_output: AstrBotAvatarOutputPort
 
     @classmethod
@@ -635,7 +495,7 @@ class AstrBotProviderBridge:
         callbacks: ProviderBridgeCallbacks,
         *,
         avatar_output: AstrBotAvatarOutputPort | None = None,
-    ) -> "AstrBotProviderBridge":
+    ) -> AstrBotProviderBridge:
         return cls(
             conversation=AstrBotConversationProvider(
                 submit_message=callbacks.submit_conversation,
@@ -646,10 +506,6 @@ class AstrBotProviderBridge:
             tts=AstrBotTtsProvider(
                 synthesize=callbacks.synthesize_tts,
                 cancel=callbacks.cancel_tts,
-            ),
-            motion=AstrBotMotionProvider(
-                generate=callbacks.generate_motion,
-                cancel=callbacks.cancel_motion,
             ),
             avatar_output=avatar_output
             or AstrBotAvatarOutputPort(send_json=callbacks.send_json),
@@ -688,7 +544,6 @@ def _set_unsubscriber(listeners: set[Any], listener: Any) -> Unsubscribe:
 
 __all__ = [
     "AstrBotConversationProvider",
-    "AstrBotMotionProvider",
     "AstrBotProviderBridge",
     "AstrBotSttProvider",
     "AstrBotTtsProvider",

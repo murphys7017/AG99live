@@ -3,8 +3,6 @@ from __future__ import annotations
 import importlib
 import types
 
-import pytest
-
 
 def test_provider_contracts_import_without_astrbot() -> None:
     module = importlib.import_module(
@@ -36,28 +34,6 @@ def test_conversation_boundary_is_not_a_final_segment() -> None:
     assert event.boundary is not None
     assert not hasattr(event, "message_id")
     assert ConversationEventKind.SEGMENT_BOUNDARY.value == "segment_boundary"
-
-
-def test_turn_motion_requires_orchestrator_assigned_identity() -> None:
-    from astrbot_plugin_ag99live_adapter.providers.contracts import (
-        MotionOrigin,
-        MotionRequest,
-    )
-
-    with pytest.raises(ValueError, match="turn_motion_identity_required"):
-        MotionRequest(
-            request_id="motion-1",
-            origin=MotionOrigin.TURN,
-            text="hello",
-        )
-
-    passive = MotionRequest(
-        request_id="motion-2",
-        origin=MotionOrigin.PASSIVE,
-        text="idle",
-    )
-    assert passive.turn_id is None
-    assert passive.message_id is None
 
 
 def test_tts_result_exposes_one_canonical_audio_artifact() -> None:
