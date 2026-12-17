@@ -171,7 +171,7 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 |---|---|---|---|
 | 前端 Turn ID 与 AstrBot Turn ID 的映射 | 每个 Platform 实例的 `TurnIdentityMap` | `TurnCoordinator` 注册、绑定、解析 | Turn 终止或断连时由协调路径清理 |
 | 当前输入 Turn 指针 | `SessionState.current_turn_id` | `TurnCoordinator` 更新；用于当前输入/忙闲判断 | Turn 终止后重置；它不是历史 Turn 注册表 |
-| Turn 准入快照、活动 AstrBot event、计时和终态发布去重 | `InteractionOrchestrator` 的 lifecycle registry | `TurnCoordinator` 负责触发并提供宿主清理回调；其 `_local_*` stores 仅用于未挂接 Orchestrator 的隔离构造 | Orchestrator 发布终态并通知清理回调；发送失败时回滚终态占位 |
+| Turn 准入快照、活动 AstrBot event、计时和终态发布去重 | `InteractionOrchestrator` 的 lifecycle registry | `TurnCoordinator` 负责触发并提供宿主清理回调；生命周期和协议路由均要求 Orchestrator 已挂接 | Orchestrator 发布终态并通知清理回调；发送失败时回滚终态占位 |
 | Provider Turn/Segment 生命周期观察 | `InteractionOrchestrator._turns` | Provider bridge 事件写入；`snapshot_turn()` 对外形成快照 | 这是诊断/查询投影；不能与 `terminal_results` 或线上的段发布形成第二权威 |
 | 逻辑输出段聚合、顺序、最终发布、增量 writer、音频信用 | `OutputSegmentCoordinator` | 消费 Provider/Persona 输出；发布后向 Orchestrator 记录只读段快照 | Turn 终止/连接重置时关闭队列、writer 和 credit 并清理段状态 |
 | Persona result、Persona segment 身份及其后台任务 | `PersonaTurnSessionRegistry`，由 `RuntimeState` 持有 | `main.py` hooks 与 `OutputSegmentCoordinator` 创建/引用结果及段身份 | Turn 取消/终止时取消任务并退休 session |
@@ -181,7 +181,7 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 
 **Owner 判断：** 当前生产路径中，Turn 终态的唯一发布闸门在 `InteractionOrchestrator`，最终输出段的唯一聚合/发布 owner 在 `OutputSegmentCoordinator`。`InteractionOrchestrator` 里的 Segment 状态是 Provider 生命周期快照；`PersonaTurnSessionRegistry` 的 Segment 是 Persona 结果内部身份；桌面播放 ledger 则是实际播放事实。这三种 Segment/播放状态用途不同，不能仅凭字段重名合并，也不能相互替代。
 
-**待核实项：** `TurnCoordinator` 仍保留一组 Orchestrator 未挂接时的本地生命周期 stores。源码注释称其服务于隔离构造；后续应核对生产挂接前是否可能接收事件、哪些测试依赖此路径，以及移除它是否能真正删除平行实现，而不是增加新的包装层。
+**已收敛：** 生产构造顺序确认 `TurnCoordinator` 在 transport 接收连接事件前挂接 `InteractionOrchestrator`。本轮移除了 `_local_*` 生命周期 stores、独立终态发布/等待/取消/计时代码和未挂接时的协议、输出段备用分支；协调器入口现在要求唯一 owner 已挂接。旧测试中专门构造无 Orchestrator runtime 并验证备用生命周期的用例已删除。真实 AstrBot + 桌面连接仍需按验收矩阵验证。
 
 ## 实施顺序
 
@@ -191,7 +191,7 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 
 ### 阶段 1：宿主依赖与事实 owner 清单
 
-已完成 13 个生产模块的 `astrbot.core` 静态导入盘点，并为 Turn、Segment、Persona result、输入流、桌面播放和终态列出当前 owner。该盘点确认了生产主路径的权威 owner，同时标出了快照投影与未挂接时的局部 stores；TTS/Motion/STT 取消顺序、Platform 多实例和插件 reload 仍需动态宿主验收。
+已完成 13 个生产模块的 `astrbot.core` 静态导入盘点，并为 Turn、Segment、Persona result、输入流、桌面播放和终态列出当前 owner。该盘点确认了生产主路径的权威 owner，并已移除未挂接时的局部 stores 和备用生命周期实现；TTS/Motion/STT 取消顺序、Platform 多实例和插件 reload 仍需动态宿主验收。
 
 完成标准：已满足静态清单部分；真实验收仍需分别确认官方基础能力和 AG99 增强能力模式。
 
