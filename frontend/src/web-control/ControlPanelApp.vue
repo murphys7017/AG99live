@@ -330,8 +330,6 @@ async function loadDesktopSettings(): Promise<void> {
     return;
   }
   const platformId = selectedPlatformId.value;
-  const wasConnected = desktopSettings.value.platformId === platformId
-    && desktopSettings.value.connected;
   try {
     const next = await apiGet<DesktopSettingsState>("control/desktop/settings", {
       platform_id: platformId,
@@ -506,8 +504,8 @@ function mergeDesktopSettings(
   return merged;
 }
 
-// The desktop client restarts on its own schedule, so refresh settings while
-// the section that shows them is open.
+// Poll the cached snapshot for desktop connection changes. Full device reads
+// remain an explicit refresh because they query every setting over WebSocket.
 const DESKTOP_STATE_POLL_MS = 8000;
 let desktopPollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -522,7 +520,7 @@ function startDesktopPolling(): void {
   stopDesktopPolling();
   if (section.value !== "settings" || desktopBusy.value) return;
   desktopPollTimer = setInterval(() => {
-    if (!document.hidden && !desktopBusy.value) void listDesktopSettings();
+    if (!document.hidden && !desktopBusy.value) void loadDesktopSettings();
   }, DESKTOP_STATE_POLL_MS);
 }
 
@@ -533,14 +531,14 @@ function onVisibilityChange(): void {
     return;
   }
   if (section.value === "settings") {
-    void listDesktopSettings();
+    void loadDesktopSettings();
     startDesktopPolling();
   }
   if (section.value === "action-lab") startMotionLabSubscription();
 }
 
 watch(section, () => {
-  if (section.value === "settings") void listDesktopSettings();
+  if (section.value === "settings") void loadDesktopSettings();
   startDesktopPolling();
   if (section.value === "action-lab") {
     const liveModelName = activePlatform.value?.selected_model;
@@ -859,7 +857,7 @@ watch(selectedPlatformId, async (next, previous) => {
   await Promise.all([
     loadProfile(),
     loadSamples(),
-    listDesktopSettings(next),
+    loadDesktopSettings(),
   ]);
   if (section.value === "action-lab") startMotionLabSubscription();
 });
