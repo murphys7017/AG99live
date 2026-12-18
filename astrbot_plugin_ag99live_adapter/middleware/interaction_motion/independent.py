@@ -229,6 +229,15 @@ class IndependentMotionContext:
     runtime_payload: dict[str, Any]
     reference_diagnostics: tuple[str, ...]
     persona_guidance: Mapping[str, Any] | None = None
+    capability: dict[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        if self.capability is None:
+            object.__setattr__(
+                self,
+                "capability",
+                _build_motion_capability_prompt_payload(self.capability_payload),
+            )
 
 
 def _append_planned_motion_context(
@@ -258,6 +267,7 @@ def _append_planned_motion_context(
         current_user_text=context.current_user_text,
         contexts=context.contexts,
         capability_payload=context.capability_payload,
+        capability=context.capability,
         runtime_payload=runtime_payload,
         reference_diagnostics=context.reference_diagnostics,
         persona_guidance=context.persona_guidance,
@@ -359,6 +369,7 @@ async def _prepare_independent_motion_context(
         current_user_text=current_user_text,
         contexts=contexts,
         capability_payload=capability_payload,
+        capability=capability,
         runtime_payload=runtime_payload,
         reference_diagnostics=tuple(reference_diagnostics),
         persona_guidance=get_interaction_persona_prompt_projection(event),
@@ -984,7 +995,6 @@ async def generate_independent_motion(
         if prepared_context is None:
             prepared_context = await _prepare_independent_motion_context(event, bundle)
         contexts = list(prepared_context.contexts)
-        capability_payload = prepared_context.capability_payload
         runtime_payload = prepared_context.runtime_payload
 
         trained = uses_trained_expression_prompt(provider, provider_id)
@@ -998,7 +1008,9 @@ async def generate_independent_motion(
             "expression_intensity_settings",
             None,
         )
-        capability = _build_motion_capability_prompt_payload(capability_payload)
+        capability = prepared_context.capability
+        if capability is None:
+            raise RuntimeError("independent_motion_capability_unavailable")
         if trained:
             system_prompt, prompt = build_trained_expression_prompts(
                 capability.get("axes", []),
@@ -1056,7 +1068,8 @@ async def generate_independent_motion(
             "DIAG latency.motion_provider_request_started turn_id=%s "
             "motion_request_id=%s persona_result_id=%s segment_index=%s "
             "transport=%s history_message_count=%s image_count=%s "
-            "prompt_len=%s system_prompt_len=%s timestamp_epoch_ms=%s",
+            "prompt_len=%s system_prompt_len=%s local_prepare_ms=%.1f "
+            "timestamp_epoch_ms=%s",
             turn_id,
             motion_request_id,
             persona_result_id or "<none>",
@@ -1066,6 +1079,7 @@ async def generate_independent_motion(
             len(images),
             len(prompt),
             len(system_prompt),
+            (perf_counter() - generation_started) * 1000,
             time_ns() // 1_000_000,
         )
         record_sample(
