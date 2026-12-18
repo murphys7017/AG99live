@@ -336,7 +336,6 @@ class PersonaResultState:
     segments: dict[int, PersonaSegmentState] = field(default_factory=dict)
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     context_task: asyncio.Task[Any] | None = None
-    preview_context_task: asyncio.Task[Any] | None = None
     concurrency_gate: asyncio.Semaphore | None = None
     parallel: bool = False
     next_segment_index: int = 0
@@ -547,8 +546,6 @@ class PersonaResultState:
                 task.cancel()
         if self.context_task is not None and not self.context_task.done():
             self.context_task.cancel()
-        if self.preview_context_task is not None and not self.preview_context_task.done():
-            self.preview_context_task.cancel()
         for segment in self.segments.values():
             if segment.preview_task is not None and not segment.preview_task.done():
                 segment.preview_task.cancel()
@@ -567,8 +564,6 @@ class PersonaResultState:
                 task.cancel()
         if self.context_task is not None and not self.context_task.done():
             self.context_task.cancel()
-        if self.preview_context_task is not None and not self.preview_context_task.done():
-            self.preview_context_task.cancel()
         for segment in self.segments.values():
             if segment.preview_task is not None and not segment.preview_task.done():
                 segment.preview_task.cancel()

@@ -304,6 +304,7 @@ async def _prepare_independent_motion_context(
     bundle: _MotionRuntimeBundle,
 ) -> IndependentMotionContext:
     """Build one stable context snapshot for all segments in a turn."""
+    started = perf_counter()
     from astrbot.core.interaction.context_builder import (
         get_interaction_persona_prompt_projection,
     )
@@ -328,11 +329,12 @@ async def _prepare_independent_motion_context(
     event_context = resolve_adapter_event_context(event)
     logger.debug(
         "WIRING independent_motion.shared_context_prepared turn_id=%s "
-        "requested_turns=%s message_count=%s image_count=%s",
+        "requested_turns=%s message_count=%s image_count=%s elapsed_ms=%.1f",
         event_context.core_turn_id or "<missing>",
         history_turns,
         len(contexts),
         0,
+        (perf_counter() - started) * 1000,
     )
     capability_payload = _build_motion_static_capability_payload(
         bundle.runtime_state, include_materials=False,

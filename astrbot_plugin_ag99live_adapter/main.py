@@ -540,7 +540,8 @@ class MyPlugin(Star):
             )
             return
 
-        if not isinstance(result_state.preview_context_task, asyncio.Task):
+        context_task = result_state.context_task
+        if not _has_prepared_context_task(context_task):
             async def _prepare_preview_context() -> Any:
                 try:
                     return await await_with_hard_deadline(
@@ -574,7 +575,7 @@ class MyPlugin(Star):
                 _prepare_preview_context(),
                 name=f"ag99live-persona-stream-preview-context-{normalized_result_id[:12]}",
             )
-            result_state.preview_context_task = context_task
+            result_state.context_task = context_task
             result_state.tasks.add(context_task)
             self._independent_motion_tasks.add(context_task)
             context_task.add_done_callback(result_state.tasks.discard)
@@ -597,7 +598,7 @@ class MyPlugin(Star):
                     timeout_seconds = motion_budget_seconds()
                     deadline = loop.time() + timeout_seconds
                     prepared_context = None
-                    context_task = result_state.preview_context_task
+                    context_task = result_state.context_task
                     if isinstance(context_task, asyncio.Task):
                         remaining = deadline - loop.time()
                         if remaining <= 0:
@@ -950,7 +951,7 @@ class MyPlugin(Star):
             # available to the incremental motion stream.
             return
         context_task = result_state.context_task
-        if not isinstance(context_task, asyncio.Task):
+        if not _has_prepared_context_task(context_task):
             async def _prepare_context():
                 try:
                     context_preparation = _prepare_independent_motion_context(
@@ -1468,3 +1469,16 @@ def _configure_noisy_loggers() -> None:
         "pyffmpeg.misc.Paths",
     ):
         logging.getLogger(logger_name).setLevel(logging.CRITICAL)
+
+
+def _has_prepared_context_task(task: Any) -> bool:
+    if not isinstance(task, asyncio.Task):
+        return False
+    if not task.done():
+        return True
+    if task.cancelled():
+        return False
+    try:
+        return task.result() is not None
+    except Exception:
+        return False
