@@ -17,6 +17,7 @@ const SECTION_GROUPS: Record<string, string> = {
   performance_curve: "动作节奏",
   passive_behavior: "动作生成",
   focus_companion: "工作陪伴",
+  day_night: "环境感知",
   vad: "语音输入",
   desktop_return: "主动互动",
   desktop_context: "截图",

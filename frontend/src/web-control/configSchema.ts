@@ -71,6 +71,7 @@ export const CONFIG_ERROR_FALLBACKS: Record<string, string> = {
   independent_motion_provider_required: "启用独立动作生成后必须选择一个 Provider。",
   expression_intensity_thresholds_invalid: "情绪等级分数上限必须按中性、一级、二级依次递增，且二级上限低于 10。",
   passive_behavior_provider_required: "启用后台被动动作后必须选择一个 Provider。",
+  day_night_boundary_order_invalid: "白天开始时间必须早于夜晚开始时间。",
   plugin_config_persistence_unavailable: "当前无法写入插件配置，请在 AstrBot 中检查插件状态。",
   settings_save_failed: "保存失败，配置已回滚到修改前的状态。",
 };

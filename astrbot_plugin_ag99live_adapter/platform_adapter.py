@@ -66,6 +66,7 @@ from .runtime.turn_coordinator import TurnCoordinator
 from .runtime.passive_behavior import PassiveBehaviorRuntime
 from .features import FeatureRuntimeManager
 from .features.focus_break import FocusBreakRuntime
+from .features.day_night import DayNightRuntime
 from .runtime.interaction_orchestrator import InteractionOrchestrator, ProviderEvent
 from .platform_event import OLVPetPlatformEvent
 from .transport.static_resources import StaticResourceServer
@@ -381,6 +382,12 @@ class OLVPetPlatformAdapter(Platform):
             ),
         )
         self.feature_runtime.register(self.focus_break_runtime)
+        self.day_night_runtime = DayNightRuntime(
+            get_settings=lambda: (
+                self.runtime_state.plugin_config.get("day_night", {})
+            ),
+        )
+        self.feature_runtime.register(self.day_night_runtime)
         self.turn_coordinator.set_passive_behavior_interrupt_handler(
             lambda: self.feature_runtime.interrupt("ambient_motion")
         )

@@ -688,6 +688,48 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
         ),
     ),
     ConfigSection(
+        key="day_night",
+        label="昼夜环境",
+        description="按指定时区生成白天和夜晚状态及分界事件，不调用大模型。",
+        fields=(
+            ConfigField(
+                key="enabled",
+                kind="bool",
+                label="启用昼夜状态",
+                description="启用后，Adapter 会维护当前昼夜状态并在分界时发布事件。",
+                default=False,
+            ),
+            ConfigField(
+                key="timezone",
+                kind="text",
+                label="时区",
+                description="填写 IANA 时区，例如 Asia/Shanghai；填写 local 则使用 AstrBot 主机的系统时区。",
+                default="local",
+                max_length=64,
+            ),
+            ConfigField(
+                key="day_start_hour",
+                kind="int",
+                label="白天开始（整点）",
+                description="当地时间到达此小时后进入白天状态。",
+                default=7,
+                minimum=0,
+                maximum=23,
+                step=1,
+            ),
+            ConfigField(
+                key="night_start_hour",
+                kind="int",
+                label="夜晚开始（整点）",
+                description="当地时间到达此小时后进入夜晚状态，必须晚于白天开始时间。",
+                default=19,
+                minimum=0,
+                maximum=23,
+                step=1,
+            ),
+        ),
+    ),
+    ConfigSection(
         key="desktop_presence_capture",
         label="桌面 Presence 采集",
         description="按间隔读取桌面端 Presence 并发布到 Core 状态，不在 Adapter 内提交主动事实。",
@@ -1307,6 +1349,18 @@ def _normalize_cross_field(
         raise ConfigValidationError(
             "expression_intensity_thresholds_invalid",
             "expression_intensity.level_2_max_score",
+        )
+    day_night = normalized.get("day_night")
+    if (
+        day_night
+        and day_night.get("enabled")
+        and day_night.get("day_start_hour") is not None
+        and day_night.get("night_start_hour") is not None
+        and day_night.get("day_start_hour") >= day_night.get("night_start_hour")
+    ):
+        raise ConfigValidationError(
+            "day_night_boundary_order_invalid",
+            "day_night.night_start_hour",
         )
 
 

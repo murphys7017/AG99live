@@ -294,7 +294,7 @@ obs_web_subtitles:
 adapter_companion_feature_runtime_20261218:
   class: architecture_and_feature_foundation
   risk: high
-  status: phase_a_committed_phase_b_focus_break_implemented_pending_live_acceptance
+  status: phase_a_b_committed_phase_c_day_night_implemented_pending_live_acceptance
   scope: >-
     Reorganize Adapter-owned desktop companion features around a lightweight,
     statically registered Feature Runtime. Separate immediate commands, expiring
@@ -315,6 +315,7 @@ adapter_companion_feature_runtime_20261218:
     motion as the first module. Screenshot and Presence collectors remain
     capabilities with their existing plugin lifecycle.
   phase_a_commit: 3aac37d2
+  phase_b_commit: b3c786f7
   phase_b_implementation: >-
     Add input_activity and input_idle_seconds to the optional desktop Presence
     result. Adapter reuses the existing Presence sampler when focus_companion is
@@ -354,4 +355,18 @@ adapter_companion_feature_runtime_20261218:
     next focus cycle after rest. Version, YAML, and whitespace checks passed.
     Live Electron/AstrBot Presence, disconnect, and Web interaction acceptance
     remain pending. Full tests were not run.
+  phase_c_implementation: >-
+    Register a day_night feature that computes day/night from configurable
+    local or IANA timezone and separate day/night boundary hours. Keep the
+    latest snapshot in the per-Platform Feature State Pool and publish an event
+    only when the period changes. The Web feature page shows the current period
+    and time; invalid timezone or reversed boundaries report unavailable. No
+    external request, LLM call, or desktop rendering protocol is added.
+  phase_c_validation: >-
+    Ruff and Python 3.12 compileall passed. Renderer, WebSDK, and Node
+    typechecks plus AstrBot control page production build passed. AstrBot plugin
+    structure check reported 0 errors and 0 warnings. Focused smoke verified a
+    valid IANA timezone, invalid timezone and reversed boundary rejection, and
+    the next day/night boundary calculation. Full tests and live AstrBot,
+    desktop, and Live2D acceptance were not run.
   design_document: docs/02-设计文档/22-Adapter桌面陪伴功能运行时架构.md
