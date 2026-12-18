@@ -34,6 +34,20 @@ def validate_presence_result(payload: dict[str, Any]) -> None:
         or snapshot["state"] not in {"active", "inactive", "confirming", "unknown"}
     ):
         raise ValueError("desktop_presence_identity_invalid")
+    input_activity = snapshot.get("input_activity")
+    if input_activity is not None and (
+        not isinstance(input_activity, str)
+        or input_activity not in {"active", "idle", "blocked", "unknown"}
+    ):
+        raise ValueError("desktop_presence_input_activity_invalid")
+    input_idle_seconds = snapshot.get("input_idle_seconds")
+    if input_idle_seconds is not None and (
+        isinstance(input_idle_seconds, bool)
+        or not isinstance(input_idle_seconds, int | float)
+        or not math.isfinite(input_idle_seconds)
+        or not 0 <= input_idle_seconds <= 31536000
+    ):
+        raise ValueError("desktop_presence_input_idle_seconds_invalid")
     returned = snapshot.get("returned")
     if returned is None:
         return

@@ -46,6 +46,7 @@ let commandRevision = 0;
 function phaseLabel(phase: string): string {
   return ({
     active: "运行中",
+    break_due: "建议休息",
     busy: "暂不可触发",
     cooldown: "冷却中",
     disabled: "已关闭",
@@ -56,7 +57,26 @@ function phaseLabel(phase: string): string {
     stopped: "已停止",
     unavailable: "不可用",
     waiting: "等待连接",
+    focusing: "专注中",
+    idle: "未开始",
+    paused: "已暂停",
+    resting: "休息中",
   } as Record<string, string>)[phase] ?? phase;
+}
+
+function commandAvailable(feature: FeatureInfo, command: FeatureCommand): boolean {
+  const phase = feature.status.phase;
+  if (command.id === "end") {
+    return ["focusing", "paused", "resting", "break_due"].includes(phase);
+  }
+  if (!feature.status.available) return false;
+  if (command.id === "start") return phase === "idle";
+  if (command.id === "pause") return phase === "focusing";
+  if (command.id === "resume") return phase === "paused";
+  if (command.id === "start_break") return phase === "focusing" || phase === "break_due";
+  if (command.id === "finish_break") return phase === "resting";
+  if (command.id === "skip_break") return phase === "break_due";
+  return true;
 }
 
 async function load(): Promise<void> {
@@ -138,7 +158,23 @@ watch(
   { immediate: true },
 );
 
+let refreshTimer: ReturnType<typeof setInterval> | undefined;
+watch(
+  () => props.active && Boolean(props.platformId),
+  (active) => {
+    if (refreshTimer !== undefined) clearInterval(refreshTimer);
+    refreshTimer = undefined;
+    if (active) {
+      refreshTimer = setInterval(() => {
+        if (!loading.value && !pendingCommand.value) void load();
+      }, 5000);
+    }
+  },
+  { immediate: true },
+);
+
 onBeforeUnmount(() => {
+  if (refreshTimer !== undefined) clearInterval(refreshTimer);
   revision += 1;
 });
 </script>
@@ -184,7 +220,7 @@ onBeforeUnmount(() => {
             v-for="command in feature.commands"
             :key="command.id"
             type="button"
-            :disabled="Boolean(pendingCommand) || !feature.status.available"
+            :disabled="Boolean(pendingCommand) || !commandAvailable(feature, command)"
             :title="command.description"
             @click="void execute(feature, command)"
           >

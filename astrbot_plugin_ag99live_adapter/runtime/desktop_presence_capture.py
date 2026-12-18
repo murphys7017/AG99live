@@ -10,6 +10,11 @@ from uuid import uuid4
 
 from astrbot.api import logger
 
+from ..features.signals import (
+    DESKTOP_INPUT_ACTIVITY_EVENT,
+    DESKTOP_INPUT_ACTIVITY_SOURCE,
+    DESKTOP_INPUT_ACTIVITY_STATE,
+)
 from .plugin_runtime import get_plugin_config_snapshot, reconcile_control_platforms
 
 
@@ -33,7 +38,11 @@ def _bounded_number(
     return int(value) if integer else value
 
 
-def _presence_settings(config: dict[str, Any]) -> tuple[dict[str, int], float, bool]:
+def _presence_settings(
+    config: dict[str, Any],
+    *,
+    activity_idle_seconds: Any = 90,
+) -> tuple[dict[str, int], float, bool]:
     enabled = bool(config.get("enabled", False))
     settings = {
         "idle_after_seconds": _bounded_number(
@@ -44,6 +53,14 @@ def _presence_settings(config: dict[str, Any]) -> tuple[dict[str, int], float, b
         ),
         "confirmation_seconds": _bounded_number(
             config, "confirmation_seconds", 3, 3, 10, integer=True
+        ),
+        "activity_idle_seconds": _bounded_number(
+            {"value": activity_idle_seconds},
+            "value",
+            90,
+            15,
+            600,
+            integer=True,
         ),
     }
     interval = float(_bounded_number(config, "poll_interval_seconds", 1, 1, 10))
@@ -83,11 +100,22 @@ class DesktopPresenceCaptureRuntime:
             stage = "config"
             platform_id = "<none>"
             try:
-                raw_config = get_plugin_config_snapshot().config.get(
-                    "desktop_presence_capture", {}
-                )
+                plugin_config = get_plugin_config_snapshot().config
+                raw_config = plugin_config.get("desktop_presence_capture", {})
                 config = raw_config if isinstance(raw_config, dict) else {}
-                settings, interval, enabled = _presence_settings(config)
+                raw_focus_config = plugin_config.get("focus_companion", {})
+                focus_config = (
+                    raw_focus_config if isinstance(raw_focus_config, dict) else {}
+                )
+                settings, interval, presence_enabled = _presence_settings(
+                    config,
+                    activity_idle_seconds=focus_config.get(
+                        "activity_idle_seconds",
+                        90,
+                    ),
+                )
+                focus_enabled = bool(focus_config.get("enabled", False))
+                enabled = presence_enabled or focus_enabled
                 active: dict[str, Any] = {}
                 if enabled:
                     stage = "platform_discovery"
@@ -119,6 +147,23 @@ class DesktopPresenceCaptureRuntime:
                                     hasattr(transport, "_ws_client"),
                                 ),
                                 ("client_uid", hasattr(platform, "client_uid")),
+                                (
+                                    "feature_runtime",
+                                    callable(
+                                        getattr(
+                                            getattr(platform, "feature_runtime", None),
+                                            "set_external_state",
+                                            None,
+                                        )
+                                    )
+                                    and callable(
+                                        getattr(
+                                            getattr(platform, "feature_runtime", None),
+                                            "publish_external_event",
+                                            None,
+                                        )
+                                    ),
+                                ),
                             )
                             if not valid
                         )
@@ -152,6 +197,7 @@ class DesktopPresenceCaptureRuntime:
                 signature_tail = (
                     interval,
                     tuple(settings.items()),
+                    focus_enabled,
                 )
                 stage = "worker_reconciliation"
                 for key, (owner, previous, task) in list(self._workers.items()):
@@ -182,7 +228,12 @@ class DesktopPresenceCaptureRuntime:
                         str(getattr(platform, "client_uid", "") or ""),
                     )
                     task = asyncio.create_task(
-                        self._poll(platform, settings, interval),
+                        self._poll(
+                            platform,
+                            settings,
+                            interval,
+                            publish_feature_activity=focus_enabled,
+                        ),
                         name=f"ag99live.desktop_presence_capture:{key}",
                     )
                     self._workers[key] = (platform, signature, task)
@@ -232,14 +283,56 @@ class DesktopPresenceCaptureRuntime:
         platform: Any,
         settings: dict[str, int],
         interval: float,
+        *,
+        publish_feature_activity: bool,
     ) -> None:
         broker = platform.desktop_presence
         monitor_id = uuid4().hex
+        last_activity_identity: tuple[str, str] | None = None
         last_error = None
         last_error_at = 0.0
         while True:
             try:
-                await broker.read(monitor_id, settings)
+                snapshot = await broker.read(monitor_id, settings)
+                activity = snapshot.get("input_activity")
+                idle_seconds = snapshot.get("input_idle_seconds")
+                boot_id = snapshot.get("boot_id")
+                observed_at = monotonic()
+                if (
+                    publish_feature_activity
+                    and isinstance(activity, str)
+                    and activity in {"active", "idle", "blocked", "unknown"}
+                    and isinstance(boot_id, str)
+                    and isinstance(idle_seconds, int | float)
+                    and not isinstance(idle_seconds, bool)
+                    and platform.feature_runtime.set_external_state(
+                        key=DESKTOP_INPUT_ACTIVITY_STATE,
+                        source_id=DESKTOP_INPUT_ACTIVITY_SOURCE,
+                        value={
+                            "activity": activity,
+                            "idle_seconds": min(max(float(idle_seconds), 0.0), 31536000.0),
+                            "observed_at_monotonic": observed_at,
+                        },
+                        ttl_seconds=max(5.0, interval * 3),
+                    )
+                ):
+                    identity = (boot_id, activity)
+                    if identity != last_activity_identity:
+                        await platform.feature_runtime.publish_external_event(
+                            source_id=DESKTOP_INPUT_ACTIVITY_SOURCE,
+                            kind=DESKTOP_INPUT_ACTIVITY_EVENT,
+                            payload={
+                                "activity": activity,
+                                "idle_seconds": min(
+                                    max(float(idle_seconds), 0.0),
+                                    31536000.0,
+                                ),
+                                "observed_at_monotonic": observed_at,
+                            },
+                            ttl_seconds=max(5.0, interval * 3),
+                            coalesce_key="input_activity",
+                        )
+                        last_activity_identity = identity
                 if last_error is not None:
                     logger.debug(
                         "Desktop presence capture recovered: platform=%s",

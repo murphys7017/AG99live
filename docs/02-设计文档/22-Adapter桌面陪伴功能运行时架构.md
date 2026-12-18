@@ -1,6 +1,6 @@
 # Adapter 桌面陪伴功能运行时架构
 
-> 状态：第一阶段骨架已进入源码；场景模块按优先级逐步接入。
+> 状态：阶段 A 已提交；阶段 B 工作/休息纵向切片已实现，待提交与真实运行验收。
 > 更新日期：2026-12-19
 > 范围：`astrbot_plugin_ag99live_adapter`、AG99live Web 控制页及 Adapter 与 AstrBot Core 的现有接口。
 
@@ -166,19 +166,27 @@ Feature 不调用 `Context.send_message()` 假装策略已经批准，不把回�
 - Web 命令面板显示未受理结果，不把 `accepted: false` 报成成功。
 - 切换 Platform 后丢弃旧命令响应，避免旧状态覆盖当前页面。
 
-静态验证包含 Ruff、Python 3.12 compileall、AstrBot 插件结构检查、Vue renderer 类型检查、控制页生产构建、版本与 YAML 一致性检查，以及双 Platform 同事件 ID 的 Feature Runtime 边界 smoke。完整测试套件未运行。
+阶段 A 静态验证包含 Ruff、Python 3.12 compileall、AstrBot 插件结构检查、Vue renderer 类型检查、控制页生产构建、版本与 YAML 一致性检查，以及双 Platform 同事件 ID 的 Feature Runtime 边界 smoke。阶段 B 验证状态记录在 `.ai/state.yaml`。完整测试套件未运行。
 
 待真实运行验收及后续接入：
 
 - 多 Platform、配置刷新、模块启动失败及断连清理的 AstrBot 运行验证。
 - 真实 Provider 请求被手动触发、忙碌拒绝和用户打断。
-- 桌面状态事件与 State Pool 的生产接入点；当前事件总线和状态池尚未接管现有桌面采集链路。
+- 休息到期后的自然语言提醒或桌面动作消费者；当前工作/休息切片只在 Web 控制台展示状态。
 
 ### 阶段 B：本地状态与工作陪伴
 
-先接入低风险且不需要模型的能力：输入活动聚合、用户可控的工作会话、休息 deadline、安静/专注模式及本地动作反馈。
+已完成首个纵向切片：
 
-完成标准：持续运行不靠 100ms 高频轮询；定时任务在暂停、断连、模式切换和配置更新时正确调整；输入事实不包含原始按键内容；Core Observation 有过期、合并和用户输入撤销语义。
+- Presence 协议携带 `input_activity` 与聚合 `input_idle_seconds`，不记录按键、鼠标内容或窗口标题；旧桌面端不提供这些可选字段时，专注功能显示等待状态。
+- Adapter 在 `focus_companion.enabled` 或原 Presence 采集启用时复用现有系统空闲采样；短期状态按 TTL 刷新，只有 activity 分类变化时才发布事件。
+- `FocusBreakRuntime` 提供开始、暂停、恢复、结束专注，以及开始/结束/跳过休息命令。计时依据桌面输入活跃区间；输入空闲时暂停累计，休息时间按真实时间推进。
+- Web 控制页仅在陪伴功能页面打开期间每 5 秒刷新状态，不增加 Electron 轮询器或 LLM 请求。
+- 专注时长、休息时长和输入空闲阈值由 Adapter 插件配置 schema 提供。
+
+当前切片只在控制台显示工作与休息状态，不自动说话、不伪造对话 Turn，也不新建动作协议。Core Observation 或桌面本地动作反馈需要各自明确的消费者与准入策略后再接入。
+
+待真实运行验收：系统输入空闲暂停与恢复、专注 deadline、休息自动结束、锁屏/断连与配置开关、旧版桌面端无可选活动字段时的等待状态。完整测试套件未运行。
 
 ### 阶段 C：环境与媒体
 

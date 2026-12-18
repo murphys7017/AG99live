@@ -12,7 +12,7 @@ from .contracts import (
     FeatureStatus,
     ManagedFeature,
 )
-from .events import FeatureEventBus, FeatureEventHandler
+from .events import FeatureEvent, FeatureEventBus, FeatureEventHandler
 from .state import FeatureStatePool
 from .values import snapshot_json_value
 
@@ -277,6 +277,46 @@ class FeatureRuntimeManager:
         if record is None or not self._started or record.phase != "running":
             return
         await record.module.interrupt()
+
+    def set_external_state(
+        self,
+        *,
+        key: str,
+        source_id: str,
+        value: Any,
+        ttl_seconds: float,
+    ) -> bool:
+        if not self._started:
+            return False
+        self.states.set(
+            scope_id=self.platform_id,
+            key=key,
+            source_id=source_id,
+            value=value,
+            ttl_seconds=ttl_seconds,
+        )
+        return True
+
+    async def publish_external_event(
+        self,
+        *,
+        source_id: str,
+        kind: str,
+        payload: Mapping[str, Any],
+        ttl_seconds: float = 30.0,
+        coalesce_key: str | None = None,
+    ) -> int:
+        if not self._started:
+            return 0
+        event = FeatureEvent.create(
+            scope_id=self.platform_id,
+            source_id=source_id,
+            kind=kind,
+            payload=payload,
+            ttl_seconds=ttl_seconds,
+            coalesce_key=coalesce_key,
+        )
+        return await self.events.publish(event)
 
 
 __all__ = ["FeatureRuntimeManager"]

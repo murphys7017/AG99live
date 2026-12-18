@@ -4,6 +4,7 @@ export interface DesktopPresenceSettings {
   idle_after_seconds: number;
   minimum_away_seconds: number;
   confirmation_seconds: number;
+  activity_idle_seconds?: number;
 }
 
 export interface DesktopPresenceRequest {
@@ -17,6 +18,8 @@ export interface DesktopPresenceSnapshot {
   boot_id: string;
   sequence: number;
   state: "active" | "inactive" | "confirming" | "unknown";
+  input_activity: "active" | "idle" | "blocked" | "unknown";
+  input_idle_seconds: number;
   returned: {
     event_id: string;
     basis: "unlock" | "resume" | "input_resumed";
@@ -35,5 +38,9 @@ export function isDesktopPresenceRequest(value: unknown): value is DesktopPresen
     && !!settings && typeof settings === "object"
     && Number.isInteger(settings.idle_after_seconds) && settings.idle_after_seconds >= 30 && settings.idle_after_seconds <= 3600
     && Number.isInteger(settings.minimum_away_seconds) && settings.minimum_away_seconds >= 10 && settings.minimum_away_seconds <= 3600
-    && Number.isInteger(settings.confirmation_seconds) && settings.confirmation_seconds >= 3 && settings.confirmation_seconds <= 10;
+    && Number.isInteger(settings.confirmation_seconds) && settings.confirmation_seconds >= 3 && settings.confirmation_seconds <= 10
+    && (settings.activity_idle_seconds === undefined
+      || (Number.isInteger(settings.activity_idle_seconds)
+        && settings.activity_idle_seconds >= 15
+        && settings.activity_idle_seconds <= 600));
 }

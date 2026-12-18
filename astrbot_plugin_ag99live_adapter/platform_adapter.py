@@ -65,6 +65,7 @@ from .transport.websocket_server import WebSocketTransport
 from .runtime.turn_coordinator import TurnCoordinator
 from .runtime.passive_behavior import PassiveBehaviorRuntime
 from .features import FeatureRuntimeManager
+from .features.focus_break import FocusBreakRuntime
 from .runtime.interaction_orchestrator import InteractionOrchestrator, ProviderEvent
 from .platform_event import OLVPetPlatformEvent
 from .transport.static_resources import StaticResourceServer
@@ -374,6 +375,12 @@ class OLVPetPlatformAdapter(Platform):
             platform_id=self.platform_id,
         )
         self.feature_runtime.register(self.passive_behavior_runtime)
+        self.focus_break_runtime = FocusBreakRuntime(
+            get_settings=lambda: (
+                self.runtime_state.plugin_config.get("focus_companion", {})
+            ),
+        )
+        self.feature_runtime.register(self.focus_break_runtime)
         self.turn_coordinator.set_passive_behavior_interrupt_handler(
             lambda: self.feature_runtime.interrupt("ambient_motion")
         )

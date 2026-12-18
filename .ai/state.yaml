@@ -294,7 +294,7 @@ obs_web_subtitles:
 adapter_companion_feature_runtime_20261218:
   class: architecture_and_feature_foundation
   risk: high
-  status: source_review_and_boundary_smoke_complete_pending_live_acceptance
+  status: phase_a_committed_phase_b_focus_break_implemented_pending_live_acceptance
   scope: >-
     Reorganize Adapter-owned desktop companion features around a lightweight,
     statically registered Feature Runtime. Separate immediate commands, expiring
@@ -314,6 +314,16 @@ adapter_companion_feature_runtime_20261218:
     FeatureStatePool, status/command API and Web panel. Register passive ambient
     motion as the first module. Screenshot and Presence collectors remain
     capabilities with their existing plugin lifecycle.
+  phase_a_commit: 3aac37d2
+  phase_b_implementation: >-
+    Add input_activity and input_idle_seconds to the optional desktop Presence
+    result. Adapter reuses the existing Presence sampler when focus_companion is
+    enabled, refreshes a short TTL state snapshot, and publishes only activity
+    classification changes. Add a local FocusBreakRuntime with manual
+    focus/pause/resume/end and break start/finish/skip commands; active time
+    follows the configured idle threshold and rest time uses a monotonic
+    deadline. The Web panel refreshes status only while visible. No LLM request,
+    chat Turn, proactive Observation, or new motion protocol is introduced.
   constraints:
     - no dynamic module discovery or second AstrBot PluginManager
     - no duplicate Provider, ASR, TTS, Conversation, Memory or proactive policy manager
@@ -334,4 +344,14 @@ adapter_companion_feature_runtime_20261218:
     production build passed; version consistency, YAML parsing, and
     git diff --check passed. Full tests and live AstrBot, desktop, Provider,
     and Live2D acceptance were not run.
+  phase_b_validation: >-
+    Changed Python files passed Ruff and Python 3.12 compileall. Renderer,
+    WebSDK, and Node typechecks passed; AstrBot control page production build
+    passed. AstrBot plugin structure check reported 0 errors and 0 warnings.
+    Protocol boundary smoke accepted old and extended Presence payloads and
+    rejected an invalid activity category. A focused fake-clock smoke verified
+    idle-threshold accounting, the focus deadline, and automatic start of the
+    next focus cycle after rest. Version, YAML, and whitespace checks passed.
+    Live Electron/AstrBot Presence, disconnect, and Web interaction acceptance
+    remain pending. Full tests were not run.
   design_document: docs/02-设计文档/22-Adapter桌面陪伴功能运行时架构.md

@@ -21,10 +21,15 @@ export class PresenceDetector {
   constructor(private readonly bootId: string) {}
 
   configure(identity: string, settings: DesktopPresenceSettings): void {
-    const next = JSON.stringify([identity, settings]);
+    const next = JSON.stringify([
+      identity,
+      settings.idle_after_seconds,
+      settings.minimum_away_seconds,
+      settings.confirmation_seconds,
+    ]);
+    this.settings = { activity_idle_seconds: 90, ...settings };
     if (next === this.identity) return;
     this.identity = next;
-    this.settings = { ...settings };
     this.initialized = this.armed = false;
     this.previousInputAt = -Infinity;
     this.away = this.candidate = this.returned = null;
@@ -43,8 +48,13 @@ export class PresenceDetector {
     if (!this.settings || !Number.isFinite(idleSeconds) || idleSeconds < 0) {
       this.initialized = this.armed = false;
       this.away = this.candidate = null;
-      return this.snapshot(now, "unknown");
+      return this.snapshot(now, "unknown", "unknown");
     }
+    const inputActivity = blocked
+      ? "blocked"
+      : idleSeconds >= (this.settings.activity_idle_seconds ?? 90)
+        ? "idle"
+        : "active";
     const inputAt = now - idleSeconds * 1000;
     if (!this.initialized) {
       this.initialized = true;
@@ -53,11 +63,15 @@ export class PresenceDetector {
       if (blocked || idleSeconds >= this.settings.idle_after_seconds) {
         this.away = { basis: blocked ? "unlock" : "input_resumed", since: now, eligible: false };
       }
-      return this.snapshot(now, blocked || this.away ? "inactive" : "active");
+      return this.snapshot(
+        now,
+        blocked || this.away ? "inactive" : "active",
+        inputActivity,
+      );
     }
     if (blocked) {
       this.depart(now);
-      return this.snapshot(now, "inactive");
+      return this.snapshot(now, "inactive", inputActivity);
     }
     if (!this.away && idleSeconds >= this.settings.idle_after_seconds) {
       this.away = { basis: "input_resumed", since: inputAt, eligible: this.armed };
@@ -95,12 +109,24 @@ export class PresenceDetector {
     // Idle seconds are integral. A >1.5s advance after confirmation proves a
     // further input; one mouse bump followed by increasing idle time cannot pass.
     this.previousInputAt = Math.max(this.previousInputAt, inputAt);
-    return this.snapshot(now, this.candidate ? "confirming" : this.away ? "inactive" : "active");
+    return this.snapshot(
+      now,
+      this.candidate ? "confirming" : this.away ? "inactive" : "active",
+      inputActivity,
+    );
   }
 
-  private snapshot(now: number, state: DesktopPresenceSnapshot["state"]): DesktopPresenceSnapshot {
+  private snapshot(
+    now: number,
+    state: DesktopPresenceSnapshot["state"],
+    inputActivity: DesktopPresenceSnapshot["input_activity"],
+  ): DesktopPresenceSnapshot {
     return {
       boot_id: this.bootId, sequence: this.sequence, state,
+      input_activity: inputActivity,
+      input_idle_seconds: Number.isFinite(now) && this.initialized
+        ? Math.max(0, (now - this.previousInputAt) / 1000)
+        : 0,
       returned: this.returned ? { ...this.returned.value,
         age_seconds: Math.max(0, (now - this.returned.at) / 1000) } : null,
     };
