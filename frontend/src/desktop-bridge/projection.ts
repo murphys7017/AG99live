@@ -77,7 +77,7 @@ export interface DesktopRuntimeSnapshotOutput {
   microphoneDevices: DesktopMicrophoneDevice[];
   motionEngineSettings: ModelEngineSettings;
   live2dPresentationSettings: Live2dPresentationSettings;
-  motionPlaybackRecords: DesktopMotionPlaybackRecord[];
+  motionPlaybackRecords: readonly DesktopMotionPlaybackRecord[];
   connectionState: string;
   connectionLabel: string;
   connectionStatusMessage: string;
@@ -96,7 +96,7 @@ export interface DesktopRuntimeSnapshotOutput {
   lastAssistantText: string;
   lastTranscription: string;
   lastImageCount: number;
-  historyEntries: DesktopHistoryEntry[];
+  historyEntries: readonly DesktopHistoryEntry[];
   manualPreviewText: string;
   latestAssistantFeedback: DesktopAssistantFeedbackState;
 }
@@ -132,10 +132,14 @@ export function buildDesktopRuntimeSnapshot(
   input: DesktopRuntimeSnapshotInput,
 ): DesktopRuntimeSnapshotOutput {
   const p = input.adapter;
-  const lastSent = p.historyEntries
-    .slice()
-    .reverse()
-    .find((entry) => entry.role === "user")?.text ?? "";
+  let lastSent = "";
+  for (let index = p.historyEntries.length - 1; index >= 0; index -= 1) {
+    const entry = p.historyEntries[index];
+    if (entry.role === "user") {
+      lastSent = entry.text;
+      break;
+    }
+  }
 
   return {
     adapterAddress: p.adapterAddress,
@@ -146,7 +150,7 @@ export function buildDesktopRuntimeSnapshot(
     live2dPresentationSettings: cloneLive2dPresentationSettings(
       input.live2dPresentationSettings,
     ),
-    motionPlaybackRecords: [...input.motionPlaybackRecords],
+    motionPlaybackRecords: input.motionPlaybackRecords,
     connectionState: input.connectionState,
     connectionLabel: input.connectionLabel,
     connectionStatusMessage: p.connectionStatusMessage,
@@ -165,7 +169,7 @@ export function buildDesktopRuntimeSnapshot(
     lastAssistantText: p.lastAssistantText,
     lastTranscription: p.lastTranscription,
     lastImageCount: p.lastImageCount,
-    historyEntries: [...p.historyEntries],
+    historyEntries: p.historyEntries,
     manualPreviewText: input.manualPreviewText,
     latestAssistantFeedback: { ...input.latestAssistantFeedback },
   };

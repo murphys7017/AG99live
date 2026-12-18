@@ -2,6 +2,7 @@ import {
   inject,
   reactive,
   readonly,
+  toRaw,
   type InjectionKey,
 } from "vue";
 import type {
@@ -14,6 +15,7 @@ import type {
   DesktopMotionTuningSamplesStatus,
   DesktopRuntimeCommand,
   DesktopRuntimeSnapshot,
+  DesktopRuntimeSnapshotInput,
   DesktopWindowVisibilityState,
 } from "../types/desktop";
 import {
@@ -58,7 +60,7 @@ export interface DesktopBridgeInstance {
   state: DeepReadonly<DesktopBridgeState>;
   start: () => void;
   dispose: () => void;
-  publishSnapshot: (snapshot: DesktopRuntimeSnapshot) => void;
+  publishSnapshot: (snapshot: DesktopRuntimeSnapshotInput) => void;
   publishModelProjectionSnapshot: (snapshot: DesktopModelProjectionSnapshot) => void;
   publishMotionTuningSamples: (
     samples: unknown,
@@ -131,13 +133,6 @@ function reuseStableRuntimeSnapshotCollections(
     )
       ? previous.microphoneDevices
       : next.microphoneDevices,
-    historyEntries: sameCollection(
-      previous.historyEntries,
-      next.historyEntries,
-      (item) => `${item.id}:${item.role}:${item.timestamp}:${item.text}`,
-    )
-      ? previous.historyEntries
-      : next.historyEntries,
     motionPlaybackRecords: sameCollection(
       previous.motionPlaybackRecords,
       next.motionPlaybackRecords,
@@ -181,7 +176,10 @@ export function createDesktopBridge(): DesktopBridgeInstance {
 
   let started = false;
   let publishedSnapshot: DesktopRuntimeSnapshot | null = null;
-  let publishedRecords: DesktopRuntimeSnapshot["motionPlaybackRecords"] | null = null;
+  let publishedRecords: readonly DesktopRuntimeSnapshot["motionPlaybackRecords"][number][] | null = null;
+  let publishedHistorySource: DesktopRuntimeSnapshotInput["historyEntries"] | null = null;
+  let publishedHistoryLength = -1;
+  let publishedHistoryLatestId: string | null = null;
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
   let runtimeChannel: BroadcastChannel | null = null;
   let removeRuntimeBridgeListener: (() => void) | null = null;
@@ -190,12 +188,11 @@ export function createDesktopBridge(): DesktopBridgeInstance {
   const commandListeners = new Set<(command: DesktopRuntimeCommand) => void>();
 
   function sendRuntimeBridgeMessage(payload: RuntimeBridgeMessage): void {
-    const nextPayload = cloneJson(payload);
     if (desktopHostPort.getApi()) {
-      desktopHostPort.getApi()!.sendRuntimeBridgeMessage(nextPayload);
+      desktopHostPort.getApi()!.sendRuntimeBridgeMessage(payload);
       return;
     }
-    runtimeChannel?.postMessage(nextPayload);
+    runtimeChannel?.postMessage(payload);
   }
 
   function start(): void {
@@ -215,7 +212,7 @@ export function createDesktopBridge(): DesktopBridgeInstance {
         return;
       }
       if (payload.kind === "snapshot" || payload.kind === "snapshot_delta") {
-        const previous = state.snapshot;
+        const previous = toRaw(state.snapshot);
         if (payload.kind === "snapshot_delta" &&
           (payload.patch?._publisherId !== previous._publisherId || payload.baseRevision !== previous._revision)) {
           if (payload.patch?._publisherId !== previous._publisherId || (payload.patch?._revision ?? 0) > previous._revision) {
@@ -249,7 +246,7 @@ export function createDesktopBridge(): DesktopBridgeInstance {
           });
         }
         const stabilizedSnapshot = reuseStableRuntimeSnapshotCollections(
-          state.snapshot,
+          toRaw(state.snapshot),
           nextSnapshot,
         );
         state.snapshot = stabilizedSnapshot;
@@ -342,6 +339,9 @@ export function createDesktopBridge(): DesktopBridgeInstance {
     if (publishedSnapshot) persistRuntimeSnapshot(publishedSnapshot);
     publishedSnapshot = null;
     publishedRecords = null;
+    publishedHistorySource = null;
+    publishedHistoryLength = -1;
+    publishedHistoryLatestId = null;
     removeStorageListener?.();
     removeStorageListener = null;
     removeWindowStateListener?.();
@@ -353,26 +353,42 @@ export function createDesktopBridge(): DesktopBridgeInstance {
     commandListeners.clear();
   }
 
-  function publishSnapshot(snapshot: DesktopRuntimeSnapshot): void {
+  function publishSnapshot(snapshot: DesktopRuntimeSnapshotInput): void {
     const records = snapshot.motionPlaybackRecords;
     const sameRecords = publishedRecords && publishedSnapshot &&
       records.length === publishedRecords.length && records.every((record, i) => record === publishedRecords![i]);
+    const latestHistoryEntry = snapshot.historyEntries[snapshot.historyEntries.length - 1];
+    const sameHistory = Boolean(
+      publishedSnapshot
+      && snapshot.historyEntries === publishedHistorySource
+      && snapshot.historyEntries.length === publishedHistoryLength
+      && latestHistoryEntry?.id === publishedHistoryLatestId,
+    );
+    const currentSnapshot = toRaw(state.snapshot);
+    const stableInput = sameHistory
+      ? { ...snapshot, historyEntries: currentSnapshot.historyEntries }
+      : snapshot;
     const nextSnapshot = safeNormalizeSnapshot(
-      sameRecords ? { ...snapshot, motionPlaybackRecords: state.snapshot.motionPlaybackRecords } : snapshot,
-      "publish", state.snapshot,
+      sameRecords
+        ? { ...stableInput, motionPlaybackRecords: currentSnapshot.motionPlaybackRecords }
+        : stableInput,
+      "publish", currentSnapshot,
     );
     if (!nextSnapshot) {
       throw new Error("[DesktopBridge] publish snapshot rejected.");
     }
     const stabilizedSnapshot = reuseStableRuntimeSnapshotCollections(
-      state.snapshot,
+      currentSnapshot,
       nextSnapshot,
     );
-    const previous = state.snapshot;
+    const previous = currentSnapshot;
     const sendDelta = publishedSnapshot !== null && previous._publisherId === stabilizedSnapshot._publisherId;
     state.snapshot = stabilizedSnapshot;
     publishedSnapshot = stabilizedSnapshot;
     publishedRecords = records;
+    publishedHistorySource = snapshot.historyEntries;
+    publishedHistoryLength = snapshot.historyEntries.length;
+    publishedHistoryLatestId = latestHistoryEntry?.id ?? null;
     if (!sendDelta || (!runtimeChannel && !desktopHostPort.getApi())) {
       persistRuntimeSnapshot(stabilizedSnapshot);
       sendRuntimeBridgeMessage({ kind: "snapshot", snapshot: stabilizedSnapshot });

@@ -286,6 +286,15 @@ export interface DesktopRuntimeSnapshot {
   latestAssistantFeedback: DesktopAssistantFeedbackState;
 }
 
+export type DesktopRuntimeSnapshotInput = Omit<
+  DesktopRuntimeSnapshot,
+  "microphoneDevices" | "motionPlaybackRecords" | "historyEntries"
+> & {
+  microphoneDevices: readonly DesktopMicrophoneDevice[];
+  motionPlaybackRecords: readonly DesktopMotionPlaybackRecord[];
+  historyEntries: readonly DesktopHistoryEntry[];
+};
+
 export interface DesktopMicrophoneDevice {
   deviceId: string;
   label: string;

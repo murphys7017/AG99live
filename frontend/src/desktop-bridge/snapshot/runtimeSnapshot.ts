@@ -7,7 +7,6 @@ import type { MotionResourcePayload } from "../../types/protocol.js";
 import {
   buildDefaultModelEngineSettings,
   cloneModelEngineSettings,
-  normalizeModelEngineSettings,
 } from "../../model-engine/settings.js";
 import {
   buildDefaultLive2dPresentationSettings,
@@ -118,29 +117,78 @@ export function normalizeSnapshot(snapshot: DesktopRuntimeSnapshot, previous?: D
   const historyEntries = Array.isArray(snapshot.historyEntries)
     ? snapshot.historyEntries
     : [];
+  const motionEngineSettings = previous
+    && previous.motionEngineSettings === snapshot.motionEngineSettings
+    ? previous.motionEngineSettings
+    : cloneModelEngineSettings(snapshot.motionEngineSettings);
+  const live2dPresentationSettings = previous
+    && previous.live2dPresentationSettings === snapshot.live2dPresentationSettings
+    ? previous.live2dPresentationSettings
+    : cloneLive2dPresentationSettings(snapshot.live2dPresentationSettings);
+  const pttKeyBinding = previous && previous.pttKeyBinding === snapshot.pttKeyBinding
+    ? previous.pttKeyBinding
+    : normalizePttKeyBinding(snapshot.pttKeyBinding);
+  const pttHookStatus = previous && previous.pttHookStatus === snapshot.pttHookStatus
+    ? previous.pttHookStatus
+    : normalizePttHookStatus(snapshot.pttHookStatus);
+  const latestAssistantFeedback = previous
+    && previous.latestAssistantFeedback === snapshot.latestAssistantFeedback
+    ? previous.latestAssistantFeedback
+    : normalizeAssistantFeedbackState(snapshot.latestAssistantFeedback);
   return {
     ...defaultSnapshot,
     ...runtimeSnapshot,
     _publisherId: snapshot._publisherId.trim(),
     _revision: snapshot._revision,
-    motionEngineSettings: cloneModelEngineSettings(
-      normalizeModelEngineSettings(snapshot.motionEngineSettings),
-    ),
-    live2dPresentationSettings: cloneLive2dPresentationSettings(
-      snapshot.live2dPresentationSettings,
-    ),
+    motionEngineSettings: previous
+      && shallowEqual(previous.motionEngineSettings, motionEngineSettings)
+      ? previous.motionEngineSettings
+      : motionEngineSettings,
+    live2dPresentationSettings: previous
+      && shallowEqual(previous.live2dPresentationSettings, live2dPresentationSettings)
+      ? previous.live2dPresentationSettings
+      : live2dPresentationSettings,
     motionPlaybackRecords: previous && previous.motionPlaybackRecords === snapshot.motionPlaybackRecords
       ? previous.motionPlaybackRecords : Array.isArray(snapshot.motionPlaybackRecords)
       ? snapshot.motionPlaybackRecords.map(cloneMotionPlaybackRecord).filter(isPresent)
       : [],
-    historyEntries: historyEntries.map((entry) => ({ ...entry })),
-    pttKeyBinding: normalizePttKeyBinding(snapshot.pttKeyBinding),
-    pttHookStatus: normalizePttHookStatus(snapshot.pttHookStatus),
+    historyEntries: previous && previous.historyEntries === snapshot.historyEntries
+      ? previous.historyEntries
+      : previous && sameHistoryEntries(previous.historyEntries, historyEntries)
+        ? previous.historyEntries
+        : historyEntries.map((entry) => ({ ...entry })),
+    pttKeyBinding: previous && shallowEqual(previous.pttKeyBinding, pttKeyBinding)
+      ? previous.pttKeyBinding
+      : pttKeyBinding,
+    pttHookStatus: previous && shallowEqual(previous.pttHookStatus, pttHookStatus)
+      ? previous.pttHookStatus
+      : pttHookStatus,
     manualPreviewText: normalizeText(snapshot.manualPreviewText),
-    latestAssistantFeedback: normalizeAssistantFeedbackState(
-      snapshot.latestAssistantFeedback,
-    ),
+    latestAssistantFeedback: previous
+      && shallowEqual(previous.latestAssistantFeedback, latestAssistantFeedback)
+      ? previous.latestAssistantFeedback
+      : latestAssistantFeedback,
   };
+}
+
+function sameHistoryEntries(
+  previous: readonly DesktopRuntimeSnapshot["historyEntries"][number][],
+  next: readonly DesktopRuntimeSnapshot["historyEntries"][number][],
+): boolean {
+  return previous.length === next.length && previous.every((entry, index) => {
+    const candidate = next[index];
+    return entry.id === candidate.id
+      && entry.role === candidate.role
+      && entry.timestamp === candidate.timestamp
+      && entry.text === candidate.text;
+  });
+}
+
+function shallowEqual<TValue extends object>(left: TValue, right: TValue): boolean {
+  const leftKeys = Object.keys(left) as (keyof TValue)[];
+  const rightKeys = Object.keys(right) as (keyof TValue)[];
+  return leftKeys.length === rightKeys.length
+    && leftKeys.every((key) => Object.is(left[key], right[key]));
 }
 
 function normalizeAssistantFeedbackState(

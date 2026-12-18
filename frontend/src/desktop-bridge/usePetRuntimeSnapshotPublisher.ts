@@ -11,7 +11,7 @@ import type {
   DesktopMotionPlaybackRecord,
   DesktopPttKeyBinding,
   DesktopPttHookStatus,
-  DesktopRuntimeSnapshot,
+  DesktopRuntimeSnapshotInput,
   DesktopMotionTuningSamplesStatus,
 } from "../types/desktop";
 import type { ModelSummary, SystemServerInfoPayload } from "../types/protocol";
@@ -54,7 +54,7 @@ interface PetRuntimeSnapshotAdapterPort {
 }
 
 interface PetRuntimeSnapshotBridgePort {
-  publishSnapshot: (snapshot: DesktopRuntimeSnapshot) => void;
+  publishSnapshot: (snapshot: DesktopRuntimeSnapshotInput) => void;
   publishMotionTuningSamples: (
     samples: unknown,
     status: DesktopMotionTuningSamplesStatus,
@@ -200,43 +200,58 @@ export function createPetRuntimeSnapshotPublisher(
 
   const runtimeSnapshotWatchSource = () => {
     const a = options.adapter.state;
-    return {
-      adapter: {
-        address: a.address,
-        desktopScreenshotOnSendEnabled: a.desktopScreenshotOnSendEnabled,
-        microphoneDeviceId: a.microphoneDeviceId,
-        microphoneDevices: a.microphoneDevices,
-        statusMessage: a.statusMessage,
-        serverInfo: a.serverInfo,
-        lastAssistantText: a.lastAssistantText,
-        lastTranscription: a.lastTranscription,
-        lastImageCount: a.lastImageCount,
-        currentTurnId: a.currentTurnId,
-        micCapturing: a.micCapturing,
-        microphoneStandby: a.microphoneStandby,
-        isPlayingAudio: a.isPlayingAudio,
-        pttModeEnabled: a.pttModeEnabled,
-        pttKeyBinding: a.pttKeyBinding,
-        pttHookStatus: a.pttHookStatus,
-        historyEntries: a.historyEntries,
-      },
-      motionEngineSettings: options.motionEngineSettings,
-      live2dPresentationSettings: options.live2dPresentationSettings,
-      motionPlaybackRecords: options.motionPlaybackRecords.value,
-      connectionState: options.connectionState.value,
-      connectionLabel: options.connectionLabel.value,
-      stageMessage: options.stageMessage.value,
-      aiState: options.aiState.value,
-      lastUpdated: options.modelSyncState.lastUpdated,
-      manualPreviewText: options.manualPreviewText.value,
-      latestAssistantFeedback: options.latestAssistantFeedback.value,
-    };
+    // History entries are append-only; tracking the tail avoids traversing old entries per text chunk.
+    const latestHistoryEntry = a.historyEntries[a.historyEntries.length - 1];
+    const feedback = options.latestAssistantFeedback.value;
+    return [
+      a.address,
+      a.desktopScreenshotOnSendEnabled,
+      a.microphoneDeviceId,
+      a.microphoneDevices,
+      a.statusMessage,
+      a.serverInfo?.ws_url,
+      a.serverInfo?.http_base_url,
+      a.lastAssistantText,
+      a.lastTranscription,
+      a.lastImageCount,
+      a.currentTurnId,
+      a.micCapturing,
+      a.microphoneStandby,
+      a.isPlayingAudio,
+      a.pttModeEnabled,
+      a.pttKeyBinding.code,
+      a.pttKeyBinding.label,
+      a.pttKeyBinding.uiohookKeycode,
+      a.pttHookStatus.available,
+      a.pttHookStatus.enabled,
+      a.pttHookStatus.keycode,
+      a.pttHookStatus.reason,
+      a.pttHookStatus.updatedAt,
+      a.historyEntries.length,
+      latestHistoryEntry?.id,
+      latestHistoryEntry?.role,
+      latestHistoryEntry?.timestamp,
+      latestHistoryEntry?.text,
+      options.motionEngineSettings.motionIntensityScale,
+      options.live2dPresentationSettings.ambientMotionEnabled,
+      options.live2dPresentationSettings.physicsResponseScale,
+      options.live2dPresentationSettings.renderDprCap,
+      options.motionPlaybackRecords.value,
+      options.connectionState.value,
+      options.connectionLabel.value,
+      options.stageMessage.value,
+      options.aiState.value,
+      options.modelSyncState.lastUpdated,
+      options.manualPreviewText.value,
+      feedback.available,
+      feedback.approved,
+    ];
   };
 
   const stopRuntimeSnapshotWatch = watch(
     runtimeSnapshotWatchSource,
     scheduleRuntimeSnapshotPublish,
-    { deep: true, immediate: true },
+    { immediate: true },
   );
 
   function publishRuntimeSnapshot(): void {
