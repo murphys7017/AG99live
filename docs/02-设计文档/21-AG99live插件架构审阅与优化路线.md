@@ -1,14 +1,14 @@
 # AG99live 插件架构审阅与优化路线
 
-> **状态：阶段 1 静态盘点基本完成；阶段 2 的宿主依赖收口和本轮 Electron/Python 定向清理已完成源码改造；Turn/Segment 真实链路核验仍待推进，最终运行验收待用户执行。**
+> **状态：阶段 1 静态盘点基本完成；阶段 2 的宿主依赖收口及前端/Electron/Python 定向清理已完成源码改造；Turn/Segment 真实链路核验仍待推进，最终运行验收待用户执行。**
 >
-> **更新日期：2026-12-17**
+> **更新日期：2026-12-18**
 >
-> AG99live 基线：`D:\GitHub\AG99live`，`main`，`cdbb7610`。
+> AG99live 基线：`D:\GitHub\AG99live`，`main`，`a0a2a5f3`。
 > 官方对照：`C:\Users\Administrator\Downloads\AstrBot\AstrBot`，`master`，
 > `7164625377d7bb2f0386048b08461b68862fea55`，项目版本 `4.30.5`。
 >
-> 官方 checkout 仅作为版本对照；不要把官方 checkout、当前维护分支和 AG99live 生成部署目录混作同一源码。当前维护中的 AstrBot 工作区有未提交改动；AG99live 工作区含本轮之前已存在的历史只读化、Electron Profile Editor 移除和本轮改动，均未提交。
+> 官方 checkout 仅作为版本对照；不要把官方 checkout、当前维护分支和 AG99live 生成部署目录混作同一源码。当前维护中的 AstrBot 工作区有未提交改动。AG99live 本轮代码已提交；字幕服务远程访问修改仍在工作区，未包含在本轮提交中。
 
 ### 文档职责
 
@@ -26,6 +26,10 @@
 | 旧 Motion Provider 通道清理 | 源码已移除 | 旧通道没有生产调用方；实际 Persona/独立/被动动作生成及 Turn 动作任务取消继续由 AG99live 动作域持有 |
 | Electron Profile Editor 与 WebSocket 保存协议 | Editor 窗口已移除；旧保存协议本轮移除 | Web 控制页 Profile Editor 仍通过已认证 REST `/control/profile` 保存；Profile 校验、revision 检查、落盘与模型同步保留 |
 | 会话历史职责 | 已收敛为只读 | Web 控制页保留会话列表、查看和刷新；Adapter 只读 AstrBot 会话记录，不创建、切换或删除会话 |
+| Electron Action Lab 窗口与快照数据 | 已移除 | Motion Lab 与动作调校继续保留在 Web 控制页；Electron 不再携带 Action Lab 专用窗口、菜单和模型预览快照 |
+| Motion Lab 事件更新 | 已切换为 SSE 推送 | Web 页面订阅时收一次快照，之后接收新事件；隐藏页面或离开页面时取消订阅，订阅队列有界并在溢出时重新同步 |
+| 桌面设置页自动刷新 | 已改为缓存快照轮询 | 每 8 秒只读 Adapter broker 快照以发现连接状态变化；全量桌面查询保留给用户显式刷新，设置失败时仍核对实际值 |
+| Web 调轴动作预览 | 已恢复 | Web 调整后的编译动作经已有预览协议送到桌面 ModelEngine；历史参数计划和动作意图仍使用原有入口 |
 | 阶段 4：Turn/Segment 协作核验 | 静态 owner 已列出，真实链路待核验 | 不因状态字段或名称相似合并不同事实 |
 | 阶段 5：组合根 factory | 暂缓，条件性工作 | 只有真实测试隔离、重复装配或生命周期问题能证明收益时才启动 |
 | 运行验收 | 待用户执行 | 已提交改动经 post-commit 钩子部署；部署不等于 AstrBot 已重载或运行通过 |
@@ -60,9 +64,9 @@ Use Cases / Turn and Segment Coordination
 
 ## 范围与限制
 
-本轮检查了插件源码、AG99live 架构图和设计文档，以及用户提供的官方 AstrBot checkout。静态搜索统计出 13 个生产模块引用 `astrbot.core`；额外 5 个命中来自测试。
+本轮检查了插件源码、Electron/Web 前端调用链、AG99live 架构图和设计文档，以及用户提供的官方 AstrBot checkout。静态搜索统计出 13 个生产模块引用 `astrbot.core`；额外 5 个命中来自测试。
 
-没有启动官方 AstrBot 或 AG99，没有真实验证插件加载、Platform 实例生命周期、Provider/TTS、桌面播放或 Live2D。本轮完成 Electron IPC 调用面与 Python 历史、Profile、Stream Host 边界的定向审阅，但不等同于逐符号审阅所有 Electron/Native 运行时。源码行数用于定位审阅热点，不直接证明冗余或应拆分。
+没有启动官方 AstrBot 或 AG99，没有真实验证插件加载、Platform 实例生命周期、Provider/TTS、桌面播放或 Live2D。本轮检查 MotionLab SSE 队列、桌面设置刷新调用链、Web 动作预览协议，以及 Electron 光标采样的用途；这不等同于逐符号审阅所有 Electron/Native 运行时。源码行数用于定位审阅热点，不直接证明冗余或应拆分。
 
 官方对照仅代表该本地 checkout 的当前状态，不代表所有历史或未来官方版本。兼容范围还需由项目明确支持的最低/目标版本与 CI 矩阵定义。
 
@@ -365,10 +369,10 @@ git diff --check
 
 ## 下一步
 
-临时媒体、运行时配置目录、文本流能力检查和 pre-action Persona 投影的宿主依赖已收口到 AstrBot adapter/ProviderRegistry 边界；AG99live 不再直接调用 AstrBot Memory API，由 AstrBot 的正式 Prompt collector 管理 Memory；会话历史桥接继续服务桌面历史 UI。媒体路径、配置文件位置、流式支持语义与正式对话输入保持原约定。相关运行行为仍待用户重载后验证。4 项环境配方测试和断连 stub 测试的修正由用户处理，不作为本轮架构改造的前置任务。
+临时媒体、运行时配置目录、文本流能力检查和 pre-action Persona 投影的宿主依赖已收口到 AstrBot adapter/ProviderRegistry 边界；AG99live 不直接管理 AstrBot Memory，会话历史桥接只读 AstrBot 记录。相关运行行为仍待用户重载后验证。
 
-旧 Motion Provider 通道已按调用链审阅结果移除；下一步回到阶段 4，继续核对普通文本、TTS + Motion Segment、用户打断和断连/重连四条真实链路。动作生成仍在 AG99live Motion 域内，桌面仍负责实际播放与动作执行事实；不要把这次 Provider 清理误读为删除 Motion 功能。
+Electron 动作实验室窗口、无消费者的 base action preview 快照及配套传输已移除；Web 动作实验室保留并通过 SSE 接收 MotionLab 记录，调轴预览继续复用 ModelEngine 的编译动作入口。桌面设置自动刷新只读取缓存快照；用户手动刷新时才逐项查询桌面端。光标凝视采样仍以可配置的 100 ms 周期调用 Electron 读取全局光标位置，限于桌宠可见、模型就绪且未收音时运行；现有设计没有等价的无 hook 全局指针事件入口，因此暂不替换为另一套后台 hook。
 
-阶段 2 的公开 API、媒体临时目录、运行配置目录、Provider 流式 capability、pre-action Persona 投影均已完成源码边界调整；Memory 仍由 AstrBot 管理。当前维护分支尚未公开 `MessageSession`，因此 `platform_adapter`、Provider registry 和只读历史桥仍暂留内部导入；异步 TTS getter 尚未进入当前分支，未来随上游更新再单独评估。`InteractionExpressionError` 继续作为 AG99 Core 调用契约保留。部署同步不能记作运行验收。
+提交 `a5cc9ff1` 完成 Electron Action Lab 移除、MotionLab SSE 与 Web 调轴预览；提交 `a0a2a5f3` 将桌面设置自动刷新改为缓存快照读取。两次 post-commit 部署均成功，但 AstrBot 尚需重载，桌面播放链路仍需现场确认。
 
-本轮源码改动尚未提交，包含：删除 Electron Profile Editor 移除后无调用者的 WebSocket Profile 保存协议和桌面回执状态；保留 Web REST Profile 编辑/保存；保留 Web 历史只读能力；移除 Python system handler 已不再使用的模型刷新回调。AstrBot 进程、桌面 Electron 和 Provider/Live2D 链路尚未由本轮启动验证。
+下一步继续按功能必要性和唯一 owner 审阅 Web 控制面板与 Electron IPC；Electron IPC sender 权限项仍按用户决定暂缓处理。另有一批用户进行中的字幕远程访问改动尚未提交：服务改为监听 `0.0.0.0` 后，字幕页、CSS 编辑接口和事件流的访问范围需单独确认认证/网络边界，再进行该批提交审阅。不要把这批改动混入上述两个提交。

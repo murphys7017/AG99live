@@ -8,7 +8,7 @@ flowchart TB
 
     APP[app/usePetDesktopRuntime.ts<br/>Desktop Composition Root]:::root
     PLAYBACK_COMPOSE[app/createConversationPlaybackRuntime.ts<br/>Adapter + Timeline + BrowserAudioSink]:::root
-    UI[views + components<br/>交互、字幕、设置、实验室]:::root
+    UI[views + components<br/>桌宠、字幕、设置与 Web 控制面板]:::root
 
     subgraph CONNECTION[adapter-connection：网络与协议适配]
         CONN["createAdapterConnection()<br/>adapter-connection 组合模块"]:::boundary
@@ -91,7 +91,7 @@ flowchart TB
 
     subgraph SUPPORT[独立功能域]
         LAB[motion-lab<br/>IndexedDB outbound queue]:::state
-        ACTION[action-lab<br/>参数实验与预览]:::state
+        ACTION[action-lab<br/>Web 参数实验与预览]:::state
         DESKTOP[desktop-bridge<br/>Electron IPC]:::boundary
         SETTINGS[settings / data]:::state
         BILI[bilibili-live]:::boundary
