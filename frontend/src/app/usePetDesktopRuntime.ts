@@ -10,7 +10,6 @@ import {
   type ComputedRef,
   type InjectionKey,
 } from "vue";
-import { buildParameterActionPreview } from "../action-lab/parameterActionPreview";
 import type { createModelSync } from "../adapter-connection/model-sync/useModelSync";
 import { createPetRuntimeSnapshotPublisher } from "../desktop-bridge/usePetRuntimeSnapshotPublisher";
 import { usePreviewMotionPlayer } from "../live2d-renderer/usePreviewMotionPlayer";
@@ -853,12 +852,6 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     return "offline";
   });
 
-  const parameterActionPreview = computed(() =>
-    buildParameterActionPreview(
-      selectedModel.value?.parameter_action_library,
-      state.runtimeCacheErrors,
-    ),
-  );
   adapter.setTurnLifecycleObserver((event) => {
     if (event.phase === "started") {
       presenceStateStore.dispatch({
@@ -909,13 +902,21 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       modelEngine.cancelPreAction(event.turnId, event.requestId);
     }
   });
-  adapter.setMotionPreviewHandler((requestId, motion, semanticMotion) => {
+  adapter.setMotionPreviewHandler((requestId, motion, semanticMotion, compiledSemanticMotion) => {
     const context = getAmbientActionContext();
     if (context.conversationPreparing || context.conversationActive
       || context.speechInputActive || context.audioPlaying) {
       return "motion_preview_desktop_busy";
     }
     if (!context.modelReady) return "motion_preview_model_unavailable";
+
+    if (compiledSemanticMotion !== undefined) {
+      const compiled = cloneCompiledSemanticMotion(compiledSemanticMotion);
+      if (!compiled) return "motion_preview_payload_invalid";
+      return modelEngine.previewCompiledSemanticMotion(compiled, requestId)
+        ? ""
+        : modelEngine.state.lastCompileReason || "motion_preview_failed";
+    }
 
     const plan = parseSemanticParameterPlan(motion);
     if (plan.ok) {
@@ -1009,7 +1010,6 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     motionEngineSettings,
     live2dPresentationSettings,
     motionPlaybackRecords: motionPlaybackRecorder.motionPlaybackRecords,
-    parameterActionPreview,
     connectionState,
     connectionLabel,
     stageMessage,

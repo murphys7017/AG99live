@@ -175,7 +175,6 @@ function rejectUnsupportedRuntimeSnapshotFields(snapshot: DesktopRuntimeSnapshot
     "selectedSemanticAxisProfile",
     "latestSemanticAxisProfileSaveResult",
     "runtimeSemanticAxisProfile",
-    "baseActionPreview",
     "motionTuningSamples",
     "activeSessionId",
     "activeSessionPhase",

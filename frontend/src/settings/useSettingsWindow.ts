@@ -149,10 +149,6 @@ export function useSettingsWindow() {
     bridge.sendCommand({ type: "disconnect" });
   }
 
-  function toggleActionLabWindow(): void {
-    desktopHostPort.getApi()?.toggleAuxWindow("action_lab");
-  }
-
   function toggleSubtitleWindow(): void {
     desktopHostPort.getApi()?.toggleSubtitleWindow();
   }
@@ -412,7 +408,6 @@ export function useSettingsWindow() {
     applyAddress,
     connectAdapter,
     disconnectAdapter,
-    toggleActionLabWindow,
     toggleSubtitleWindow,
     applyDesktopScreenshotOnSend,
     applyMicrophoneDevice,

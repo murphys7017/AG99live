@@ -41,6 +41,7 @@ class MotionLabRecorder:
         self._queue_full_count = 0
         self._last_queue_full_log_at = 0.0
         self._recent_events: deque[dict[str, Any]] = deque(maxlen=256)
+        self._subscribers: set[asyncio.Queue[dict[str, Any] | None]] = set()
 
     @property
     def queue_full_count(self) -> int:
@@ -94,7 +95,35 @@ class MotionLabRecorder:
                 )
             return False
         self._recent_events.appendleft(snapshot)
+        for subscriber in self._subscribers:
+            try:
+                subscriber.put_nowait(snapshot)
+            except asyncio.QueueFull:
+                while not subscriber.empty():
+                    try:
+                        subscriber.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                subscriber.put_nowait(None)
         return True
+
+    def subscribe(
+        self, *, limit: int = 160, max_pending: int = 256,
+    ) -> tuple[asyncio.Queue[dict[str, Any] | None], list[dict[str, Any]]]:
+        """Register a bounded live subscriber and return its initial snapshot."""
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(
+            maxsize=max(1, max_pending),
+        )
+        self._subscribers.add(queue)
+        try:
+            snapshot = self.list_events(limit=limit)
+        except Exception:
+            self._subscribers.discard(queue)
+            raise
+        return queue, snapshot
+
+    def unsubscribe(self, queue: asyncio.Queue[dict[str, Any] | None]) -> None:
+        self._subscribers.discard(queue)
 
     def list_events(self, *, limit: int = 200) -> list[dict[str, Any]]:
         """Return persisted events plus the newest events still awaiting a write."""

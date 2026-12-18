@@ -35,7 +35,6 @@ import type {
 } from "../types/desktop";
 import {
   extractMotionPlaybackRecords,
-  type MotionLabEventsResponse,
   type MotionLabPreview,
   type MotionLabRawEvent,
 } from "../types/motionLab.js";
@@ -112,7 +111,8 @@ const desktopError = ref("");
 let overviewLoadRevision = 0;
 let profileLoadRevision = 0;
 let samplesLoadRevision = 0;
-let motionLabLoadRevision = 0;
+let motionLabSubscription: string | undefined;
+let motionLabSubscriptionGeneration = 0;
 const desktopRefreshes = new Map<string, Promise<void>>();
 const desktopWriteQueues = new Map<string, Promise<void>>();
 const {
@@ -506,8 +506,8 @@ function mergeDesktopSettings(
   return merged;
 }
 
-// The desktop client restarts on its own schedule, so a one-shot read goes
-// stale within seconds. Poll only while the section that shows it is open.
+// The desktop client restarts on its own schedule, so refresh settings while
+// the section that shows them is open.
 const DESKTOP_STATE_POLL_MS = 8000;
 let desktopPollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -529,14 +529,14 @@ function startDesktopPolling(): void {
 function onVisibilityChange(): void {
   if (document.hidden) {
     stopDesktopPolling();
-    stopMotionLabPolling();
+    stopMotionLabSubscription();
     return;
   }
   if (section.value === "settings") {
     void listDesktopSettings();
     startDesktopPolling();
   }
-  if (section.value === "action-lab") startMotionLabPolling();
+  if (section.value === "action-lab") startMotionLabSubscription();
 }
 
 watch(section, () => {
@@ -549,9 +549,9 @@ watch(section, () => {
       profile.value = null;
       void loadProfile();
     }
-    startMotionLabPolling();
+    startMotionLabSubscription();
   } else {
-    stopMotionLabPolling();
+    stopMotionLabSubscription();
   }
 });
 
@@ -559,25 +559,97 @@ onBeforeUnmount(stopDesktopPolling);
 onMounted(() => document.addEventListener("visibilitychange", onVisibilityChange));
 onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisibilityChange));
 
-let motionLabPollTimer: ReturnType<typeof setInterval> | null = null;
-
-function stopMotionLabPolling(): void {
-  if (motionLabPollTimer !== null) {
-    clearInterval(motionLabPollTimer);
-    motionLabPollTimer = null;
+function stopMotionLabSubscription(): void {
+  motionLabSubscriptionGeneration += 1;
+  if (motionLabSubscription) {
+    void window.AstrBotPluginView?.unsubscribeSSE(motionLabSubscription).catch(() => {});
+    motionLabSubscription = undefined;
   }
 }
 
-function startMotionLabPolling(): void {
-  stopMotionLabPolling();
-  if (section.value !== "action-lab" || document.hidden) return;
-  void loadMotionLabEvents();
-  motionLabPollTimer = setInterval(() => {
-    if (!document.hidden) void loadMotionLabEvents();
-  }, 1500);
+function applyMotionLabSnapshot(response: {
+  connected: boolean;
+  events: MotionLabRawEvent[];
+}): void {
+  motionLabEvents.value = Array.isArray(response.events) ? response.events : [];
+  motionLabConnected.value = response.connected;
+  motionLabStatus.value = response.connected
+    ? "桌面端已连接，动作事件实时推送中。"
+    : "桌面端当前未连接，显示最近一次保存的事件。";
 }
 
-onBeforeUnmount(stopMotionLabPolling);
+function mergeMotionLabEvent(event: MotionLabRawEvent): void {
+  if (!event || typeof event.id !== "string" || !event.id) return;
+  const events = new Map(motionLabEvents.value.map((item) => [item.id, item]));
+  events.set(event.id, event);
+  motionLabEvents.value = [...events.values()]
+    .sort((left, right) => right.created_at.localeCompare(left.created_at))
+    .slice(0, 160);
+}
+
+function startMotionLabSubscription(): void {
+  stopMotionLabSubscription();
+  const platformId = selectedPlatformId.value;
+  if (!platformId || section.value !== "action-lab" || document.hidden) return;
+  const generation = motionLabSubscriptionGeneration;
+  motionLabStatus.value = "正在连接动作事件流…";
+
+  void (async () => {
+    try {
+      const bridge = pageBridge();
+      await bridge.ready();
+      if (
+        generation !== motionLabSubscriptionGeneration
+        || selectedPlatformId.value !== platformId
+      ) return;
+      const subscription = await bridge.subscribeSSE("control/motion-lab/events", {
+        onMessage: (message) => {
+          if (
+            generation !== motionLabSubscriptionGeneration
+            || selectedPlatformId.value !== platformId
+          ) return;
+          const payload = message.parsed;
+          if (!payload || typeof payload !== "object") return;
+          const data = payload as Record<string, unknown>;
+          if (data.type === "snapshot") {
+            applyMotionLabSnapshot(data as { connected: boolean; events: MotionLabRawEvent[] });
+          } else if (data.type === "motion") {
+            mergeMotionLabEvent(data.event as MotionLabRawEvent);
+          } else if (data.type === "status" && typeof data.connected === "boolean") {
+            motionLabConnected.value = data.connected;
+            motionLabStatus.value = data.connected
+              ? "桌面端已连接，动作事件实时推送中。"
+              : "桌面端当前未连接，显示最近一次保存的事件。";
+          }
+        },
+        onError: () => {
+          if (generation === motionLabSubscriptionGeneration) {
+            motionLabStatus.value = "动作事件连接中断，请刷新页面重连。";
+          }
+        },
+        onClose: () => {
+          if (generation === motionLabSubscriptionGeneration) {
+            motionLabStatus.value = "动作事件连接已关闭，请刷新页面重连。";
+          }
+        },
+      }, { platform_id: platformId });
+      if (
+        generation !== motionLabSubscriptionGeneration
+        || selectedPlatformId.value !== platformId
+      ) {
+        await bridge.unsubscribeSSE(subscription);
+      } else {
+        motionLabSubscription = subscription;
+      }
+    } catch (error) {
+      if (generation !== motionLabSubscriptionGeneration) return;
+      motionLabConnected.value = false;
+      motionLabStatus.value = `动作事件连接失败：${error instanceof Error ? error.message : String(error)}`;
+    }
+  })();
+}
+
+onBeforeUnmount(stopMotionLabSubscription);
 
 async function loadProfile(): Promise<void> {
   const platformId = selectedPlatformId.value;
@@ -667,28 +739,6 @@ async function loadSamples(): Promise<void> {
   }
 }
 
-async function loadMotionLabEvents(): Promise<void> {
-  const platformId = selectedPlatformId.value;
-  if (!platformId) return;
-  const revision = ++motionLabLoadRevision;
-  try {
-    const response = await apiGet<MotionLabEventsResponse>("control/motion-lab/events", {
-      platform_id: platformId,
-      limit: 160,
-    });
-    if (revision !== motionLabLoadRevision || selectedPlatformId.value !== platformId) return;
-    motionLabEvents.value = Array.isArray(response.events) ? response.events : [];
-    motionLabConnected.value = response.connected;
-    motionLabStatus.value = response.connected
-      ? "桌面端已连接，事件流每 1.5 秒刷新。"
-      : "桌面端当前未连接，显示最近一次保存的事件。";
-  } catch (error) {
-    if (revision !== motionLabLoadRevision || selectedPlatformId.value !== platformId) return;
-    motionLabConnected.value = false;
-    motionLabStatus.value = `动作事件读取失败：${error instanceof Error ? error.message : String(error)}`;
-  }
-}
-
 async function saveSample(sample: DesktopMotionTuningSample): Promise<void> {
   const platformId = selectedPlatformId.value;
   if (!platformId) return;
@@ -729,9 +779,10 @@ async function deleteSample(sampleId: string): Promise<void> {
   }
 }
 
-function previewUnavailable(_motion: CompiledSemanticMotion): void {
-  pageNotice.value = "请在桌面版动作实验室预览调整后的动作。";
-  pageError.value = "";
+function previewCompiledMotion(semanticMotion: CompiledSemanticMotion): void {
+  void previewMotion({
+    compiled_semantic_motion: { ...semanticMotion },
+  });
 }
 
 async function previewMotion(preview: MotionLabPreview): Promise<void> {
@@ -787,6 +838,7 @@ function previewRecorded(plan: SemanticParameterPlan, motion: CompiledSemanticMo
 
 watch(selectedPlatformId, async (next, previous) => {
   if (next === previous) return;
+  stopMotionLabSubscription();
   profileLoadRevision += 1;
   samplesLoadRevision += 1;
   profile.value = null;
@@ -807,9 +859,9 @@ watch(selectedPlatformId, async (next, previous) => {
   await Promise.all([
     loadProfile(),
     loadSamples(),
-    loadMotionLabEvents(),
     listDesktopSettings(next),
   ]);
+  if (section.value === "action-lab") startMotionLabSubscription();
 });
 
 watch(selectedModelName, (next, previous) => {
@@ -966,7 +1018,7 @@ onMounted(() => void loadOverview());
             <span>LOCAL</span>
           </header>
           <p class="web-control-settings-group__description">
-            仅影响此 Web 控制页与动作实验室的参数筛选，不会修改模型 Profile 或桌面运行时。
+            仅影响此 Web 控制页的参数筛选，不会修改模型 Profile 或桌面运行时。
           </p>
           <label class="web-control-field">
             <span class="web-control-field__label">排除关键词</span>
@@ -991,7 +1043,7 @@ onMounted(() => void loadOverview());
           :motion-tuning-samples-status="motionTuningStatus"
           :effective-examples="motionTuningStatus.effectiveExamples"
           @request-motion-tuning-samples-sync="void loadSamples()"
-          @preview-compiled-semantic-motion="previewUnavailable"
+          @preview-compiled-semantic-motion="previewCompiledMotion"
           @preview-recorded-parameter-plan="previewRecorded"
           @save-motion-tuning-sample="saveSample"
           @delete-motion-tuning-sample="deleteSample"

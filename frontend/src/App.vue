@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import ActionLabWindowView from "./views/ActionLabWindowView.vue";
 import { getWindowRole } from "./app/useWindowRole";
 import PetDesktopView from "./views/PetDesktopView.vue";
 import PetOverlayView from "./views/PetOverlayView.vue";
@@ -16,7 +15,6 @@ const windowRole = computed(() => getWindowRole());
   <PetOverlayView v-else-if="windowRole === 'overlay'" />
   <SubtitleWindowView v-else-if="windowRole === 'subtitle'" />
   <SettingsWindowView v-else-if="windowRole === 'settings'" />
-  <ActionLabWindowView v-else-if="windowRole === 'action_lab'" />
   <PetDesktopView v-else />
   <Esp32DisplayPipelineHost v-if="windowRole === 'pet'" />
 </template>

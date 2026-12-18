@@ -15,16 +15,14 @@ export type DesktopWindowRole =
   | "pet"
   | "overlay"
   | "subtitle"
-  | "settings"
-  | "action_lab";
-export type DesktopAuxWindowRole = "settings" | "action_lab";
+  | "settings";
+export type DesktopAuxWindowRole = "settings";
 
 export interface DesktopWindowVisibilityState {
   petVisible: boolean;
   overlayVisible: boolean;
   subtitleVisible: boolean;
   settingsVisible: boolean;
-  actionLabVisible: boolean;
 }
 
 export interface DesktopSpoutSenderStatus {
@@ -65,82 +63,6 @@ export interface DesktopBackendHistoryMessage {
   toolName?: string;
   status?: string;
   avatar?: string;
-}
-
-export interface DesktopBaseActionPreviewAnalysis {
-  status: string;
-  mode: string;
-  error: string;
-}
-
-export interface DesktopBaseActionPreviewSummary {
-  motionCount: number;
-  availableChannelCount: number;
-  selectedChannelCount: number;
-  candidateComponentCount: number;
-  selectedAtomCount: number;
-  familyCount: number;
-}
-
-export interface DesktopBaseActionPreviewFamily {
-  name: string;
-  label: string;
-  channels: string[];
-  atomCount: number;
-}
-
-export interface DesktopBaseActionPreviewChannel {
-  name: string;
-  label: string;
-  family: string;
-  familyLabel: string;
-  domain: string;
-  available: boolean;
-  candidateComponentCount: number;
-  selectedAtomCount: number;
-  polarityModes: string[];
-  atomIds: string[];
-}
-
-export interface DesktopBaseActionPreviewAtom {
-  id: string;
-  name: string;
-  label: string;
-  channel: string;
-  channelLabel: string;
-  family: string;
-  familyLabel: string;
-  domain: string;
-  polarity: string;
-  semanticPolarity: string;
-  trait: string;
-  strength: string;
-  score: number;
-  energyScore: number;
-  primaryParameterMatch: boolean;
-  channelPurity: number;
-  sourceMotion: string;
-  sourceFile: string;
-  sourceGroup: string;
-  sourceCategory: string;
-  sourceTags: string[];
-  duration: number;
-  fps: number;
-  loop: boolean;
-  intensity: string;
-}
-
-export interface DesktopBaseActionPreview {
-  schemaVersion: string;
-  extractionMode: string;
-  focusChannels: string[];
-  focusDomains: string[];
-  ignoredDomains: string[];
-  summary: DesktopBaseActionPreviewSummary;
-  analysis: DesktopBaseActionPreviewAnalysis;
-  families: DesktopBaseActionPreviewFamily[];
-  channels: DesktopBaseActionPreviewChannel[];
-  atoms: DesktopBaseActionPreviewAtom[];
 }
 
 export interface DesktopMotionEngineSettings {
@@ -326,7 +248,6 @@ export interface DesktopModelProjectionSnapshot {
   selectedModelIconUrl: string;
   lastUpdated: string;
   runtimeSemanticAxisProfile: SemanticAxisProfile | null;
-  baseActionPreview: DesktopBaseActionPreview | null;
   motionTuningEffectiveExamples: DesktopMotionTuningEffectiveExample[];
 }
 

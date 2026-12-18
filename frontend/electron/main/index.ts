@@ -553,10 +553,7 @@ function setupIpc(): void {
   });
 
   ipcMain.on("desktop:toggle-aux-window", (_event, target) => {
-    if (
-      target === "settings"
-      || target === "action_lab"
-    ) {
+    if (target === "settings") {
       windowManager.toggleAuxWindow(target);
     }
   });

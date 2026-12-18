@@ -15,8 +15,7 @@ export function getWindowRole(): DesktopWindowRole {
     value === "pet" ||
     value === "overlay" ||
     value === "subtitle" ||
-    value === "settings" ||
-    value === "action_lab"
+    value === "settings"
   ) {
     return value;
   }

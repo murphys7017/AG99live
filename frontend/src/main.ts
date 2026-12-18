@@ -14,7 +14,6 @@ const roleTitles: Record<string, string> = {
   overlay: "AG99live Input",
   subtitle: "AG99live 字幕",
   settings: "AG99live 设置",
-  action_lab: "AG99live 动作实验室",
 };
 
 document.documentElement.dataset.windowRole = role;

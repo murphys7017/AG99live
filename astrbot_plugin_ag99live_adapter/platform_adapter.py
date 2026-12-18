@@ -833,7 +833,10 @@ class OLVPetPlatformAdapter(Platform):
         )
 
     async def request_motion_preview(
-        self, motion: dict[str, Any], semantic_motion: dict[str, Any] | None
+        self,
+        motion: dict[str, Any] | None,
+        semantic_motion: dict[str, Any] | None,
+        compiled_semantic_motion: dict[str, Any] | None = None,
     ) -> str:
         """Return a desktop rejection reason, or an empty string on acceptance."""
         if self._motion_preview_pending:
@@ -846,11 +849,14 @@ class OLVPetPlatformAdapter(Platform):
         future = asyncio.get_running_loop().create_future()
         self._motion_preview_pending[request_id] = future
         payload: dict[str, Any] = {
-            "motion": motion,
             "expires_at_epoch_ms": int(time.time() * 1000) + 3000,
         }
+        if motion is not None:
+            payload["motion"] = motion
         if semantic_motion is not None:
             payload["semantic_motion"] = semantic_motion
+        if compiled_semantic_motion is not None:
+            payload["compiled_semantic_motion"] = compiled_semantic_motion
         try:
             async with asyncio.timeout(3):
                 if not await send(build_message_envelope(

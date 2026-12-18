@@ -112,7 +112,6 @@ export class WindowManager {
     overlay: null,
     subtitle: null,
     settings: null,
-    action_lab: null,
   };
 
   createWindows(): void {
@@ -551,7 +550,6 @@ export class WindowManager {
       overlayVisible: Boolean(this.windows.overlay?.isVisible()),
       subtitleVisible: Boolean(this.windows.subtitle?.isVisible()),
       settingsVisible: Boolean(this.windows.settings?.isVisible()),
-      actionLabVisible: Boolean(this.windows.action_lab?.isVisible()),
     };
   }
 
@@ -809,15 +807,12 @@ export class WindowManager {
   }
 
   private createUtilityWindow(role: DesktopAuxWindowRole): BrowserWindow {
-    const title = role === "settings" ? "AG99live Settings" : "AG99live Action Lab";
-    const width = role === "settings" ? 520 : 940;
-    const height = role === "settings" ? 700 : 760;
     const utilityWindow = new BrowserWindow({
-      width,
-      height,
+      width: 520,
+      height: 700,
       icon: APP_ICON_PATH,
       show: false,
-      title,
+      title: "AG99live Settings",
       autoHideMenuBar: true,
       backgroundColor: "#f4f6fb",
       webPreferences: {

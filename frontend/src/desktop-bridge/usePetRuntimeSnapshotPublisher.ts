@@ -5,7 +5,6 @@ import {
 } from "../live2d-renderer/settings";
 import type {
   DesktopAssistantFeedbackState,
-  DesktopBaseActionPreview,
   DesktopHistoryEntry,
   DesktopMicrophoneDevice,
   DesktopModelProjectionSnapshot,
@@ -72,7 +71,6 @@ interface PetRuntimeSnapshotPublisherOptions {
   motionEngineSettings: ModelEngineSettings;
   live2dPresentationSettings: Live2dPresentationSettings;
   motionPlaybackRecords: { readonly value: readonly DesktopMotionPlaybackRecord[] };
-  parameterActionPreview: ComputedRef<DesktopBaseActionPreview | null>;
   connectionState: ComputedRef<string>;
   connectionLabel: ComputedRef<string>;
   stageMessage: ComputedRef<string>;
@@ -283,9 +281,6 @@ export function createPetRuntimeSnapshotPublisher(
       runtimeSemanticAxisProfile: options.selectedSemanticAxisProfile.value
         ? cloneJson(options.selectedSemanticAxisProfile.value)
         : null,
-      baseActionPreview: options.parameterActionPreview.value
-        ? cloneJson(options.parameterActionPreview.value)
-        : null,
       motionTuningEffectiveExamples: options.adapter.state.motionTuningSamplesStatus.effectiveExamples
         .map((example) => cloneJson(example)),
     };
@@ -301,7 +296,6 @@ export function createPetRuntimeSnapshotPublisher(
       options.modelSyncState.lastUpdated,
       options.selectedModel.value?.name ?? "",
       options.selectedModel.value?.icon_url ?? "",
-      options.parameterActionPreview.value,
       options.selectedSemanticAxisProfile.value,
       options.adapter.state.motionTuningSamplesStatus.effectiveExamples,
     ],

@@ -21,7 +21,7 @@ AdapterConnection
 - `model-engine/compiler/` 在编译边界执行动作预算、重复方向抑制和连续性释放衔接；它只处理内部语义和参数计划，不改变 Prompt 或 wire schema。
 - `live2d/`、`live2d-renderer/` 负责模型加载、参数融合、口型、Physics 和绘制。
 - `spout/` 与 `electron/main/spout-sender.ts` 发布透明 Live2D 画布给 `AG99live.Live2D` Sender。
-- `motion-lab/`、`action-lab/`、`views/` 和 `desktop-bridge/` 提供调校、窗口和桌面能力。
+- `motion-lab/`、`action-lab/`、`views/` 和 `desktop-bridge/` 提供动作调校、窗口和桌面能力；动作实验室仅保留在 Web 控制面板。
 
 SessionStore 不播放媒体，Timeline 不解释动作语义，ModelEngine 不创建第二个时钟，Live2D runtime 不读取 Turn 业务状态。迟到动作有独立的 1.8 秒尾部窗口；超过窗口的动作进入失败结算，不重播已经完成的音频。
 

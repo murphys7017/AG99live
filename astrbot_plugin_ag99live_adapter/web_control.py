@@ -1342,7 +1342,7 @@ def register_web_control_page(context: Any, plugin: Any) -> bool:
         ("/reading/preview", api.preview_reading, ["POST"], "Preview reading passages"),
         ("/reading/material", api.save_reading, ["POST"], "Save reading material"),
         ("/reading/command", api.command_reading, ["POST"], "Control a reading session"),
-        ("/motion-lab/events", api.get_motion_lab_events, ["GET"], "Read Motion Lab events"),
+        ("/motion-lab/events", api.get_motion_lab_events, ["GET"], "Subscribe to Motion Lab events"),
         ("/motion-lab/preview", api.preview_motion, ["POST"], "Preview Motion Lab motion"),
         ("/profile", api.get_profile, ["GET"], "Read a Live2D semantic profile"),
         ("/profile", api.save_profile, ["POST"], "Save a Live2D semantic profile"),
@@ -1533,23 +1533,59 @@ class WebControlPageApi:
             return _error("共读服务暂不可用。", 503, detail=str(exc))
 
     async def get_motion_lab_events(self):
-        """Read recent live and persisted motion events for the control page."""
+        """Stream recent and newly recorded motion events to the control page."""
         if response := _require_dashboard_user():
             return response
         platform, error = _resolve_platform_from_query()
         if error:
             return error
-        try:
-            limit = max(1, min(int(request.args.get("limit", 200)), 500))
-        except (TypeError, ValueError):
-            limit = 200
+        from starlette.responses import StreamingResponse
+
+        platform_id = platform.platform_id
         recorder = getattr(platform.runtime_state, "motion_lab_recorder", None)
-        events = recorder.list_events(limit=limit) if recorder is not None else []
-        return jsonify({
-            "platform_id": platform.platform_id,
-            "connected": bool(platform.transport._ws_client is not None),
-            "events": events,
-        })
+        if recorder is None:
+            return _error("动作事件记录器不可用。", 503)
+
+        def connected() -> bool:
+            return bool(platform.transport._ws_client is not None)
+
+        async def events():
+            subscriber, snapshot = recorder.subscribe(limit=160)
+            try:
+                yield "data: " + json.dumps({
+                    "type": "snapshot",
+                    "platform_id": platform_id,
+                    "connected": connected(),
+                    "events": snapshot,
+                }, ensure_ascii=False) + "\n\n"
+                while True:
+                    try:
+                        event = await asyncio.wait_for(subscriber.get(), timeout=15)
+                    except TimeoutError:
+                        yield "data: " + json.dumps({
+                            "type": "status",
+                            "connected": connected(),
+                        }) + "\n\n"
+                        continue
+                    if event is None:
+                        yield "data: " + json.dumps({
+                            "type": "snapshot",
+                            "platform_id": platform_id,
+                            "connected": connected(),
+                            "events": recorder.list_events(limit=160),
+                        }, ensure_ascii=False) + "\n\n"
+                        continue
+                    yield "data: " + json.dumps({
+                        "type": "motion",
+                        "event": event,
+                    }, ensure_ascii=False) + "\n\n"
+            finally:
+                recorder.unsubscribe(subscriber)
+
+        return StreamingResponse(
+            events(), media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     async def preview_motion(self):
         if response := _require_dashboard_user():
@@ -1564,15 +1600,27 @@ class WebControlPageApi:
             return error
         motion = body.get("motion")
         semantic_motion = body.get("semantic_motion")
-        if (
-            not isinstance(motion, dict)
-            or motion.get("schema_version") not in (
+        compiled_semantic_motion = body.get("compiled_semantic_motion")
+        legacy_motion_valid = (
+            isinstance(motion, dict)
+            and motion.get("schema_version") in (
                 MOTION_INTENT_V4_SCHEMA_VERSION, PARAMETER_PLAN_V3_SCHEMA_VERSION
             )
-            or (semantic_motion is not None and not isinstance(semantic_motion, dict))
-        ):
+            and (semantic_motion is None or isinstance(semantic_motion, dict))
+            and compiled_semantic_motion is None
+        )
+        compiled_motion_valid = (
+            motion is None
+            and semantic_motion is None
+            and isinstance(compiled_semantic_motion, dict)
+        )
+        if not (legacy_motion_valid or compiled_motion_valid):
             return jsonify({"ok": False, "reason": "motion_preview_payload_invalid"})
-        reason = await platform.request_motion_preview(motion, semantic_motion)
+        reason = await platform.request_motion_preview(
+            motion,
+            semantic_motion,
+            compiled_semantic_motion,
+        )
         return jsonify({"ok": not reason, "reason": reason})
 
     async def _history_response(

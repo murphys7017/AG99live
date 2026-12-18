@@ -98,7 +98,12 @@ export interface AdapterTurnLifecycleEvent {
   turnId: string;
 }
 
-type MotionPreviewHandler = (requestId: string, motion: unknown, semanticMotion: unknown) => string;
+type MotionPreviewHandler = (
+  requestId: string,
+  motion: unknown,
+  semanticMotion: unknown,
+  compiledSemanticMotion: unknown,
+) => string;
 
 export interface AdapterConnectionInstance {
   reportSegmentPresented: (turnId: string | null, messageId: string, kind: "speech" | "motion" | "text") => void;
@@ -490,12 +495,21 @@ export function createAdapterConnection(
       const input = payload as Record<string, unknown> | null;
       const expires = input?.expires_at_epoch_ms;
       let error = "motion_preview_payload_invalid";
-      if (typeof expires === "number" && Number.isFinite(expires) && input?.motion) {
+      if (
+        typeof expires === "number"
+        && Number.isFinite(expires)
+        && (input?.motion || input?.compiled_semantic_motion)
+      ) {
         if (Date.now() >= expires) {
           error = "motion_preview_expired";
         } else {
           try {
-            error = motionPreviewHandler?.(message_id, input.motion, input.semantic_motion)
+            error = motionPreviewHandler?.(
+              message_id,
+              input.motion,
+              input.semantic_motion,
+              input.compiled_semantic_motion,
+            )
               ?? "motion_preview_unavailable";
           } catch (cause) {
             console.warn("[MotionLab] desktop preview failed.", cause);

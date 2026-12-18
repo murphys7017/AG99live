@@ -1,10 +1,14 @@
 import type { DesktopMotionPlaybackRecord } from "./desktop.js";
 import { SCHEMA_MOTION_INTENT_V4, SCHEMA_PARAMETER_PLAN_V3 } from "./protocol.js";
 
-export type MotionLabPreview = {
-  motion: Record<string, unknown>;
-  semantic_motion?: Record<string, unknown>;
-};
+export type MotionLabPreview =
+  | {
+      motion: Record<string, unknown>;
+      semantic_motion?: Record<string, unknown>;
+    }
+  | {
+      compiled_semantic_motion: Record<string, unknown>;
+    };
 
 export function readMotionLabPreview(raw: Record<string, unknown>): MotionLabPreview | null {
   const record = asRecord(raw.record);
@@ -47,12 +51,6 @@ export interface MotionLabRawEvent {
   raw: Record<string, unknown>;
   transform_trace?: Record<string, unknown>;
   timeline_outcome?: Record<string, unknown>;
-}
-
-export interface MotionLabEventsResponse {
-  platform_id: string;
-  connected: boolean;
-  events: MotionLabRawEvent[];
 }
 
 export function extractMotionPlaybackRecords(

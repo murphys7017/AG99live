@@ -45,7 +45,6 @@ const {
   applyAddress,
   connectAdapter,
   disconnectAdapter,
-  toggleActionLabWindow,
   toggleSubtitleWindow,
   applyDesktopScreenshotOnSend,
   applyMicrophoneDevice,
@@ -527,7 +526,7 @@ onMounted(() => {
           <p>04 / STATUS</p>
           <div>
             <h2>状态与工具</h2>
-            <span>查看连接诊断，并打开历史、动作实验室和 Profile Editor。</span>
+            <span>查看连接诊断，并打开历史、Web 控制面板和 Profile Editor。</span>
           </div>
         </header>
         <div class="settings-grid">
@@ -582,13 +581,6 @@ onMounted(() => {
           </div>
         </div>
 
-        <button
-          type="button"
-          class="settings-card__button settings-card__button--ghost"
-          @click="toggleActionLabWindow"
-        >
-          打开动作实验室
-        </button>
         <label class="settings-toggle">
           <input
             :checked="bridgeState.windowState.subtitleVisible"

@@ -77,7 +77,6 @@ const defaultWindowState: DesktopWindowVisibilityState = {
   overlayVisible: true,
   subtitleVisible: true,
   settingsVisible: false,
-  actionLabVisible: false,
 };
 
 function loadRuntimeSnapshot(): DesktopRuntimeSnapshot {

@@ -1,5 +1,4 @@
 import type {
-  DesktopBaseActionPreview,
   DesktopModelProjectionSnapshot,
 } from "../../types/desktop.js";
 import type { SemanticAxisProfile } from "../../types/semantic-axis-profile.js";
@@ -15,7 +14,6 @@ export const defaultModelProjectionSnapshot: DesktopModelProjectionSnapshot = {
   selectedModelIconUrl: "",
   lastUpdated: "",
   runtimeSemanticAxisProfile: null,
-  baseActionPreview: null,
   motionTuningEffectiveExamples: [],
 };
 
@@ -51,41 +49,11 @@ export function normalizeModelProjectionSnapshot(
     runtimeSemanticAxisProfile: cloneSemanticAxisProfile(
       snapshot.runtimeSemanticAxisProfile,
     ),
-    baseActionPreview: cloneBaseActionPreview(snapshot.baseActionPreview),
     motionTuningEffectiveExamples: Array.isArray(snapshot.motionTuningEffectiveExamples)
       ? snapshot.motionTuningEffectiveExamples
         .map(cloneMotionTuningEffectiveExample)
         .filter(isPresent)
       : [],
-  };
-}
-
-function cloneBaseActionPreview(
-  preview: DesktopBaseActionPreview | null,
-): DesktopBaseActionPreview | null {
-  if (!preview) {
-    return null;
-  }
-  return {
-    ...preview,
-    focusChannels: [...preview.focusChannels],
-    focusDomains: [...preview.focusDomains],
-    ignoredDomains: [...preview.ignoredDomains],
-    summary: { ...preview.summary },
-    analysis: { ...preview.analysis },
-    families: preview.families.map((family) => ({
-      ...family,
-      channels: [...family.channels],
-    })),
-    channels: preview.channels.map((channel) => ({
-      ...channel,
-      polarityModes: [...channel.polarityModes],
-      atomIds: [...channel.atomIds],
-    })),
-    atoms: preview.atoms.map((atom) => ({
-      ...atom,
-      sourceTags: [...atom.sourceTags],
-    })),
   };
 }
 
