@@ -438,30 +438,18 @@ class TurnCoordinator:
         self._pre_action_input_id = None
         cleanup_failures: list[str] = []
         orchestrator = self._require_interaction_orchestrator()
+        tracked_turn_ids = set(self._turn_timings)
+        tracked_turn_ids.update(self.output_segments.tracked_turn_ids())
+        tracked_turn_ids.update(self._turn_terminal_results)
+        tracked_turn_ids.update(self._events_by_turn_id)
         try:
             cleanup_failures.extend(orchestrator.reset_active_events())
-
-            tracked_turn_ids = set(self._turn_timings)
-            tracked_turn_ids.update(self.output_segments.tracked_turn_ids())
-            tracked_turn_ids.update(self._turn_terminal_results)
-            tracked_turn_ids.update(self._events_by_turn_id)
             cleanup_failures.extend(
                 self.performance_curves.cancel_turns(tracked_turn_ids)
             )
         finally:
-            self._turn_timings.clear()
             self.output_segments.reset()
             orchestrator.clear_lifecycle_state()
-            orchestrator.clear_active_events()
-            self._turn_terminal_results.clear()
-            for waiters in self._turn_terminal_waiters.values():
-                for waiter in waiters:
-                    if not waiter.done():
-                        waiter.set_result(
-                            (False, "turn_coordinator_reset_before_completion")
-                        )
-            self._turn_terminal_waiters.clear()
-            self._events_by_turn_id.clear()
             self._active_vad_turn_by_capture_turn.clear()
             self._active_speech_capture_turns.clear()
             self.motion_observations.reset()
