@@ -7,6 +7,7 @@ import inspect
 import time
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from astrbot.api import logger
@@ -554,7 +555,19 @@ class OLVPetPlatformAdapter(Platform):
         )
 
     def reading_display_url(self, key: str) -> str:
-        return f"http://127.0.0.1:{self.subtitle_web.port}/subtitle/#reading={key}"
+        try:
+            from quart import request
+
+            host = urlsplit(f"//{request.host}").hostname
+        except (RuntimeError, ValueError):
+            host = None
+        if not host:
+            host = "127.0.0.1"
+        netloc_host = f"[{host}]" if ":" in host else host
+        return (
+            f"http://{netloc_host}:{self.subtitle_web.port}"
+            f"/subtitle/#reading={key}"
+        )
 
     @property
     def plugin_commentary_presentation_effects(self) -> tuple[tuple[str, str], ...]:

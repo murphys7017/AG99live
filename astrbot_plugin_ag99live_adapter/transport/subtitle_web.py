@@ -85,13 +85,7 @@ class SubtitleWebService:
         if not self.css_path.exists():
             await asyncio.to_thread(self.css_path.write_text, "/* Custom OBS subtitle CSS. */\n", encoding="utf-8")
         await self._reload_css()
-        @web.middleware
-        async def local_host_only(request: web.Request, handler):
-            if request.host.lower() not in {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}:
-                raise web.HTTPForbidden(text="Use the local subtitle URL.")
-            return await handler(request)
-
-        app = web.Application(client_max_size=MAX_CSS_BYTES, middlewares=[local_host_only])
+        app = web.Application(client_max_size=MAX_CSS_BYTES)
         app.router.add_get("/subtitle", self._redirect)
         app.router.add_get("/subtitle/", self._page)
         app.router.add_get("/subtitle/editor", self._editor)
@@ -105,7 +99,7 @@ class SubtitleWebService:
         runner = web.AppRunner(app, access_log=None, shutdown_timeout=2)
         await runner.setup()
         try:
-            await web.TCPSite(runner, "127.0.0.1", self.port).start()
+            await web.TCPSite(runner, "0.0.0.0", self.port).start()
         except BaseException:
             await runner.cleanup()
             raise
@@ -117,7 +111,11 @@ class SubtitleWebService:
                 callback=self._on_reading_changed, replay_latest=False,
             )
         self._watch_task = asyncio.create_task(self._watch_css(), name="obs-subtitle-css")
-        logger.info("OBS subtitles: http://127.0.0.1:%s/subtitle/ ; CSS editor: /subtitle/editor", self.port)
+        logger.info(
+            "OBS subtitles listening on 0.0.0.0:%s ; open http://<server-ip>:%s/subtitle/ ; CSS editor: /subtitle/editor",
+            self.port,
+            self.port,
+        )
 
     async def stop(self) -> None:
         reading_subscription, self._reading_subscription = self._reading_subscription, None
