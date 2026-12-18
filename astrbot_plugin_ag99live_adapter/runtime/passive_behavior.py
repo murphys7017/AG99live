@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from uuid import uuid4
 
@@ -17,6 +17,13 @@ from ..prompts.passive_behavior import (
 )
 from ..protocol.constants import TYPE_OUTPUT_AMBIENT_RECIPE
 from ..protocol.parser import build_message_envelope
+from ..features.contracts import (
+    FeatureCommandDescriptor,
+    FeatureCommandError,
+    FeatureContext,
+    FeatureDescriptor,
+    FeatureStatus,
+)
 from .motion_emotion import read_motion_emotion
 
 
@@ -25,6 +32,20 @@ _MAX_STREAM_CHARS = 16000
 _MAX_DECISION_LINE_CHARS = 4096
 _NONE_DECISION_LOG_INTERVAL_SECONDS = 30.0
 _INVALID_OUTPUT_LOG_INTERVAL_SECONDS = 30.0
+PASSIVE_BEHAVIOR_FEATURE_ID = "ambient_motion"
+PASSIVE_BEHAVIOR_FEATURE = FeatureDescriptor(
+    id=PASSIVE_BEHAVIOR_FEATURE_ID,
+    label="环境动作",
+    description="桌宠空闲时根据当前状态选择低频环境动作。",
+    config_section="passive_behavior",
+    commands=(
+        FeatureCommandDescriptor(
+            id="request_now",
+            label="立即评估动作",
+            description="在当前状态允许时请求一次环境动作评估。",
+        ),
+    ),
+)
 
 
 async def _discard_passive_output(_message: dict[str, Any]) -> bool:
@@ -62,12 +83,17 @@ class PassiveBehaviorRuntime:
         self._unsupported_provider_identity: tuple[str, int] | None = None
         self._consecutive_provider_failures = 0
         self._retry_not_before = 0.0
+        self._request_lock = asyncio.Lock()
 
-    async def start(self) -> None:
+    @property
+    def descriptor(self) -> FeatureDescriptor:
+        return PASSIVE_BEHAVIOR_FEATURE
+
+    async def start(self, context: FeatureContext) -> None:
         if self._task is not None and not self._task.done():
             return
         self._stopping = False
-        self._task = asyncio.create_task(
+        self._task = context.spawn(
             self._run(),
             name="ag99live-neurobrain-passive-actions",
         )
@@ -81,12 +107,119 @@ class PassiveBehaviorRuntime:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
+    def status(self) -> FeatureStatus:
+        enabled = bool(
+            getattr(self.runtime_state, "passive_behavior_enabled", False)
+        )
+        if not enabled:
+            return FeatureStatus(
+                phase="disabled",
+                enabled=False,
+                available=False,
+                message="功能已关闭",
+            )
+        if not self._connected():
+            return FeatureStatus(
+                phase="waiting",
+                enabled=True,
+                available=False,
+                message="等待桌面端连接",
+            )
+        if getattr(self.session_state, "current_turn_id", None) is not None or bool(
+            getattr(self.turn_coordinator, "has_active_speech_input", False)
+        ):
+            return FeatureStatus(
+                phase="busy",
+                enabled=True,
+                available=False,
+                message="对话或语音输入进行中",
+            )
+        provider = getattr(
+            self.runtime_state,
+            "selected_passive_behavior_provider",
+            None,
+        )
+        if provider is None:
+            return FeatureStatus(
+                phase="unavailable",
+                enabled=True,
+                available=False,
+                message="未配置可用的 Provider",
+            )
+        if not self.runtime_state.supports_text_chat_stream(provider):
+            return FeatureStatus(
+                phase="unavailable",
+                enabled=True,
+                available=False,
+                message="所选 Provider 不支持流式输出",
+            )
+        if self._read_neurobrain_state() is None:
+            return FeatureStatus(
+                phase="unavailable",
+                enabled=True,
+                available=False,
+                message="NeuroBrain 状态不可用",
+            )
+        if self._request_lock.locked() or (
+            self._active_stream_task is not None
+            and not self._active_stream_task.done()
+        ):
+            return FeatureStatus(
+                phase="active",
+                enabled=True,
+                available=False,
+                message="正在评估环境动作",
+            )
+        if time.monotonic() < self._retry_not_before:
+            return FeatureStatus(
+                phase="cooldown",
+                enabled=True,
+                available=False,
+                message="Provider 暂时退避中",
+            )
+        return FeatureStatus(
+            phase="ready",
+            enabled=True,
+            available=True,
+            message="等待环境动作条件",
+        )
+
+    async def execute(
+        self,
+        command_id: str,
+        arguments: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        del arguments
+        if command_id != "request_now":
+            raise FeatureCommandError(
+                "feature_command_not_found",
+                status_code=404,
+            )
+        status = self.status()
+        if not status.enabled:
+            raise FeatureCommandError("feature_disabled")
+        if not status.available:
+            raise FeatureCommandError(
+                {
+                    "waiting": "desktop_client_offline",
+                    "busy": "feature_busy",
+                    "active": "feature_busy",
+                    "unavailable": "feature_unavailable",
+                    "cooldown": "provider_cooldown",
+                }.get(status.phase, "feature_unavailable")
+            )
+        accepted = await self._request_if_ready(force=True)
+        return {"accepted": accepted}
+
     async def interrupt_active_request(self) -> None:
         task = self._active_stream_task
         if task is None or task.done():
             return
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+    async def interrupt(self) -> None:
+        await self.interrupt_active_request()
 
     async def _run(self) -> None:
         while not self._stopping:
@@ -105,16 +238,22 @@ class PassiveBehaviorRuntime:
                 logger.exception("NeuroBrain passive behavior stream failed")
             await asyncio.sleep(_POLL_INTERVAL_SECONDS)
 
-    async def _request_if_ready(self) -> None:
+    async def _request_if_ready(self, *, force: bool = False) -> bool:
+        if self._request_lock.locked():
+            return False
+        async with self._request_lock:
+            return await self._request_if_ready_locked(force=force)
+
+    async def _request_if_ready_locked(self, *, force: bool) -> bool:
         now = time.monotonic()
         if not bool(getattr(self.runtime_state, "passive_behavior_enabled", False)):
-            return
+            return False
         if not self._connected():
-            return
+            return False
         if bool(getattr(self.turn_coordinator, "has_active_speech_input", False)):
-            return
+            return False
         if getattr(self.session_state, "current_turn_id", None) is not None:
-            return
+            return False
         request_interval = max(
             int(getattr(self.runtime_state, "passive_behavior_request_interval_ms", 500)),
             250,
@@ -123,10 +262,10 @@ class PassiveBehaviorRuntime:
             int(getattr(self.runtime_state, "passive_behavior_cooldown_ms", 3000)),
             0,
         ) / 1000
-        if now - self._last_request_at < request_interval:
-            return
-        if now - self._last_decision_at < cooldown:
-            return
+        if not force and now - self._last_request_at < request_interval:
+            return False
+        if not force and now - self._last_decision_at < cooldown:
+            return False
 
         provider = getattr(
             self.runtime_state,
@@ -134,7 +273,7 @@ class PassiveBehaviorRuntime:
             None,
         )
         if provider is None:
-            return
+            return False
         provider_identity = self._get_provider_identity(provider)
         if provider_identity != self._provider_identity_key:
             self._provider_identity_key = provider_identity
@@ -144,24 +283,32 @@ class PassiveBehaviorRuntime:
             self._last_invalid_output_log_at = float("-inf")
             self._suppressed_invalid_outputs = 0
         if provider_identity == self._unsupported_provider_identity:
-            return
+            return False
         if not self.runtime_state.supports_text_chat_stream(provider):
             self._unsupported_provider_identity = provider_identity
             logger.error(
                 "NeuroBrain passive behavior provider does not implement text_chat_stream: provider=%s",
-                provider_id or "<unknown>",
+                provider_identity[0] or "<unknown>",
             )
-            return
+            return False
         if now < self._retry_not_before:
-            return
+            return False
         self._last_request_at = now
-        await self._run_stream_request(provider=provider, request_started_at=now)
+        return await self._run_stream_request(
+            provider=provider,
+            request_started_at=now,
+        )
 
-    async def _run_stream_request(self, *, provider: Any, request_started_at: float) -> None:
+    async def _run_stream_request(
+        self,
+        *,
+        provider: Any,
+        request_started_at: float,
+    ) -> bool:
         state = self._read_neurobrain_state()
         if state is None:
             logger.debug("NeuroBrain passive behavior skipped: state unavailable")
-            return
+            return False
         try:
             window = getattr(self.turn_coordinator, "observation_window", None)
             prompt = build_passive_behavior_prompt(
@@ -170,7 +317,7 @@ class PassiveBehaviorRuntime:
             )
         except Exception as exc:
             logger.debug("NeuroBrain passive behavior prompt unavailable: %s", exc)
-            return
+            return False
 
         provider_id = str(
             getattr(self.runtime_state, "passive_behavior_provider_id", "") or ""
@@ -301,7 +448,7 @@ class PassiveBehaviorRuntime:
         expires_at = request_started_at + result_ttl_seconds
         remaining_seconds = min(timeout_seconds, expires_at - time.monotonic())
         if remaining_seconds <= 0 or not can_continue():
-            return
+            return False
 
         stream_task = asyncio.create_task(
             asyncio.wait_for(run_stream(), timeout=remaining_seconds),
@@ -356,6 +503,7 @@ class PassiveBehaviorRuntime:
         finally:
             if self._active_stream_task is stream_task:
                 self._active_stream_task = None
+        return True
 
     def _schedule_retry(self) -> None:
         self._consecutive_provider_failures += 1

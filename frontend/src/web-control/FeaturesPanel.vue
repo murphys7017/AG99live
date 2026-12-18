@@ -1,0 +1,208 @@
+<script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from "vue";
+
+type FeatureCommand = {
+  id: string;
+  label: string;
+  description: string;
+};
+
+type FeatureStatus = {
+  phase: string;
+  enabled: boolean;
+  available: boolean;
+  message: string;
+};
+
+type FeatureInfo = {
+  id: string;
+  label: string;
+  description: string;
+  config_section: string | null;
+  commands: FeatureCommand[];
+  status: FeatureStatus;
+};
+
+const props = defineProps<{
+  platformId: string;
+  active: boolean;
+  refreshKey: number;
+  apiGet: (path: string, params?: Record<string, string | number | boolean>) => Promise<unknown>;
+  apiPost: (path: string, body: unknown) => Promise<unknown>;
+}>();
+
+const emit = defineEmits<{
+  openSettings: [];
+}>();
+
+const features = ref<FeatureInfo[]>([]);
+const loading = ref(false);
+const error = ref("");
+const notice = ref("");
+const pendingCommand = ref("");
+let revision = 0;
+let commandRevision = 0;
+
+function phaseLabel(phase: string): string {
+  return ({
+    active: "运行中",
+    busy: "暂不可触发",
+    cooldown: "冷却中",
+    disabled: "已关闭",
+    failed: "启动失败",
+    ready: "可用",
+    registered: "等待启动",
+    running: "运行中",
+    stopped: "已停止",
+    unavailable: "不可用",
+    waiting: "等待连接",
+  } as Record<string, string>)[phase] ?? phase;
+}
+
+async function load(): Promise<void> {
+  const currentRevision = ++revision;
+  const platformId = props.platformId;
+  if (!props.active || !platformId) {
+    features.value = [];
+    error.value = "";
+    loading.value = false;
+    return;
+  }
+  loading.value = true;
+  error.value = "";
+  try {
+    const response = await props.apiGet("control/features", {
+      platform_id: platformId,
+    }) as { platform_id?: string; features?: FeatureInfo[] };
+    if (
+      currentRevision !== revision
+      || props.platformId !== platformId
+      || response.platform_id !== platformId
+      || !Array.isArray(response.features)
+    ) {
+      return;
+    }
+    features.value = response.features;
+  } catch (cause) {
+    if (currentRevision === revision) {
+      error.value = cause instanceof Error ? cause.message : String(cause);
+    }
+  } finally {
+    if (currentRevision === revision) loading.value = false;
+  }
+}
+
+async function execute(feature: FeatureInfo, command: FeatureCommand): Promise<void> {
+  const platformId = props.platformId;
+  if (pendingCommand.value || !platformId) return;
+  const currentCommand = ++commandRevision;
+  pendingCommand.value = `${feature.id}:${command.id}`;
+  error.value = "";
+  notice.value = "";
+  try {
+    const response = await props.apiPost("control/features/command", {
+      platform_id: platformId,
+      feature_id: feature.id,
+      command_id: command.id,
+      arguments: {},
+    }) as { result?: { accepted?: boolean } };
+    if (currentCommand !== commandRevision || props.platformId !== platformId) return;
+    if (response.result?.accepted === false) {
+      error.value = "命令未受理，功能状态可能已变化，请刷新后重试。";
+      await load();
+      return;
+    }
+    notice.value = `${feature.label}：${command.label}已提交。`;
+    await load();
+  } catch (cause) {
+    if (currentCommand === commandRevision && props.platformId === platformId) {
+      error.value = cause instanceof Error ? cause.message : String(cause);
+    }
+  } finally {
+    if (currentCommand === commandRevision) pendingCommand.value = "";
+  }
+}
+
+watch(
+  () => [props.active, props.platformId, props.refreshKey] as const,
+  (current, previous) => {
+    if (previous && current[1] !== previous[1]) {
+      features.value = [];
+      error.value = "";
+      notice.value = "";
+      pendingCommand.value = "";
+      commandRevision += 1;
+    }
+    void load();
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  revision += 1;
+});
+</script>
+
+<template>
+  <section class="web-control-content">
+    <div class="web-control-section-heading">
+      <div><p>FEATURE RUNTIME</p><h2>陪伴功能</h2></div>
+      <div class="web-control-feature-tools">
+        <button type="button" :disabled="loading || !platformId" @click="void load()">
+          {{ loading ? "刷新中…" : "刷新状态" }}
+        </button>
+        <button type="button" :disabled="!platformId" @click="emit('openSettings')">
+          功能设置
+        </button>
+      </div>
+    </div>
+
+    <div v-if="error" class="web-control-message web-control-message--error" role="alert">
+      {{ error }}
+    </div>
+    <div v-else-if="notice" class="web-control-message" role="status">
+      {{ notice }}
+    </div>
+
+    <div v-if="features.length" class="web-control-feature-list">
+      <article v-for="feature in features" :key="feature.id" class="web-control-feature">
+        <header>
+          <div>
+            <h3>{{ feature.label }}</h3>
+            <p>{{ feature.description }}</p>
+          </div>
+          <span
+            class="web-control-feature__phase"
+            :data-phase="feature.status.phase"
+          >
+            {{ phaseLabel(feature.status.phase) }}
+          </span>
+        </header>
+        <p class="web-control-feature__status">{{ feature.status.message }}</p>
+        <footer>
+          <button
+            v-for="command in feature.commands"
+            :key="command.id"
+            type="button"
+            :disabled="Boolean(pendingCommand) || !feature.status.available"
+            :title="command.description"
+            @click="void execute(feature, command)"
+          >
+            {{ pendingCommand === `${feature.id}:${command.id}` ? "处理中…" : command.label }}
+          </button>
+          <button
+            v-if="feature.config_section"
+            type="button"
+            class="web-control-feature__secondary"
+            @click="emit('openSettings')"
+          >
+            设置
+          </button>
+        </footer>
+      </article>
+    </div>
+    <div v-else-if="!loading" class="web-control-empty">
+      当前没有已注册的陪伴功能。
+    </div>
+  </section>
+</template>

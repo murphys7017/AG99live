@@ -7,6 +7,7 @@ import { buildReactionMotionIntent } from "../model-engine/ambient/ambientAction
 import type { ReactionActionTemplate } from "../model-engine/ambient/reactionActionCatalog.js";
 import SemanticAxisProfileEditor from "../components/SemanticAxisProfileEditor.vue";
 import SettingsForm from "./SettingsForm.vue";
+import FeaturesPanel from "./FeaturesPanel.vue";
 import DesktopSettingsPanel from "./DesktopSettingsPanel.vue";
 import HistoryPanel from "./HistoryPanel.vue";
 import ReadingPanel from "./ReadingPanel.vue";
@@ -46,7 +47,7 @@ import {
   serializeMotionTuningSample,
 } from "../adapter-connection/features/motionTuningPayload.js";
 
-type ControlSection = "overview" | "settings" | "profile" | "action-lab" | "history" | "reading";
+type ControlSection = "overview" | "features" | "settings" | "profile" | "action-lab" | "history" | "reading";
 type AdapterSummary = {
   platform_id: string;
   platform_type: string;
@@ -74,6 +75,7 @@ const isLoading = ref(false);
 const isSaving = ref(false);
 const settingsSaving = ref(false);
 const overview = ref<OverviewResponse>({ platforms: [] });
+const featureRefreshKey = ref(0);
 const selectedPlatformId = ref("");
 const selectedModelName = ref("");
 const profile = ref<SemanticAxisProfile | null>(null);
@@ -126,6 +128,7 @@ const activePlatform = computed(() =>
 );
 const activeTitle = computed(() => ({
   overview: "运行概况",
+  features: "陪伴功能",
   settings: "系统设置",
   profile: "Profile Editor",
   "action-lab": "动作实验室",
@@ -196,6 +199,11 @@ async function loadOverview(): Promise<void> {
   } finally {
     if (revision === overviewLoadRevision) isLoading.value = false;
   }
+}
+
+function refreshCurrentPage(): void {
+  featureRefreshKey.value += 1;
+  void loadOverview();
 }
 async function loadConfigSchema(revision?: number): Promise<void> {
   const response = await apiGet<ConfigSchemaResponse>("control/config/schema");
@@ -880,6 +888,7 @@ onMounted(() => void loadOverview());
       </div>
       <nav aria-label="控制台导航">
         <button :aria-current="section === 'overview' ? 'page' : undefined" @click="section = 'overview'">概况</button>
+        <button :aria-current="section === 'features' ? 'page' : undefined" @click="section = 'features'">陪伴功能</button>
         <button :aria-current="section === 'settings' ? 'page' : undefined" @click="section = 'settings'">系统设置</button>
         <button :aria-current="section === 'profile' ? 'page' : undefined" @click="section = 'profile'">Profile</button>
         <button :aria-current="section === 'action-lab' ? 'page' : undefined" @click="section = 'action-lab'">动作实验室</button>
@@ -904,7 +913,7 @@ onMounted(() => void loadOverview());
               </option>
             </select>
           </label>
-          <button class="web-control-refresh" type="button" :disabled="isLoading" title="刷新" @click="void loadOverview()">刷新</button>
+          <button class="web-control-refresh" type="button" :disabled="isLoading" title="刷新" @click="refreshCurrentPage()">刷新</button>
         </div>
       </header>
 
@@ -940,6 +949,16 @@ onMounted(() => void loadOverview());
           <p>本页面可配置 AstrBot 插件参数、Live2D Profile、动作样例，以及桌面端的截图、按键说话、模型表现、麦克风、Spout 输出和 ESP32 小屏。PTT 按键绑定与桌面实时动作预览仍由本机运行时处理。</p>
         </div>
       </section>
+
+      <FeaturesPanel
+        v-else-if="section === 'features'"
+        :platform-id="selectedPlatformId"
+        :active="section === 'features'"
+        :refresh-key="featureRefreshKey"
+        :api-get="apiGet"
+        :api-post="apiPost"
+        @open-settings="section = 'settings'"
+      />
 
       <section v-else-if="section === 'settings'" class="web-control-content">
         <div class="web-control-section-heading"><div><p>ADAPTER</p><h2>插件运行参数</h2></div></div>

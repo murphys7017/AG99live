@@ -24,6 +24,8 @@ from .protocol.constants import (
 )
 from .runtime.desktop_context import SCREENSHOT_MODE_OPTIONS
 from .runtime.desktop_settings_broker import DesktopSettingsError
+from .features.contracts import FeatureCommandError
+from .features.values import snapshot_json_value
 from .runtime.plugin_runtime import (
     ADAPTER_DISPLAY_NAME,
     ADAPTER_PLATFORM_NAME,
@@ -1330,6 +1332,8 @@ def register_web_control_page(context: Any, plugin: Any) -> bool:
     api = WebControlPageApi(plugin)
     routes = (
         ("/overview", api.get_overview, ["GET"], "AG99live control page overview"),
+        ("/features", api.get_features, ["GET"], "Read Adapter feature status"),
+        ("/features/command", api.execute_feature_command, ["POST"], "Run an Adapter feature command"),
         ("/config/schema", api.get_config_schema, ["GET"], "Read AG99live config form schema"),
         ("/desktop/settings", api.get_desktop_settings, ["GET"], "Read desktop-owned settings"),
         ("/desktop/settings/list", api.list_desktop_settings, ["POST"], "Read all desktop-owned settings"),
@@ -1420,6 +1424,61 @@ class WebControlPageApi:
                 "available_models": list(model_info.get("available_models") or []),
             })
         return jsonify({"platforms": platforms})
+
+    async def get_features(self):
+        if response := _require_dashboard_user():
+            return response
+        platform, error = _resolve_platform_from_query()
+        if error:
+            return error
+        return jsonify({
+            "platform_id": platform.platform_id,
+            "features": platform.feature_runtime.snapshot(),
+        })
+
+    async def execute_feature_command(self):
+        if response := _require_dashboard_user():
+            return response
+        body = await _read_json_body()
+        if isinstance(body, tuple):
+            return body[1]
+        platform, error = _resolve_platform_from_body(body)
+        if error:
+            return error
+        feature_id = str(body.get("feature_id") or "").strip()
+        command_id = str(body.get("command_id") or "").strip()
+        arguments = body.get("arguments", {})
+        if not feature_id or not command_id:
+            return _error("feature_command_identity_required", 400)
+        if not isinstance(arguments, dict):
+            return _error("feature_command_arguments_invalid", 400)
+        try:
+            arguments = snapshot_json_value(arguments)
+        except (TypeError, ValueError, UnicodeError):
+            return _error("feature_command_arguments_invalid", 400)
+        try:
+            result = await platform.feature_runtime.execute(
+                feature_id,
+                command_id,
+                arguments,
+            )
+        except FeatureCommandError as exc:
+            return _error(exc.code, exc.status_code)
+        except Exception as exc:
+            logger.exception(
+                "AG99live feature command failed: platform=%s feature=%s command=%s",
+                platform.platform_id,
+                feature_id,
+                command_id,
+            )
+            return _error("feature_command_failed", 500, detail=str(exc))
+        return jsonify({
+            "ok": True,
+            "platform_id": platform.platform_id,
+            "feature_id": feature_id,
+            "command_id": command_id,
+            "result": result,
+        })
 
     async def get_config_schema(self):
         """Serve the form spec the control page renders the settings form from.

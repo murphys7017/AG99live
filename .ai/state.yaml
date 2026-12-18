@@ -49,7 +49,7 @@ proactive_output_followup_20261118:
 
 state_meta:
   schema_version: 3
-  updated_at: '2026-12-12'
+  updated_at: '2026-12-19'
   purpose: 当前架构计划、所有权边界、不变量和验收缺口。历史里程碑保留在 Git 历史，不在此重复。
   baseline: AG99live 1.0.0
   code_checkpoint: 337aa0b5
@@ -290,3 +290,48 @@ obs_web_subtitles:
     updated desktop build. Actual TTS/Live2D/OBS acceptance remains pending. Preserve
     unrelated concurrent edits, including edits in Native coordinator and
     platform adapter. User requested review and a scoped subtitle commit.
+
+adapter_companion_feature_runtime_20261218:
+  class: architecture_and_feature_foundation
+  risk: high
+  status: source_review_and_boundary_smoke_complete_pending_live_acceptance
+  scope: >-
+    Reorganize Adapter-owned desktop companion features around a lightweight,
+    statically registered Feature Runtime. Separate immediate commands, expiring
+    events, and scoped TTL state snapshots while preserving existing owners for
+    long-lived stream sessions. Add common
+    scenario inventory for input activity, focus/work sessions, rest reminders,
+    desktop presence, day/night, weather, media, window context, touch interaction,
+    manual controls, and independent game integration.
+  ownership: >-
+    AstrBot retains plugin/provider/conversation/memory and proactive semantic
+    decisions. Adapter features manage local scenario state and submit factual
+    observations through existing Core APIs. Desktop/Native retains signal
+    acquisition, rendering, interaction input, and playback. Existing desktop
+    awareness and Stream Host modules remain separate owners.
+  initial_implementation: >-
+    Add per-Platform FeatureRuntimeManager, FeatureEventBus, bounded TTL
+    FeatureStatePool, status/command API and Web panel. Register passive ambient
+    motion as the first module. Screenshot and Presence collectors remain
+    capabilities with their existing plugin lifecycle.
+  constraints:
+    - no dynamic module discovery or second AstrBot PluginManager
+    - no duplicate Provider, ASR, TTS, Conversation, Memory or proactive policy manager
+    - no new wire protocol or playback/Turn owner in the foundation phase
+    - keep game event integration in a separate plugin
+    - feature config remains in the Adapter schema and existing plugin config
+  review_fixes: >-
+    Event identity and coalescing are isolated by Platform scope; module event
+    subscriptions are removed on failed start and stop; stale Web command
+    responses cannot overwrite a newly selected Platform; manual ambient
+    evaluation no longer alters request timestamps.
+  validation: >-
+    Changed Python files passed Ruff and Python 3.12 compileall. A focused
+    Feature Runtime boundary smoke passed for two Platform instances publishing
+    the same event ID, command dispatch, scoped subscription delivery, and
+    subscription cleanup on stop. AstrBot plugin structure check reported
+    0 errors and 0 warnings. Vue renderer typecheck and AstrBot control page
+    production build passed; version consistency, YAML parsing, and
+    git diff --check passed. Full tests and live AstrBot, desktop, Provider,
+    and Live2D acceptance were not run.
+  design_document: docs/02-设计文档/22-Adapter桌面陪伴功能运行时架构.md

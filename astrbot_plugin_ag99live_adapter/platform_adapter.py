@@ -64,6 +64,7 @@ from .runtime.turn_identity_map import TurnIdentityMap
 from .transport.websocket_server import WebSocketTransport
 from .runtime.turn_coordinator import TurnCoordinator
 from .runtime.passive_behavior import PassiveBehaviorRuntime
+from .features import FeatureRuntimeManager
 from .runtime.interaction_orchestrator import InteractionOrchestrator, ProviderEvent
 from .platform_event import OLVPetPlatformEvent
 from .transport.static_resources import StaticResourceServer
@@ -369,8 +370,12 @@ class OLVPetPlatformAdapter(Platform):
             is_desktop_connected=lambda: self.transport._ws_client is not None,
             send_json=self.transport.send_json,
         )
+        self.feature_runtime = FeatureRuntimeManager(
+            platform_id=self.platform_id,
+        )
+        self.feature_runtime.register(self.passive_behavior_runtime)
         self.turn_coordinator.set_passive_behavior_interrupt_handler(
-            self.passive_behavior_runtime.interrupt_active_request
+            lambda: self.feature_runtime.interrupt("ambient_motion")
         )
 
         logger.debug(
@@ -442,7 +447,7 @@ class OLVPetPlatformAdapter(Platform):
 
     async def run(self):
         self._event_loop = asyncio.get_running_loop()
-        await self.passive_behavior_runtime.start()
+        await self.feature_runtime.start()
         asr_prewarm_task = asyncio.create_task(
             self.turn_coordinator.speech_ingress.prewarm_streaming_asr(),
             name=f"streaming-asr-prewarm:{self.platform_id}",
@@ -469,7 +474,7 @@ class OLVPetPlatformAdapter(Platform):
             except Exception:
                 logger.exception("AG99live runtime cleanup failed while run() stopped")
             await self.interaction_orchestrator.close()
-            await self.passive_behavior_runtime.stop()
+            await self.feature_runtime.stop()
             unregister_control_platform(self.platform_id, self)
             self._event_loop = None
 
@@ -953,7 +958,7 @@ class OLVPetPlatformAdapter(Platform):
             except Exception:
                 logger.exception("AG99live runtime cleanup failed during terminate()")
             await self.interaction_orchestrator.close()
-            await self.passive_behavior_runtime.stop()
+            await self.feature_runtime.stop()
             self.desktop_settings_broker.fail_pending("adapter_terminated")
             await self.transport.stop()
         finally:
