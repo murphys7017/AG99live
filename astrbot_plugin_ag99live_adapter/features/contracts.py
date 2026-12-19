@@ -69,6 +69,7 @@ class FeatureStatus:
     available: bool
     message: str = ""
     updated_at_epoch_ms: int | None = None
+    attributions: tuple[str, ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -77,6 +78,7 @@ class FeatureStatus:
             "available": self.available,
             "message": self.message,
             "updated_at_epoch_ms": self.updated_at_epoch_ms,
+            "attributions": list(self.attributions),
         }
 
 

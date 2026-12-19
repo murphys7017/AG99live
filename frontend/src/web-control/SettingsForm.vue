@@ -18,6 +18,7 @@ const SECTION_GROUPS: Record<string, string> = {
   passive_behavior: "动作生成",
   focus_companion: "工作陪伴",
   day_night: "环境感知",
+  weather: "环境感知",
   vad: "语音输入",
   desktop_return: "主动互动",
   desktop_context: "截图",
@@ -63,7 +64,12 @@ function localError(field: ConfigField, sectionKey: string): string {
     return props.message(`errors.${props.fieldErrorCode}`, "");
   }
   const value = valueAt(field, sectionKey);
-  if (field.kind === "text" || field.kind === "model" || field.kind === "provider") {
+  if (
+    field.kind === "text"
+    || field.kind === "secret"
+    || field.kind === "model"
+    || field.kind === "provider"
+  ) {
     const text = String(value).trim();
     if (field.required && !text) return props.message("errors.settings_value_required", "");
     if (field.maxLength !== undefined && text.length > field.maxLength) {
@@ -156,6 +162,28 @@ function onInput(field: ConfigField, sectionKey: string, event: Event): void {
             :maxlength="field.maxLength"
             :disabled="props.disabled"
             rows="6"
+            @input="onInput(field, section.key, $event)"
+          />
+
+          <textarea
+            v-else-if="field.kind === 'secret' && field.multiline"
+            :value="String(valueAt(field, section.key))"
+            :maxlength="field.maxLength"
+            :disabled="props.disabled"
+            class="web-control-secret-multiline"
+            rows="4"
+            spellcheck="false"
+            autocomplete="new-password"
+            @input="onInput(field, section.key, $event)"
+          />
+
+          <input
+            v-else-if="field.kind === 'secret'"
+            :value="String(valueAt(field, section.key))"
+            type="password"
+            :maxlength="field.maxLength"
+            :disabled="props.disabled"
+            autocomplete="new-password"
             @input="onInput(field, section.key, $event)"
           />
 

@@ -26,6 +26,10 @@ from .runtime.desktop_context import SCREENSHOT_MODE_OPTIONS
 from .runtime.desktop_settings_broker import DesktopSettingsError
 from .features.contracts import FeatureCommandError
 from .features.values import snapshot_json_value
+from .features.weather import (
+    WeatherConfigurationError,
+    validate_weather_settings,
+)
 from .runtime.plugin_runtime import (
     ADAPTER_DISPLAY_NAME,
     ADAPTER_PLATFORM_NAME,
@@ -74,6 +78,7 @@ class ConfigField:
     options_from: str | None = None
     options: tuple[tuple[str, str], ...] = ()
     visible_when: tuple[str, str] | None = None
+    multiline: bool = False
 
     def to_json(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -90,6 +95,7 @@ class ConfigField:
             "step": self.step,
             "maxLength": self.max_length,
             "optionsFrom": self.options_from,
+            "multiline": self.multiline if self.multiline else None,
         }
         for name, value in optional.items():
             if value is not None:
@@ -730,6 +736,125 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
         ),
     ),
     ConfigSection(
+        key="weather",
+        label="天气环境",
+        description="通过和风天气专属 API Host 获取当前位置天气；密钥不由控制页接口回显，按 AstrBot 插件配置管理。",
+        fields=(
+            ConfigField(
+                key="enabled",
+                kind="bool",
+                label="启用天气状态",
+                description="启用后按配置间隔低频刷新天气，并发布显著变化事件。",
+                default=False,
+            ),
+            ConfigField(
+                key="api_host",
+                kind="text",
+                label="专属 API Host",
+                description="从和风天气控制台的 API Host 设置复制，不要填写协议或路径。",
+                default="",
+                max_length=253,
+                required=False,
+            ),
+            ConfigField(
+                key="auth_method",
+                kind="choice",
+                label="认证方式",
+                description="和风天气推荐 JWT；API Key 将受到每日请求量限制。",
+                default="jwt",
+                options=(("jwt", "JWT（推荐）"), ("api_key", "API Key")),
+            ),
+            ConfigField(
+                key="api_key",
+                kind="secret",
+                label="API Key",
+                description="仅在认证方式为 API Key 时填写；留空会保留已保存的密钥。",
+                default="",
+                max_length=512,
+                required=False,
+                visible_when=("auth_method", "api_key"),
+            ),
+            ConfigField(
+                key="jwt_key_id",
+                kind="text",
+                label="JWT 凭据 ID（kid）",
+                description="和风天气控制台中此 JWT Credential 的 ID。",
+                default="",
+                max_length=128,
+                required=False,
+                visible_when=("auth_method", "jwt"),
+            ),
+            ConfigField(
+                key="jwt_issuer",
+                kind="text",
+                label="开发者 ID（iss）",
+                description="和风天气控制台中的 Developer ID。",
+                default="",
+                max_length=128,
+                required=False,
+                visible_when=("auth_method", "jwt"),
+            ),
+            ConfigField(
+                key="jwt_project_id",
+                kind="text",
+                label="项目 ID（sub）",
+                description="此 JWT Credential 所属的 Project ID。",
+                default="",
+                max_length=128,
+                required=False,
+                visible_when=("auth_method", "jwt"),
+            ),
+            ConfigField(
+                key="jwt_private_key",
+                kind="secret",
+                label="Ed25519 私钥",
+                description="填写完整 PEM 私钥；留空会保留已保存的私钥。",
+                default="",
+                max_length=8192,
+                required=False,
+                visible_when=("auth_method", "jwt"),
+                multiline=True,
+            ),
+            ConfigField(
+                key="latitude",
+                kind="text",
+                label="纬度",
+                description="十进制度数，最多两位小数，例如 39.92。",
+                default="",
+                max_length=16,
+                required=False,
+            ),
+            ConfigField(
+                key="longitude",
+                kind="text",
+                label="经度",
+                description="十进制度数，最多两位小数，例如 116.41。",
+                default="",
+                max_length=16,
+                required=False,
+            ),
+            ConfigField(
+                key="location_label",
+                kind="text",
+                label="位置名称",
+                description="可选，仅用于控制台状态显示。",
+                default="",
+                max_length=80,
+                required=False,
+            ),
+            ConfigField(
+                key="refresh_minutes",
+                kind="int",
+                label="刷新间隔（分钟）",
+                description="自动更新间隔为 10 到 30 分钟；短时失败会退避，状态缓存最长保留 30 分钟。",
+                default=20,
+                minimum=10,
+                maximum=30,
+                step=5,
+            ),
+        ),
+    ),
+    ConfigSection(
         key="desktop_presence_capture",
         label="桌面 Presence 采集",
         description="按间隔读取桌面端 Presence 并发布到 Core 状态，不在 Adapter 内提交主动事实。",
@@ -1206,14 +1331,25 @@ def normalize_settings_patch(value: Any) -> dict[str, dict[str, Any]]:
         section = _SECTIONS_BY_KEY.get(section_key)
         if section is None or not isinstance(fields, dict) or not fields:
             raise ConfigValidationError("settings_fields_invalid", str(section_key))
-        normalized[section_key] = {
-            field_key: _normalize_setting_value(
+        normalized_fields: dict[str, Any] = {}
+        for field_key, raw_value in fields.items():
+            field = _field(section_key, field_key)
+            if (
+                field.kind == "secret"
+                and isinstance(raw_value, str)
+                and not raw_value.strip()
+            ):
+                continue
+            normalized_fields[field_key] = _normalize_setting_value(
                 f"{section_key}.{field_key}",
-                _field(section_key, field_key),
-                fields[field_key],
+                field,
+                raw_value,
             )
-            for field_key in fields
-        }
+        if normalized_fields:
+            normalized[section_key] = normalized_fields
+
+    if not normalized:
+        raise ConfigValidationError("settings_patch_must_be_non_empty_object")
 
     _verify_providers(normalized)
     return normalized
@@ -1250,6 +1386,13 @@ def _normalize_setting_value(path: str, field: ConfigField, value: Any) -> Any:
             except ValueError as exc:
                 raise ConfigValidationError("settings_value_invalid", path) from exc
         return normalized
+    if field.kind == "secret":
+        if not isinstance(value, str):
+            raise ConfigValidationError("settings_value_invalid", path)
+        normalized = value.strip()
+        if field.max_length is not None and len(normalized) > field.max_length:
+            raise ConfigValidationError("settings_value_too_long", path)
+        return normalized
     if field.kind == "int":
         if isinstance(value, bool) or not isinstance(value, int):
             raise ConfigValidationError("settings_value_invalid", path)
@@ -1277,7 +1420,10 @@ def _bounded_value(field: ConfigField, value: Any, path: str) -> Any:
 
 
 def _normalize_cross_field(
-    normalized: dict[str, dict[str, Any]], *, validate_asr: bool = False
+    normalized: dict[str, dict[str, Any]],
+    *,
+    validate_asr: bool = False,
+    raw_config: Mapping[str, Any] | None = None,
 ) -> None:
     if validate_asr:
         asr = normalized["fast_asr"]
@@ -1362,6 +1508,17 @@ def _normalize_cross_field(
             "day_night_boundary_order_invalid",
             "day_night.night_start_hour",
         )
+    weather = normalized.get("weather")
+    if weather and weather.get("enabled"):
+        source = raw_config.get("weather", {}) if isinstance(raw_config, Mapping) else {}
+        secrets = source if isinstance(source, Mapping) else {}
+        try:
+            validate_weather_settings(weather, secrets=secrets)
+        except WeatherConfigurationError as exc:
+            raise ConfigValidationError(
+                exc.code,
+                f"weather.{exc.field}",
+            ) from exc
 
 
 def _verify_providers(normalized: dict[str, dict[str, Any]]) -> None:
@@ -1906,7 +2063,9 @@ class WebControlPageApi:
                     previous, current = apply_plugin_config_patch(
                         patch,
                         validate=lambda merged: _normalize_cross_field(
-                            _project_settings(merged), validate_asr="fast_asr" in patch
+                            _project_settings(merged),
+                            validate_asr="fast_asr" in patch,
+                            raw_config=merged,
                         ),
                     )
                 except ConfigValidationError as exc:
@@ -2204,6 +2363,9 @@ def _project_settings(config: Any) -> dict[str, dict[str, Any]]:
         stored = stored if isinstance(stored, dict) else {}
         values: dict[str, Any] = {}
         for field in section.fields:
+            if field.kind == "secret":
+                values[field.key] = ""
+                continue
             raw = stored.get(field.key, field.default)
             try:
                 values[field.key] = _normalize_setting_value(

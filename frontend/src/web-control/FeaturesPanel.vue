@@ -12,6 +12,7 @@ type FeatureStatus = {
   enabled: boolean;
   available: boolean;
   message: string;
+  attributions?: string[];
 };
 
 type FeatureInfo = {
@@ -47,6 +48,7 @@ function phaseLabel(phase: string): string {
   return ({
     active: "运行中",
     break_due: "建议休息",
+    blocked: "请求已暂停",
     busy: "暂不可触发",
     cooldown: "冷却中",
     day: "白天",
@@ -63,11 +65,15 @@ function phaseLabel(phase: string): string {
     idle: "未开始",
     paused: "已暂停",
     resting: "休息中",
+    stale: "数据过期",
   } as Record<string, string>)[phase] ?? phase;
 }
 
 function commandAvailable(feature: FeatureInfo, command: FeatureCommand): boolean {
   const phase = feature.status.phase;
+  if (feature.id === "weather" && command.id === "refresh") {
+    return feature.status.enabled && !["disabled", "blocked"].includes(phase);
+  }
   if (command.id === "end") {
     return ["focusing", "paused", "resting", "break_due"].includes(phase);
   }
@@ -79,6 +85,28 @@ function commandAvailable(feature: FeatureInfo, command: FeatureCommand): boolea
   if (command.id === "finish_break") return phase === "resting";
   if (command.id === "skip_break") return phase === "break_due";
   return true;
+}
+
+function featureErrorMessage(cause: unknown): string {
+  const code = cause instanceof Error ? cause.message : String(cause);
+  if (code.startsWith("weather_configuration_invalid:")) {
+    return "天气配置不完整，请检查天气设置。";
+  }
+  const messages: Record<string, string> = {
+    weather_refresh_failed: "天气刷新失败，仍保留最近一次有效数据。",
+    weather_refresh_too_soon: "手动刷新间隔至少为 60 秒。",
+    weather_refresh_blocked: "天气请求已暂停，请先修正凭据或等待限流冷却结束。",
+  };
+  return messages[code] ?? code;
+}
+
+function attributionHref(value: string): string {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
+  } catch {
+    return "";
+  }
 }
 
 async function load(): Promise<void> {
@@ -138,7 +166,7 @@ async function execute(feature: FeatureInfo, command: FeatureCommand): Promise<v
     await load();
   } catch (cause) {
     if (currentCommand === commandRevision && props.platformId === platformId) {
-      error.value = cause instanceof Error ? cause.message : String(cause);
+      error.value = featureErrorMessage(cause);
     }
   } finally {
     if (currentCommand === commandRevision) pendingCommand.value = "";
@@ -217,6 +245,26 @@ onBeforeUnmount(() => {
           </span>
         </header>
         <p class="web-control-feature__status">{{ feature.status.message }}</p>
+        <p
+          v-if="feature.id === 'weather' && feature.status.available"
+          class="web-control-feature__attribution"
+        >
+          Weather service by
+          <a href="https://www.qweather.com/" target="_blank" rel="noreferrer">QWeather</a>
+          <template
+            v-for="(attribution, index) in feature.status.attributions ?? []"
+            :key="`${feature.id}:attribution:${index}`"
+          >
+            ·
+            <a
+              v-if="attributionHref(attribution)"
+              :href="attributionHref(attribution)"
+              target="_blank"
+              rel="noreferrer"
+            >{{ attribution }}</a>
+            <span v-else>{{ attribution }}</span>
+          </template>
+        </p>
         <footer>
           <button
             v-for="command in feature.commands"

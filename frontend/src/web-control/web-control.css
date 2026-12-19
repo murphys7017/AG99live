@@ -297,6 +297,20 @@
   line-height: 1.55;
 }
 
+.web-control-feature__attribution {
+  margin: 7px 0 0;
+  color: #c2cbc9;
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.web-control-feature__attribution a {
+  color: #9ac6b2;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .web-control-feature__phase {
   flex: 0 0 auto;
   padding: 4px 8px;
@@ -661,6 +675,19 @@
   color: #bdc6c4;
   font-size: 12px;
   font-weight: 600;
+}
+
+.web-control-secret-multiline {
+  width: 100%;
+  min-height: 96px;
+  padding: 9px 10px;
+  border: 1px solid #475052;
+  border-radius: 5px;
+  background: #22282a;
+  color: #edf0f1;
+  font: inherit;
+  resize: vertical;
+  -webkit-text-security: disc;
 }
 
 .web-control-password-input {

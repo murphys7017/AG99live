@@ -169,7 +169,7 @@ class DayNightRuntime:
         if day_start is None or night_start is None or day_start >= night_start:
             return None, "白天开始时间必须早于夜晚开始时间", _CONFIG_CHECK_SECONDS
 
-        now = datetime.now(zone)
+        now = datetime.now() if zone is None else datetime.now(zone)
         is_day = day_start <= now.hour < night_start
         period = "day" if is_day else "night"
         next_boundary = self._next_boundary(
@@ -193,9 +193,9 @@ class DayNightRuntime:
         )
 
     @staticmethod
-    def _resolve_timezone(name: str) -> tzinfo:
+    def _resolve_timezone(name: str) -> tzinfo | None:
         if not name or name.lower() == "local":
-            return datetime.now().astimezone().tzinfo
+            return None
         return ZoneInfo(name)
 
     @staticmethod

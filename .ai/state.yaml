@@ -294,7 +294,7 @@ obs_web_subtitles:
 adapter_companion_feature_runtime_20261218:
   class: architecture_and_feature_foundation
   risk: high
-  status: phase_a_b_committed_phase_c_day_night_implemented_pending_live_acceptance
+  status: phase_a_b_committed_phase_c_environment_implemented_pending_live_acceptance
   scope: >-
     Reorganize Adapter-owned desktop companion features around a lightweight,
     statically registered Feature Runtime. Separate immediate commands, expiring
@@ -369,4 +369,28 @@ adapter_companion_feature_runtime_20261218:
     valid IANA timezone, invalid timezone and reversed boundary rejection, and
     the next day/night boundary calculation. Full tests and live AstrBot,
     desktop, and Live2D acceptance were not run.
+  phase_c_weather_implementation: >-
+    Add a low-frequency QWeather current-weather feature with dedicated-host
+    validation, coordinate settings, API Key and Ed25519 JWT authentication,
+    bounded response reads, timeout/backoff, a TTL state snapshot, a manual
+    refresh command and significant-change events. Web settings treat API keys
+    and private keys as write-only values; blank secret input preserves the
+    stored value. HTTP 4xx responses pause automatic requests; 429 respects
+    Retry-After, and transient network/server errors use jittered backoff.
+    Weather remains Adapter state and does not call an LLM or control desktop
+    rendering. Official documentation differs on the API Key daily-limit start
+    date, so the settings UI recommends JWT without hard-coding a date.
+  phase_c_weather_validation: >-
+    Ruff, Python 3.12 compileall, frontend renderer/WebSDK/Node typechecks,
+    AstrBot control page production build, YAML parse, version consistency and
+    whitespace checks passed. Focused boundary smoke verified Ed25519 JWT
+    signatures, API Key header, current-weather payload and partial optional
+    fields, write-only secret projection and blank-secret preservation,
+    dedicated-host rejection, 4xx pause behavior, Retry-After parsing, and
+    local versus IANA timezone selection. No live QWeather credentials,
+    AstrBot reload or desktop acceptance were available; full suites were not run.
+  phase_c_review_correction: >-
+    During review, change day_night local timezone handling to recalculate from
+    the system's current wall clock instead of retaining the UTC offset captured
+    at startup; this avoids stale offsets across daylight-saving transitions.
   design_document: docs/02-设计文档/22-Adapter桌面陪伴功能运行时架构.md

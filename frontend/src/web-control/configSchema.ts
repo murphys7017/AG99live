@@ -6,7 +6,7 @@
  * descriptions, so a new setting only has to be declared once on the server.
  */
 
-export type ConfigFieldKind = "text" | "json" | "int" | "float" | "bool" | "model" | "provider" | "choice";
+export type ConfigFieldKind = "text" | "secret" | "json" | "int" | "float" | "bool" | "model" | "provider" | "choice";
 
 export type ConfigField = {
   key: string;
@@ -21,6 +21,7 @@ export type ConfigField = {
   required: boolean;
   optionsFrom?: "providers" | "models" | "sttProviders";
   visibleWhen?: { key: string; value: string };
+  multiline?: boolean;
   options?: Array<{ value: string; label: string }>;
 };
 
@@ -72,6 +73,12 @@ export const CONFIG_ERROR_FALLBACKS: Record<string, string> = {
   expression_intensity_thresholds_invalid: "情绪等级分数上限必须按中性、一级、二级依次递增，且二级上限低于 10。",
   passive_behavior_provider_required: "启用后台被动动作后必须选择一个 Provider。",
   day_night_boundary_order_invalid: "白天开始时间必须早于夜晚开始时间。",
+  weather_api_host_invalid: "请输入和风天气控制台提供的专属 API Host。",
+  weather_auth_method_invalid: "天气认证方式无效。",
+  weather_coordinate_invalid: "经纬度无效，请填写范围内且最多两位小数的坐标。",
+  weather_refresh_interval_invalid: "天气刷新间隔须为 10 到 30 分钟。",
+  weather_refresh_too_soon: "手动刷新间隔至少为 60 秒。",
+  weather_refresh_blocked: "天气请求已暂停，请先修正凭据或等待限流冷却结束。",
   plugin_config_persistence_unavailable: "当前无法写入插件配置，请在 AstrBot 中检查插件状态。",
   settings_save_failed: "保存失败，配置已回滚到修改前的状态。",
 };

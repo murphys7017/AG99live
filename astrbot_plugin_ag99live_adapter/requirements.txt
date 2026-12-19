@@ -3,3 +3,4 @@ pydub
 numpy
 silero-vad
 Pillow
+cryptography>=41
