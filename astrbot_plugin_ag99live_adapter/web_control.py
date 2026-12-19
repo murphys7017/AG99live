@@ -665,7 +665,7 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
                 key="proactive_enabled",
                 kind="bool",
                 label="允许主动休息提醒",
-                description="到达休息时向 AG99 Personal Runtime 提交系统事实；是否表达由主动策略决定，可能调用策略模型。",
+                description="到达休息时发送带来源说明的对话消息；功能启用且本开关开启时生效。",
                 default=False,
             ),
             ConfigField(
@@ -709,14 +709,14 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
                 key="enabled",
                 kind="bool",
                 label="启用昼夜状态",
-                description="启用后，Adapter 会维护当前昼夜状态并在分界时发布事件。",
+                description="启用后，Adapter 会维护当前昼夜状态。",
                 default=False,
             ),
             ConfigField(
                 key="proactive_enabled",
                 kind="bool",
                 label="允许昼夜主动互动",
-                description="将昼夜分界提交给 AG99 Personal Runtime；是否表达由主动策略决定，可能调用策略模型。",
+                description="昼夜时段切换后发送带来源说明的对话消息；功能启用且本开关开启时生效。",
                 default=False,
             ),
             ConfigField(
@@ -758,14 +758,14 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
                 key="enabled",
                 kind="bool",
                 label="启用天气状态",
-                description="启用后按配置间隔低频刷新天气，并发布显著变化事件。",
+                description="启用后按配置间隔低频刷新天气。",
                 default=False,
             ),
             ConfigField(
                 key="proactive_enabled",
                 kind="bool",
                 label="允许天气主动互动",
-                description="将显著天气变化提交给 AG99 Personal Runtime；是否表达由主动策略决定，可能调用策略模型。",
+                description="检测到显著天气变化后发送带来源说明的对话消息；功能启用且本开关开启时生效。",
                 default=False,
             ),
             ConfigField(

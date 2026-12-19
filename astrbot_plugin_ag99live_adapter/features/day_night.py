@@ -15,14 +15,13 @@ from .contracts import (
 
 _FEATURE_ID = "day_night"
 _STATE_KEY = "environment.day_night"
-_EVENT_KIND = "environment.day_night.changed"
 _CONFIG_CHECK_SECONDS = 60
 _STATE_TTL_SECONDS = _CONFIG_CHECK_SECONDS * 2
 
 DAY_NIGHT_FEATURE = FeatureDescriptor(
     id=_FEATURE_ID,
     label="昼夜环境",
-    description="按配置时区维护昼夜状态；分界事实可提交给 AG99 主动策略。",
+    description="按配置时区维护昼夜状态；可在时段切换时通过对话链路互动。",
     config_section="day_night",
     commands=(),
 )
@@ -131,15 +130,15 @@ class DayNightRuntime:
                     isinstance(period, str)
                     and self._last_period is not None
                     and period != self._last_period
+                    and bool(settings.get("proactive_enabled", False))
                 ):
-                    await context.publish_event(
-                        _EVENT_KIND,
-                        {
-                            "period": period,
-                            "timezone": snapshot["timezone"],
-                            "local_time": snapshot["local_time"],
-                        },
-                        ttl_seconds=60,
+                    previous_label = "白天" if self._last_period == "day" else "夜晚"
+                    current_label = "白天" if period == "day" else "夜晚"
+                    await context.send_message(
+                        f"当地时间 {snapshot['local_time']} 已从{previous_label}"
+                        f"进入{current_label}时段。",
+                        purpose="提供昼夜时段变化的环境上下文，支持自然的日常回应。",
+                        ttl_seconds=15 * 60,
                     )
                 self._last_period = period
             await asyncio.sleep(

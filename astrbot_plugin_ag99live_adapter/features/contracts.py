@@ -93,6 +93,9 @@ class FeatureContext:
         [str, FeatureEventHandler],
         Callable[[], None],
     ] = field(repr=False)
+    send_message_handler: Callable[[str, str, float], Awaitable[bool]] = field(
+        repr=False
+    )
 
     def spawn(
         self,
@@ -130,6 +133,15 @@ class FeatureContext:
         handler: FeatureEventHandler,
     ) -> Callable[[], None]:
         return self.subscribe_handler(kind, handler)
+
+    async def send_message(
+        self,
+        text: str,
+        *,
+        purpose: str,
+        ttl_seconds: float = 300.0,
+    ) -> bool:
+        return await self.send_message_handler(text, purpose, ttl_seconds)
 
     def set_state(
         self,

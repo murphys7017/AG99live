@@ -95,9 +95,9 @@ NeuroBrain 状态只是动作选择的辅助信号，不是动作命令；动作
 
 `passive_behavior.enabled` 默认关闭。开启后，OLV 桌宠 Adapter 自己维护一个异步后台任务；只有桌面端在线、没有活动 Turn 或正在采集/转写的语音输入、请求间隔和冷却条件都满足时，才读取 NeuroBrain 只读 API 的当前快照并调用所选 AstrBot Provider。每次后台决策（包括 Provider 返回 `none`）都会进入冷却，避免在没有动作时持续轮询。读取无需状态键或人格 ID。该链路不读取或写入聊天历史，不等待 Persona，也不参与普通回复、TTS 或用户消息处理。
 
-昼夜分界、显著天气变化和专注休息到期可分别通过 `day_night.proactive_enabled`、`weather.proactive_enabled` 和 `focus_companion.proactive_enabled` 提交到 AG99 Personal Runtime。各开关默认关闭，且对应功能本身也必须启用。Adapter 只发送白名单内的结构化事实；Core Personal Policy 将事实与目标会话上下文一起评估，可保持安静，也可生成表达意图交给现有 Persona 回复链路。启用这些开关可能产生策略模型请求，但 Adapter 不直接调用回复模型。高频输入活动仍只更新 Adapter 状态池；桌面变化和返回电脑继续由 `astrbot_plugin_ag99_desktop_awareness` 提交。
+昼夜时段切换、显著天气变化和专注休息到期可分别通过 `day_night.proactive_enabled`、`weather.proactive_enabled` 和 `focus_companion.proactive_enabled` 发送到现有对话链路。消息正文会说明来源功能、用途以及它不是用户直接输入；桌宠忙碌时进入有界等待队列，用户输入仍可打断当前轮并优先处理。各开关默认关闭，且对应功能本身也必须启用。高频输入活动仍只更新 Adapter 状态池；桌面变化和返回电脑继续由 `astrbot_plugin_ag99_desktop_awareness` 提交。
 
-要接收这些事实，目标会话需加入 AstrBot `platform_settings.personal_runtime_observation_targets`，并启用对应配置档的 Personal Policy。真实用户输入会撤销尚未完成的低优先级事实；已经开始的输出由现有 Turn 生命周期管理。
+这些消息以普通文本用户消息进入对应 Adapter 会话的输入和历史链路，不需要配置 Personal Runtime Observation targets 或 Policy。来源说明只是消息正文的一部分，不增加 `source=system` 元数据；回复仍由现有 Persona、TTS 和桌宠播放链路处理。
 
 后台 Provider 使用 AstrBot 的 `text_chat_stream()`。每次只输出 `none` 或白名单中的动作配方 ID。有效配方通过 `output.ambient_recipe` 发送，`turn_id=null`，payload 仅包含 `recipe_id` 和过期时间 `expires_at_epoch_ms`，不创建、占用或结束任何对话 Turn，也不发合成完成信号。
 

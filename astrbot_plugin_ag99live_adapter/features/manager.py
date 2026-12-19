@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from .contracts import (
@@ -18,15 +18,22 @@ from .values import snapshot_json_value
 
 
 _logger = logging.getLogger(__name__)
+FeatureMessageSender = Callable[[str, float], Awaitable[bool]]
 
 
 class FeatureRuntimeManager:
     """Static feature registry and per-Adapter lifecycle owner."""
 
-    def __init__(self, *, platform_id: str) -> None:
+    def __init__(
+        self,
+        *,
+        platform_id: str,
+        send_message: FeatureMessageSender,
+    ) -> None:
         self.platform_id = str(platform_id or "").strip()
         if not self.platform_id:
             raise ValueError("feature_manager_platform_id_required")
+        self._send_message = send_message
         self.events = FeatureEventBus()
         self.states = FeatureStatePool()
         self._features: dict[str, ManagedFeature] = {}
@@ -62,6 +69,14 @@ class FeatureRuntimeManager:
                         _record,
                         kind,
                         handler,
+                    ),
+                    send_message_handler=lambda text, purpose, ttl, _record=record: (
+                        self._send_feature_message(
+                            _record,
+                            text,
+                            purpose,
+                            ttl,
+                        )
                     ),
                 )
                 record.phase = "starting"
@@ -145,6 +160,38 @@ class FeatureRuntimeManager:
         )
         record.event_unsubscribers.append(unsubscribe)
         return unsubscribe
+
+    async def _send_feature_message(
+        self,
+        record: ManagedFeature,
+        text: str,
+        purpose: str,
+        ttl_seconds: float,
+    ) -> bool:
+        content = str(text or "").strip()
+        purpose_text = str(purpose or "").strip()
+        if not content or not purpose_text:
+            return False
+        message = (
+            "【消息来源说明】\n"
+            "这是一条由 AG99live 桌面陪伴功能主动发起的系统消息，"
+            "代表功能提供的上下文，不是用户直接输入。\n"
+            f"来源功能：{record.descriptor.label}（{record.descriptor.id}）\n"
+            f"作用：{purpose_text}\n"
+            "请结合正文自然回应，不要复述本说明。\n"
+            f"正文：{content}"
+        )
+        try:
+            return bool(await self._send_message(message, ttl_seconds))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            _logger.exception(
+                "Feature message submission failed: feature=%s platform=%s",
+                record.descriptor.id,
+                self.platform_id,
+            )
+            return False
 
     @staticmethod
     def _clear_event_subscriptions(record: ManagedFeature) -> None:

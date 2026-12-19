@@ -18,14 +18,13 @@ from .signals import (
 )
 
 _FOCUS_FEATURE_ID = "focus_break"
-_FOCUS_BREAK_DUE_EVENT = "focus_break.due"
 _DEFAULT_FOCUS_MINUTES = 50
 _DEFAULT_BREAK_MINUTES = 10
 
 FOCUS_BREAK_FEATURE = FeatureDescriptor(
     id=_FOCUS_FEATURE_ID,
     label="工作与休息",
-    description="按桌面输入活动累计专注时长；到期事实可交由 AG99 主动策略判断。",
+    description="按桌面输入活动累计专注时长；可在休息时通过对话链路提醒。",
     config_section="focus_companion",
     commands=(
         FeatureCommandDescriptor(id="start", label="开始专注"),
@@ -283,17 +282,18 @@ class FocusBreakRuntime:
             return
         context = self._context
         settings = self._settings()
-        if context is None or not bool(settings.get("enabled", False)):
+        if (
+            context is None
+            or not bool(settings.get("enabled", False))
+            or not bool(settings.get("proactive_enabled", False))
+        ):
             return
-        await context.publish_event(
-            _FOCUS_BREAK_DUE_EVENT,
-            {
-                "phase": phase,
-                "focus_minutes": self._focus_minutes(settings),
-                "break_minutes": self._break_minutes(settings),
-            },
+        focus_minutes = self._focus_minutes(settings)
+        break_minutes = self._break_minutes(settings)
+        await context.send_message(
+            f"你已经专注 {focus_minutes} 分钟，建议休息 {break_minutes} 分钟。",
+            purpose="提醒用户当前专注阶段已经完成，并建议进入休息。",
             ttl_seconds=15 * 60,
-            coalesce_key="break_due",
         )
 
     def _reconcile(self) -> None:

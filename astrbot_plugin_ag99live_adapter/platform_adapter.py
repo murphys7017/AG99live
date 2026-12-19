@@ -68,7 +68,6 @@ from .features import FeatureRuntimeManager
 from .features.focus_break import FocusBreakRuntime
 from .features.day_night import DayNightRuntime
 from .features.weather import WeatherRuntime
-from .features.observation_bridge import FeatureObservationBridge
 from .runtime.interaction_orchestrator import InteractionOrchestrator, ProviderEvent
 from .platform_event import OLVPetPlatformEvent
 from .transport.static_resources import StaticResourceServer
@@ -325,6 +324,13 @@ class OLVPetPlatformAdapter(Platform):
                 kwargs=self.runtime_state.vad_config,
             ),
         )
+        self.turn_coordinator.configure_feature_message_delivery(
+            is_connected=lambda: self.desktop_state_store.connected,
+            can_admit=lambda: (
+                self.desktop_state_store.connected
+                and self.is_proactive_output_available()
+            ),
+        )
         self.astrbot_capabilities = AstrBotCapabilityBinding(
             plugin_context=self._plugin_context,
             recognize_audio=self._recognize_provider_audio,
@@ -376,6 +382,7 @@ class OLVPetPlatformAdapter(Platform):
         )
         self.feature_runtime = FeatureRuntimeManager(
             platform_id=self.platform_id,
+            send_message=self.turn_coordinator.send_feature_message,
         )
         self.feature_runtime.register(self.passive_behavior_runtime)
         self.focus_break_runtime = FocusBreakRuntime(
@@ -394,16 +401,6 @@ class OLVPetPlatformAdapter(Platform):
             get_settings=lambda: self.runtime_state.plugin_config.get("weather", {})
         )
         self.feature_runtime.register(self.weather_runtime)
-        self.feature_observation_bridge = FeatureObservationBridge(
-            manager=self.feature_runtime,
-            session=(
-                f"{self.platform_id}:FriendMessage:{self.client_uid}"
-            ),
-            get_settings=lambda section: self.runtime_state.plugin_config.get(
-                section,
-                {},
-            ),
-        )
         self.turn_coordinator.set_passive_behavior_interrupt_handler(
             lambda: self.feature_runtime.interrupt("ambient_motion")
         )
@@ -504,7 +501,6 @@ class OLVPetPlatformAdapter(Platform):
             except Exception:
                 logger.exception("AG99live runtime cleanup failed while run() stopped")
             await self.interaction_orchestrator.close()
-            self.feature_observation_bridge.close()
             await self.feature_runtime.stop()
             unregister_control_platform(self.platform_id, self)
             self._event_loop = None
@@ -989,7 +985,6 @@ class OLVPetPlatformAdapter(Platform):
             except Exception:
                 logger.exception("AG99live runtime cleanup failed during terminate()")
             await self.interaction_orchestrator.close()
-            self.feature_observation_bridge.close()
             await self.feature_runtime.stop()
             self.desktop_settings_broker.fail_pending("adapter_terminated")
             await self.transport.stop()

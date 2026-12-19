@@ -27,7 +27,6 @@ from .contracts import (
 _logger = logging.getLogger(__name__)
 _FEATURE_ID = "weather"
 _STATE_KEY = "environment.weather"
-_EVENT_KIND = "environment.weather.changed"
 _CONFIG_CHECK_SECONDS = 30
 _REQUEST_TIMEOUT_SECONDS = 10
 _MANUAL_REFRESH_COOLDOWN_SECONDS = 60
@@ -40,7 +39,7 @@ _COORDINATE = re.compile(r"^-?(?:\d{1,3})(?:\.\d{1,2})?$")
 WEATHER_FEATURE = FeatureDescriptor(
     id=_FEATURE_ID,
     label="天气环境",
-    description="低频更新天气并报告显著变化；事实可提交给 AG99 主动策略。",
+    description="低频更新天气；可在显著变化时通过对话链路互动。",
     config_section="weather",
     commands=(
         FeatureCommandDescriptor(
@@ -518,21 +517,17 @@ class WeatherRuntime:
                     ttl_seconds=_MAX_STATE_TTL_SECONDS,
                 )
 
-            if previous is not None and _is_significant_change(previous, snapshot):
-                if context is not None:
-                    await context.publish_event(
-                        _EVENT_KIND,
-                        {
-                            "previous_condition": previous.get("condition"),
-                            "condition": snapshot.get("condition"),
-                            "temperature": snapshot["temperature"],
-                            "temperature_unit": snapshot["temperature_unit"],
-                            "precipitation_type": snapshot["precipitation_type"],
-                            "valid_time": snapshot["valid_time"],
-                        },
-                        ttl_seconds=15 * 60,
-                        coalesce_key="current_conditions",
-                    )
+            if (
+                previous is not None
+                and _is_significant_change(previous, snapshot)
+                and context is not None
+                and bool(self._settings().get("proactive_enabled", False))
+            ):
+                await context.send_message(
+                    _weather_change_message(previous, snapshot),
+                    purpose="分享显著天气变化，提供天气相关的日常陪伴上下文。",
+                    ttl_seconds=15 * 60,
+                )
 
             return True
 
@@ -800,6 +795,49 @@ def _is_significant_change(
             and abs(previous_temperature - current_temperature) >= 3
         )
     )
+
+
+def _weather_change_message(
+    previous: Mapping[str, Any],
+    current: Mapping[str, Any],
+) -> str:
+    details: list[str] = []
+    previous_condition = previous.get("condition")
+    current_condition = current.get("condition")
+    if (
+        isinstance(previous_condition, str)
+        and previous_condition
+        and isinstance(current_condition, str)
+        and current_condition
+        and previous_condition != current_condition
+    ):
+        details.append(f"天气从{previous_condition}转为{current_condition}")
+    elif isinstance(current_condition, str) and current_condition:
+        details.append(f"当前天气为{current_condition}")
+
+    previous_temperature = previous.get("temperature")
+    current_temperature = current.get("temperature")
+    temperature_unit = str(current.get("temperature_unit") or "")
+    if isinstance(current_temperature, int | float) and not isinstance(
+        current_temperature,
+        bool,
+    ):
+        current_value = f"{current_temperature:g}{temperature_unit}"
+        if (
+            isinstance(previous_temperature, int | float)
+            and not isinstance(previous_temperature, bool)
+            and abs(previous_temperature - current_temperature) >= 3
+        ):
+            previous_value = f"{previous_temperature:g}{temperature_unit}"
+            details.append(f"气温从{previous_value}变化到{current_value}")
+        else:
+            details.append(f"当前气温为{current_value}")
+
+    if previous.get("precipitation_type") != current.get("precipitation_type"):
+        details.append("降水情况发生变化")
+    if current.get("valid_time"):
+        details.append(f"观测时间为{current['valid_time']}")
+    return "天气出现了明显变化。" + "；".join(details)
 
 
 def _configuration_message(error: WeatherConfigurationError) -> str:

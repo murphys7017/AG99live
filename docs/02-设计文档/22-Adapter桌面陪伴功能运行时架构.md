@@ -1,7 +1,7 @@
 # Adapter 桌面陪伴功能运行时架构
 
-> 状态：阶段 A、B 已提交；阶段 C 昼夜、天气与休息提醒已接入可选的 Core Observation 桥接，真实运行验收待用户执行。
-> 更新日期：2026-12-19
+> 状态：阶段 A、B 已完成；阶段 C 的昼夜、天气与休息提醒改为通过统一消息入口进入现有对话链路，真实运行验收待用户执行。
+> 更新日期：2026-12-16
 > 范围：`astrbot_plugin_ag99live_adapter`、AG99live Web 控制页及 Adapter 与 AstrBot Core 的现有接口。
 
 ## 1. 目标
@@ -11,7 +11,7 @@
 这不是第二套 AstrBot 插件系统，也不改变桌宠主应用和宿主的职责：
 
 - AstrBot 继续拥有插件发现、Provider、会话、Persona、Memory、主动语义决策和 TTS 能力。
-- AG99live Adapter 负责桌面事实采集后的场景编排、运行状态、低频调度、手动命令，以及把事实交回 AstrBot 的现有接口。
+- AG99live Adapter 负责桌面事实采集后的场景编排、运行状态、低频调度、手动命令，以及将陪伴消息送入现有对话链路。
 - Electron/Native 负责桌面信号采集、Live2D/模型渲染、输入交互和实际播放。
 - 独立领域继续由独立插件承载。游戏事件反应是独立插件；直播继续由 Stream Host 等现有模块负责。
 
@@ -29,7 +29,7 @@ Adapter Feature Runtime (one per Platform instance)
           |
           +--> Shared capabilities: Provider / ASR / TTS / Desktop / Clock
           |
-          +--> AstrBot Observation / existing conversation and output paths
+          +--> Feature message sender -> existing input, Turn and output paths
 ```
 
 ### Feature Runtime
@@ -57,7 +57,7 @@ Adapter Feature Runtime (one per Platform instance)
 
 - AstrBot Provider Registry 与现有 Conversation、STT、TTS 接口。
 - 桌面协议、Presence 和 screenshot broker。
-- AG99 Personal Runtime 的 Observation Sensor。
+- Feature Runtime 注入的统一消息发送能力。
 - 系统时钟、时区、设置存储和桌面表现输出。
 
 以下仍由当前会话链路持有，不因原子化而拆成独立 Feature：
@@ -84,7 +84,7 @@ Adapter Feature Runtime (one per Platform instance)
 
 事件取消是协作式的：异步消费者在每次等待后、执行外部副作用前检查 `cancel_event` 和 `expired`。来源更新同一 `coalesce_key` 时，旧事件立即标记取消并由新事件替代；已经完成的副作用无法回滚。
 
-状态 TTL 只表示信息新鲜度；事件 TTL 只限制事实还可被消费的时间；两者都不代表 AstrBot 必须输出。主动表达仍由 Personal Runtime 决策。
+状态 TTL 只表示信息新鲜度；事件 TTL 只限制事实还可被消费的时间。Feature 需要主动表达时，由功能本身决定是否发送消息；桌面感知插件继续按自己的职责使用 AG99 Personal Runtime。
 
 ## 4. 输出边界
 
@@ -92,28 +92,28 @@ Adapter Feature Runtime (one per Platform instance)
 
 如触摸、输入反馈、休息提示的轻动作，优先使用桌面已有动作/表情/状态入口。它不创建对话 Turn，不生成假文本，不改变播放时钟。
 
-### 语义事实
+### 陪伴消息
 
-工作开始、用户返回、媒体切换或天气变化等可能值得表达的事实，先形成最小结构化 Observation，交给 AG99 现有 Personal Runtime。Core 决定是否表达、何时表达及具体内容。
+Feature 需要触发自然对话时，调用 `FeatureContext.send_message()` 提交一段固定文本和用途说明。Feature Runtime 在正文中统一补充来源功能、用途及“不是用户直接输入”的说明，再交给 TurnCoordinator；消息以普通文本输入进入现有 AstrBot 事件、会话、回复和桌宠播放链路，不增加消息 source 元数据或独立输出协议。
 
-Feature 不调用 `Context.send_message()` 假装策略已经批准，不把回复文本放进 Observation，也不复制一套主动对话 Scheduler。
+TurnCoordinator 在桌宠空闲时接纳消息；忙碌时放入有界 FIFO，按消息 TTL 丢弃过期项。普通用户输入仍走现有抢占路径，可以中断当前陪伴消息 Turn；等待队列只在 Turn 终态或输入处理结束后尝试继续。连接断开时清空队列，离线触发不缓存。Feature 开关决定是否发消息，AstrBot Personal Policy 不再二次判断这三项 Feature 消息。
 
 ### 需要模型判断的能力
 
 少数模块确实需要模型完成分类或动作选择时，使用现有 Provider Registry，加入单模块的冷却、截止时间和取消规则。模型输出是候选结果，必须经过 Adapter 校验后进入已有输出协议。
 
-输入、天气刷新、媒体状态更新和休息计时等规则型功能不应仅为“陪伴感”而请求模型。缓存只用于可复用的确定性输入；不能复用带不同会话、用户或 Persona 上下文的生成结果。
+输入采集、天气刷新、媒体状态更新和休息计时只执行规则逻辑，不各自直接调用 Provider；只有配置开启且规则达到触发条件时，才提交一条消息并沿用现有对话链路。缓存只用于可复用的确定性输入；不能复用带不同会话、用户或 Persona 上下文的生成结果。
 
 ## 5. 常见场景与接入准备
 
 | 场景 | 数据来源与本地处理 | 主要通道 | 默认输出方式 | 建议优先级 |
 |---|---|---|---|---|
 | 输入活动反馈 | Electron 汇总最近输入/空闲状态，不采集按键内容；Adapter 维护最近活动状态 | 状态，输入开始/结束事件 | 本地视线、表情或短动作；长时间离开可形成一次事实 | 第一批 |
-| 工作/专注陪伴 | 用户手动开始/暂停/结束，记录开始时间、目标时长、暂停和完成 | 命令 + 状态 + 生命周期事件 | 开始/结束本地反馈；阶段性 Observation | 第一批 |
-| 休息提醒 | 依据活跃工作时长、暂停和用户活动重新计算 deadline；用户输入或模式变化会重置/延迟 | 定时任务 + 状态 + 到期事件 | 先本地轻提醒；需要语义表达时交给 Core | 第一批 |
+| 工作/专注陪伴 | 用户手动开始/暂停/结束，记录开始时间、目标时长、暂停和完成 | 命令 + 状态 + 生命周期事件 | 休息到期后按开关发送带来源说明的对话消息 | 第一批 |
+| 休息提醒 | 依据活跃工作时长、暂停和用户活动重新计算 deadline；用户输入或模式变化会重置/延迟 | 定时任务 + 状态 + 到期事件 | 到期后按开关提交带来源说明的对话消息；本地轻动作待后续接入 | 第一批 |
 | 锁屏、休眠和返回 | 沿用现有 Presence 状态及 `desktop_returned` 链路，不新建第二个 detector | 现有快照与 Observation | Core 主动策略决定 | 已有，优化衔接 |
-| 昼夜与日程时段 | 时区、日期和可选位置；计算当地早晨/白天/夜晚等低频边界 | 状态 + 边界事件 | 本地待机氛围；需要时提交事实 | 第二批 |
-| 天气与环境 | 和风天气 API 等外部数据源；低频刷新、缓存、过期和失败状态；位置由用户配置 | 定时刷新 + 状态 + 显著变化事件 | 显示/本地表现优先，语义事实限频 | 第二批 |
+| 昼夜与日程时段 | 时区、日期和可选位置；计算当地早晨/白天/夜晚等低频边界 | 状态 + 边界变化 | 本地待机氛围；按开关发送带来源说明的对话消息 | 第二批 |
+| 天气与环境 | 和风天气 API 等外部数据源；低频刷新、缓存、过期和失败状态；位置由用户配置 | 定时刷新 + 状态 + 显著变化 | 显示/本地表现优先；显著变化按开关发送对话消息 | 第二批 |
 | 音乐/媒体反馈 | 桌面媒体会话提供播放/暂停、切歌及可用的曲目信息；优先用系统通知或桌面推送 | 状态 + 播放状态/切歌事件 | 本地表情动作；语义反馈按用户开关和冷却提交 | 第二批 |
 | 窗口/全屏/免打扰情境 | 桌面端只发送必要状态，不默认上传窗口标题或画面 | 状态 + 模式变化事件 | 调整本地打扰准入和角色表现 | 第二批 |
 | 触摸、悬停、点击互动 | Electron 检测手势并节流；Adapter 选择受模型支持的表现模板 | 即时命令或低频事件 | 默认本地动作/视线，不请求 LLM | 第三批 |
@@ -172,7 +172,7 @@ Feature 不调用 `Context.send_message()` 假装策略已经批准，不把回�
 
 - 多 Platform、配置刷新、模块启动失败及断连清理的 AstrBot 运行验证。
 - 真实 Provider 请求被手动触发、忙碌拒绝和用户打断。
-- 休息到期后的自然语言提醒或桌面动作消费者；当前工作/休息切片只在 Web 控制台展示状态。
+- 休息到期消息的真实回复、忙碌排队和用户打断；桌面轻动作尚未接入。
 
 ### 阶段 B：本地状态与工作陪伴
 
@@ -184,7 +184,7 @@ Feature 不调用 `Context.send_message()` 假装策略已经批准，不把回�
 - Web 控制页仅在陪伴功能页面打开期间每 5 秒刷新状态，不增加 Electron 轮询器或 LLM 请求。
 - 专注时长、休息时长和输入空闲阈值由 Adapter 插件配置 schema 提供。
 
-工作与休息状态仍由控制台管理。启用 `focus_companion.proactive_enabled` 后，休息到期会作为短期结构化事实提交给 Core；Personal Policy 决定是否表达。Adapter 不生成回复台词、不伪造对话 Turn，也不新建动作协议。
+工作与休息状态仍由控制台管理。启用 `focus_companion.proactive_enabled` 后，休息到期会通过 Feature Runtime 的统一消息入口提交，正文带来源及用途说明，并进入普通对话 Turn。Adapter 不直接调用 Provider，也不新建回复或播放协议。
 
 待真实运行验收：系统输入空闲暂停与恢复、专注 deadline、休息自动结束、锁屏/断连与配置开关、旧版桌面端无可选活动字段时的等待状态。完整测试套件未运行。
 
@@ -194,7 +194,7 @@ Feature 不调用 `Context.send_message()` 假装策略已经批准，不把回�
 
 - 使用 AstrBot 主机系统时区或用户填写的 IANA 时区计算白天/夜晚；白天、夜晚开始小时可分别配置。
 - “local” 按当前系统本地墙上时间计算，不缓存启动时的固定 UTC 偏移，因此夏令时切换会随运行时重新计算。
-- Feature State Pool 保存当前状态与下一边界；仅在昼夜类别变化时发布事件。
+- Feature State Pool 保存当前状态与下一边界；仅在昼夜类别变化时按开关提交陪伴消息。
 - 时区和分界无效时在状态页显示不可用，不以默认值伪装有效状态。
 - 配置检查最多每分钟执行一次，昼夜边界按计算后的 deadline 唤醒，不发起外部请求。
 
@@ -204,11 +204,11 @@ Feature 不调用 `Context.send_message()` 假装策略已经批准，不把回�
 - API Host 限制在 `qweatherapi.com` 域名下，坐标限制为合法经纬度且最多两位小数。
 - 刷新间隔为 10 至 30 分钟，默认 20 分钟；请求超时 10 秒，网络/服务端错误使用带抖动的指数退避，HTTP 429 尊重 `Retry-After` 并暂缓请求，其他 HTTP 4xx 暂停自动请求直到配置变化。手动刷新至少间隔 60 秒。
 - Feature State Pool 保存最近有效快照，最长保留 30 分钟；超过所设刷新间隔显示为过期，短暂请求失败时继续展示仍在 TTL 内的旧数据。
-- 只在天气现象、降水类型或温度显著变化时发布事件；数据刷新本身不请求模型，也不驱动 Live2D。
+- 只在天气现象、降水类型或温度显著变化时按开关提交陪伴消息；数据刷新本身不触发消息。
 - API Key 和 JWT 私钥通过 Web 设置页只写入，不回显；空输入保留已保存的值。JWT 私钥使用多行密码样式输入。凭据仍按 AstrBot 插件配置文件保存，不代表静态加密存储。
 - Web 状态单独显示并链接 QWeather，以及 API 响应提供的全部 attribution；数据字段缺失或为空时不以默认值冒充天气信息。
 
-`weather.proactive_enabled` 与 `day_night.proactive_enabled` 默认关闭。开启后，白名单内的显著变化事实提交给 AG99 Personal Runtime；是否开口由 Personal Policy 决定。状态刷新不直接调用回复模型，也不改变 Live2D 表现。系统媒体会话仍待接入；天气配置、请求、Observation 准入与实际回复尚待 AstrBot 和 Web 控制页现场验收。
+`weather.proactive_enabled` 与 `day_night.proactive_enabled` 默认关闭。开启后，显著天气变化或昼夜切换由对应 Feature 决定是否发送带来源说明的消息；发送后沿用普通输入、回复和 Live2D 表现链路。天气状态刷新本身不触发消息。系统媒体会话仍待接入；天气配置、忙碌排队、用户输入抢占和实际回复尚待 AstrBot 与 Web 控制页现场验收。
 
 ### 阶段 D：桌面互动和外部集成
 
@@ -236,6 +236,6 @@ Turn、Segment、Interaction Orchestrator、Transport、Provider 和 Motion 的�
 - 重复事件不会重复触发；过期或已撤销的事件不会继续执行异步工作。
 - Web 命令必须验证模块 ID、命令 ID、参数类型、实例身份和当前可用状态。
 - 新功能的高频信号不会造成轮询风暴或逐次 Provider 请求；流式 ASR 的既有背压与取消规则保持不变。
-- Core 仍是语义主动表达决策者；本地表现不创建普通对话 Turn、不伪造输出完成、不新增播放时钟。
+- Feature 主动消息经普通输入链路创建 Turn，并使用统一回复与桌宠播放；消息正文必须说明来源和用途。其他 AG99 主动观察能力继续由 Personal Runtime 管理。
 - Web 页面切换实例后不显示旧实例返回的延迟状态。
 - 最终由用户在 AstrBot、桌面端、真实模型和 Live2D 环境验收效果。

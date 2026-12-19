@@ -34,7 +34,10 @@ InteractionOrchestrator 统一持有；生命周期操作要求中枢已挂接�
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Mapping
+from math import isfinite
+from time import monotonic
 from typing import Any, Awaitable, Callable
 from uuid import uuid4
 
@@ -72,6 +75,10 @@ from .interaction_orchestrator import (
     FrontendMessageHandlers,
     InteractionOrchestrator,
 )
+
+_FEATURE_MESSAGE_QUEUE_LIMIT = 16
+_FEATURE_MESSAGE_TTL_LIMIT_SECONDS = 15 * 60
+_FEATURE_MESSAGE_TEXT_LIMIT = 4000
 
 
 def _resolve_motion_work_turn_id(event: Any, fallback_turn_id: str) -> str:
@@ -154,6 +161,10 @@ class TurnCoordinator:
         )
 
         self._turn_lock = asyncio.Lock()
+        self._feature_message_queue: deque[tuple[str, float]] = deque()
+        self._feature_message_drain_task: asyncio.Task[None] | None = None
+        self._feature_message_is_connected: Callable[[], bool] | None = None
+        self._feature_message_can_admit: Callable[[], bool] | None = None
         self.motion_observations = MotionObservationRecorder(
             runtime_state=self.runtime_state,
             session_state=self.session_state,
@@ -203,6 +214,138 @@ class TurnCoordinator:
             mark_event_stop_requested=self._mark_event_stop_requested,
             control_sender=self._send_control_event,
         )
+
+    def configure_feature_message_delivery(
+        self,
+        *,
+        is_connected: Callable[[], bool],
+        can_admit: Callable[[], bool],
+    ) -> None:
+        self._feature_message_is_connected = is_connected
+        self._feature_message_can_admit = can_admit
+
+    async def send_feature_message(
+        self,
+        text: str,
+        ttl_seconds: float = 300.0,
+    ) -> bool:
+        content = str(text or "").strip()
+        if (
+            not content
+            or len(content) > _FEATURE_MESSAGE_TEXT_LIMIT
+            or isinstance(ttl_seconds, bool)
+            or not isinstance(ttl_seconds, int | float)
+            or not isfinite(ttl_seconds)
+            or ttl_seconds <= 0
+        ):
+            return False
+        is_connected = self._feature_message_is_connected
+        if is_connected is None or not is_connected():
+            return False
+        self._prune_expired_feature_messages()
+        if len(self._feature_message_queue) >= _FEATURE_MESSAGE_QUEUE_LIMIT:
+            logger.warning(
+                "Feature message queue full; dropping message: client_uid=%s limit=%s",
+                self.session_state.client_uid,
+                _FEATURE_MESSAGE_QUEUE_LIMIT,
+            )
+            return False
+        expires_at = monotonic() + min(
+            float(ttl_seconds),
+            _FEATURE_MESSAGE_TTL_LIMIT_SECONDS,
+        )
+        self._feature_message_queue.append((content, expires_at))
+        self._schedule_feature_message_drain()
+        return True
+
+    def _prune_expired_feature_messages(self) -> None:
+        task = self._feature_message_drain_task
+        if task is not None and not task.done():
+            return
+        now = monotonic()
+        self._feature_message_queue = deque(
+            item for item in self._feature_message_queue if item[1] > now
+        )
+
+    def _schedule_feature_message_drain(self) -> None:
+        if not self._feature_message_queue:
+            return
+        task = self._feature_message_drain_task
+        if task is not None and not task.done():
+            return
+        task = asyncio.create_task(
+            self._drain_feature_message_queue(),
+            name="ag99live-feature-message-drain",
+        )
+        self._feature_message_drain_task = task
+        task.add_done_callback(self._feature_message_drain_finished)
+
+    def _feature_message_drain_finished(
+        self,
+        task: asyncio.Task[None],
+    ) -> None:
+        if self._feature_message_drain_task is task:
+            self._feature_message_drain_task = None
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None:
+            logger.error(
+                "Feature message queue drain failed: client_uid=%s",
+                self.session_state.client_uid,
+                exc_info=(type(error), error, error.__traceback__),
+            )
+            return
+        is_connected = self._feature_message_is_connected
+        can_admit = self._feature_message_can_admit
+        if not self._feature_message_queue or is_connected is None or can_admit is None:
+            return
+        try:
+            should_resume = is_connected() and can_admit()
+        except Exception:  # noqa: BLE001 - Keep callback failures inside queue lifecycle.
+            logger.exception(
+                "Feature message queue readiness check failed: client_uid=%s",
+                self.session_state.client_uid,
+            )
+            return
+        if should_resume:
+            self._schedule_feature_message_drain()
+
+    async def _drain_feature_message_queue(self) -> None:
+        is_connected = self._feature_message_is_connected
+        can_admit = self._feature_message_can_admit
+        if is_connected is None or can_admit is None:
+            return
+        while self._feature_message_queue:
+            text, expires_at = self._feature_message_queue[0]
+            if expires_at <= monotonic():
+                self._feature_message_queue.popleft()
+                continue
+            if not is_connected() or not can_admit():
+                return
+            try:
+                message_obj = self._build_message_object(
+                    text=text,
+                    raw_message={},
+                )
+                admitted = await self._commit_inbound_message(
+                    message_obj,
+                    turn_id=f"feature:{uuid4().hex}",
+                    can_admit=can_admit,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - Drop one failed item and keep FIFO moving.
+                self._feature_message_queue.popleft()
+                logger.exception(
+                    "Feature message admission failed: client_uid=%s",
+                    self.session_state.client_uid,
+                )
+                continue
+            if not admitted:
+                return
+            self._feature_message_queue.popleft()
+            return
 
     def _require_interaction_orchestrator(self) -> InteractionOrchestrator:
         owner = self._interaction_orchestrator
@@ -278,6 +421,7 @@ class TurnCoordinator:
         self.runtime_state.persona_sessions.clear_turn(
             PersonaTurnIdentity(motion_work_turn_id)
         )
+        self._schedule_feature_message_drain()
 
     async def submit_provider_message(self, request: ConversationInput) -> None:
         """Submit a neutral ConversationProvider message through the current path.
@@ -417,6 +561,7 @@ class TurnCoordinator:
     def _dispatch_finally(self, message: Any, turn_id: str) -> None:
         if message.type in {TYPE_INPUT_TEXT, TYPE_INPUT_AUDIO_STREAM_START}:
             self._preparing_inputs.discard(turn_id)
+        self._schedule_feature_message_drain()
 
     async def handle_msg(self, raw_message: dict[str, Any]) -> None:
         """入站文本协议消息的顶层路由。
@@ -432,6 +577,11 @@ class TurnCoordinator:
 
     def reset_turn_tracking(self) -> None:
         """Stop active AstrBot events before discarding connection-scoped state."""
+        self._feature_message_queue.clear()
+        drain_task = self._feature_message_drain_task
+        self._feature_message_drain_task = None
+        if drain_task is not None and not drain_task.done():
+            drain_task.cancel()
         self.observation_window.reset()
         self._preparing_inputs.clear()
         self.pre_action.reset()
