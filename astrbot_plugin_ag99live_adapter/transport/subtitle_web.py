@@ -196,7 +196,7 @@ class SubtitleWebService:
 
     async def _page(self, request: web.Request) -> web.FileResponse:
         return web.FileResponse(
-            self.assets_dir / "index.html",
+            self.assets_dir / "subtitle.html",
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 
