@@ -8,7 +8,7 @@
 
 一个专注于 AI 角色实时表现的 Live2D 桌宠项目。
 
-[观看实机演示](https://www.bilibili.com/video/BV1tMk9zRECU) · [项目网站](https://murphys7017.github.io/AG99live/) · [部署与运行](docs/部署与运行.md) · [GitHub](https://github.com/murphys7017/AG99live)
+[观看实机演示](https://www.bilibili.com/video/BV1tMk9zRECU) · [部署与运行](docs/部署与运行.md) · [GitHub](https://github.com/murphys7017/AG99live)
 
 ![AG99live 项目封面](docs/assets/readme/readme-cover.jpg)
 
