@@ -1,0 +1,88 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #eff3ef;
+  background: #151a1b;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --muted: #aab5b0;
+  --line: #394342;
+  --accent: #a9e36f;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; min-width: 320px; }
+a { color: inherit; text-decoration: none; }
+
+.topbar {
+  height: 68px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 max(6vw, 24px);
+  border-bottom: 1px solid #ffffff16;
+}
+.brand { font-weight: 750; font-size: 18px; }
+nav { display: flex; align-items: center; gap: 30px; color: #c5cfca; font-size: 14px; }
+nav a:hover, footer a:hover, .text-link:hover { color: var(--accent); }
+.nav-download { color: var(--accent); }
+
+.hero {
+  min-height: 570px;
+  padding: 62px max(8vw, 28px) 54px;
+  display: grid;
+  grid-template-columns: minmax(320px, .85fr) minmax(420px, 1.15fr);
+  gap: 54px;
+  align-items: center;
+  background: #1c2423;
+}
+.hero-copy { max-width: 510px; }
+.eyebrow { margin: 0 0 17px; color: var(--accent); font-size: 11px; font-weight: 700; }
+h1 { margin: 0; font-size: 68px; line-height: 1; }
+.hero-line { margin: 14px 0 20px; font-size: 25px; }
+.hero-description { max-width: 440px; color: #c0cbc5; font-size: 17px; line-height: 1.8; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.button { min-height: 46px; padding: 0 18px; display: inline-flex; align-items: center; gap: 15px; font-size: 14px; font-weight: 650; }
+.button-primary { color: #172016; background: var(--accent); }
+.button-primary:hover { background: #c1f296; }
+.button-secondary { border: 1px solid #82908a; }
+.platform-note { margin: 28px 0 0; color: #9aa7a0; font-size: 12px; }
+.hero-image { display: block; width: 100%; max-height: 430px; object-fit: cover; object-position: center; }
+
+.intro, .architecture, .start {
+  padding: 78px max(12vw, 28px);
+}
+.intro { display: grid; grid-template-columns: 1fr 1fr; gap: 50px; align-items: start; }
+.section-heading h2, .start h2 { margin: 0; font-size: 36px; line-height: 1.25; }
+.intro-content { max-width: 570px; color: #bdc7c2; font-size: 17px; line-height: 1.9; }
+.text-link { display: inline-block; margin-top: 12px; color: var(--accent); font-size: 14px; }
+.showcase { margin: 0; padding: 0 max(8vw, 24px); }
+.showcase img { width: 100%; max-height: 620px; display: block; object-fit: cover; object-position: center; }
+.showcase p { margin: 12px 0 0; color: var(--muted); text-align: right; font-size: 12px; }
+.architecture { background: #202827; }
+.component-list { margin-top: 34px; border-top: 1px solid var(--line); }
+.component { min-height: 110px; display: grid; grid-template-columns: 60px 1fr 30px; gap: 20px; align-items: center; border-bottom: 1px solid var(--line); }
+.component-index { color: var(--accent); font-size: 13px; }
+.component h3 { margin: 0 0 8px; font-size: 18px; }
+.component p { margin: 0; color: #b3bfba; line-height: 1.6; }
+.component > a { color: var(--accent); font-size: 20px; text-align: right; }
+.start { display: flex; justify-content: space-between; align-items: center; gap: 28px; }
+.start p:last-child { color: var(--muted); line-height: 1.6; }
+footer { min-height: 82px; padding: 20px max(6vw, 24px); display: flex; align-items: center; justify-content: space-between; gap: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+
+@media (max-width: 760px) {
+  .topbar { height: 60px; }
+  nav { gap: 16px; font-size: 12px; }
+  nav a:nth-child(1), nav a:nth-child(2) { display: none; }
+  h1 { font-size: 52px; }
+  .section-heading h2, .start h2 { font-size: 30px; }
+  .hero { min-height: auto; padding: 48px 24px 36px; grid-template-columns: 1fr; gap: 32px; }
+  .hero-image { max-height: 340px; }
+  .intro, .architecture, .start { padding: 56px 24px; }
+  .intro { grid-template-columns: 1fr; gap: 16px; }
+  .showcase { padding: 0 16px; }
+  .showcase img { max-height: 400px; object-fit: contain; }
+  .start { align-items: flex-start; flex-direction: column; }
+  footer { align-items: flex-start; flex-wrap: wrap; }
+}
