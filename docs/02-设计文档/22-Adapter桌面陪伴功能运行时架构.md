@@ -181,7 +181,7 @@ TurnCoordinator 在桌宠空闲时接纳消息；忙碌时放入有界 FIFO，�
 - Presence 协议携带 `input_activity` 与聚合 `input_idle_seconds`，不记录按键、鼠标内容或窗口标题；旧桌面端不提供这些可选字段时，专注功能显示等待状态。
 - Adapter 在 `focus_companion.enabled` 或原 Presence 采集启用时复用现有系统空闲采样；短期状态按 TTL 刷新，只有 activity 分类变化时才发布事件。
 - `FocusBreakRuntime` 提供开始、暂停、恢复、结束专注，以及开始/结束/跳过休息命令。计时依据桌面输入活跃区间；输入空闲时暂停累计，休息时间按真实时间推进。
-- Web 控制页仅在陪伴功能页面打开期间每 5 秒刷新状态，不增加 Electron 轮询器或 LLM 请求。
+- Web 控制页仅在陪伴功能页面打开且浏览器标签可见时每 5 秒刷新状态；标签隐藏后停止刷新，重新显示时立即刷新。不增加 Electron 轮询器或 LLM 请求。
 - 专注时长、休息时长和输入空闲阈值由 Adapter 插件配置 schema 提供。
 
 工作与休息状态仍由控制台管理。启用 `focus_companion.proactive_enabled` 后，休息到期会通过 Feature Runtime 的统一消息入口提交，正文带来源及用途说明，并进入普通对话 Turn。Adapter 不直接调用 Provider，也不新建回复或播放协议。

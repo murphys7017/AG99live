@@ -117,9 +117,7 @@ class PreActionRuntime:
         if not state:
             return {}
         return {
-            "action_tendency": state["behavior"],
             "affect_snapshot": state["emotion"],
-            **{key: state[key] for key in ("revision", "updated_at") if key in state},
         }
 
     def _fallback_motion_intent(self, profile: dict[str, Any]) -> dict[str, Any] | None:

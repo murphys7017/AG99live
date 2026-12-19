@@ -7,6 +7,23 @@ from types import SimpleNamespace
 from astrbot_plugin_ag99live_adapter.runtime.pre_action import PreActionRuntime
 
 
+def test_pre_action_projects_only_neurobrain_emotion():
+    runtime = object.__new__(PreActionRuntime)
+    runtime.state = SimpleNamespace(
+        motion_emotion=SimpleNamespace(
+            read=lambda _turn_id: {
+                "emotion": {"joy": 0.4},
+                "behavior": {"engagement": 0.8},
+                "updated_at": "volatile",
+                "revision": 7,
+            }
+        )
+    )
+    runtime.turn_id = "turn-1"
+
+    assert runtime._read_state() == {"affect_snapshot": {"joy": 0.4}}
+
+
 def make_runtime(provider, sent):
     persona = {
         "prompt": "身份与关系\n- 与某人的关系。\n核心人格\n- 理性、好奇、克制。\n互动反应\n- 被关心时短暂害羞。"

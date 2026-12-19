@@ -112,8 +112,8 @@ function attributionHref(value: string): string {
 async function load(): Promise<void> {
   const currentRevision = ++revision;
   const platformId = props.platformId;
-  if (!props.active || !platformId) {
-    features.value = [];
+  if (!props.active || !platformId || document.hidden) {
+    if (!props.active || !platformId) features.value = [];
     error.value = "";
     loading.value = false;
     return;
@@ -189,22 +189,42 @@ watch(
 );
 
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
+
+function stopRefreshTimer(): void {
+  if (refreshTimer !== undefined) clearInterval(refreshTimer);
+  refreshTimer = undefined;
+}
+
+function syncRefreshTimer(): void {
+  stopRefreshTimer();
+  if (!props.active || !props.platformId || document.hidden) return;
+  refreshTimer = setInterval(() => {
+    if (!loading.value && !pendingCommand.value) void load();
+  }, 5000);
+}
+
 watch(
   () => props.active && Boolean(props.platformId),
-  (active) => {
-    if (refreshTimer !== undefined) clearInterval(refreshTimer);
-    refreshTimer = undefined;
-    if (active) {
-      refreshTimer = setInterval(() => {
-        if (!loading.value && !pendingCommand.value) void load();
-      }, 5000);
-    }
-  },
+  syncRefreshTimer,
   { immediate: true },
 );
 
+function onVisibilityChange(): void {
+  if (document.hidden) {
+    stopRefreshTimer();
+    revision += 1;
+    loading.value = false;
+    return;
+  }
+  if (props.active) void load();
+  syncRefreshTimer();
+}
+
+document.addEventListener("visibilitychange", onVisibilityChange);
+
 onBeforeUnmount(() => {
-  if (refreshTimer !== undefined) clearInterval(refreshTimer);
+  stopRefreshTimer();
+  document.removeEventListener("visibilitychange", onVisibilityChange);
   revision += 1;
 });
 </script>

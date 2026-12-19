@@ -19,16 +19,6 @@ _EMOTION_KEYS = (
     "anger",
     "anticipation",
 )
-_BEHAVIOR_KEYS = (
-    "engagement",
-    "avoidance",
-    "expression",
-    "exploration",
-    "initiative",
-    "activation",
-)
-
-
 def _project_neurobrain_state(snapshot: Any) -> dict[str, Any] | None:
     if not isinstance(snapshot, Mapping):
         return None
@@ -47,15 +37,9 @@ def _project_neurobrain_state(snapshot: Any) -> dict[str, Any] | None:
         return result
 
     emotion = unit_values(snapshot.get("emotion"), _EMOTION_KEYS)
-    behavior = unit_values(snapshot.get("behavior"), _BEHAVIOR_KEYS)
-    if not emotion and not behavior:
+    if not emotion:
         return None
-    result = {"emotion": emotion, "behavior": behavior}
-    if isinstance(snapshot.get("updated_at"), str):
-        result["updated_at"] = snapshot["updated_at"]
-    if type(snapshot.get("revision")) is int:
-        result["revision"] = snapshot["revision"]
-    return result
+    return {"emotion": emotion}
 
 
 class MotionEmotionSnapshots:

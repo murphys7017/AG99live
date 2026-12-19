@@ -30,6 +30,31 @@ def _make_runtime(monkeypatch, passive_behavior_module, provider, *, ttl_ms=2500
     return runtime
 
 
+def test_disabled_passive_behavior_does_not_request_provider(
+    install_fake_astrbot,
+    monkeypatch,
+) -> None:
+    install_fake_astrbot()
+    from astrbot_plugin_ag99live_adapter.runtime import passive_behavior
+
+    calls = 0
+
+    async def text_chat_stream(**_kwargs):
+        nonlocal calls
+        calls += 1
+        yield None
+
+    runtime = _make_runtime(
+        monkeypatch,
+        passive_behavior,
+        SimpleNamespace(text_chat_stream=text_chat_stream),
+    )
+    runtime.runtime_state.passive_behavior_enabled = False
+
+    assert asyncio.run(runtime._request_if_ready()) is False
+    assert calls == 0
+
+
 def test_valid_recipe_selection_emits_expiring_ambient_recipe_envelope(
     install_fake_astrbot,
     monkeypatch,

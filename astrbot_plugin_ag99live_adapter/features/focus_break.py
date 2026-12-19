@@ -92,8 +92,10 @@ class FocusBreakRuntime:
     async def interrupt(self) -> None:
         return None
 
+    def notify_settings_changed(self) -> None:
+        self._changed.set()
+
     def status(self) -> FeatureStatus:
-        self._reconcile()
         settings = self._settings()
         enabled = bool(settings.get("enabled", False))
         if not enabled:

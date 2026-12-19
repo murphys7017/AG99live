@@ -27,7 +27,10 @@ from ..features.contracts import (
 from .motion_emotion import read_motion_emotion
 
 
-_POLL_INTERVAL_SECONDS = 0.1
+_DISABLED_CHECK_INTERVAL_SECONDS = 5.0
+_READINESS_CHECK_INTERVAL_SECONDS = 1.0
+_MIN_SCHEDULER_WAIT_SECONDS = 0.05
+_MAX_SCHEDULER_WAIT_SECONDS = 1.0
 _MAX_STREAM_CHARS = 16000
 _MAX_DECISION_LINE_CHARS = 4096
 _NONE_DECISION_LOG_INTERVAL_SECONDS = 30.0
@@ -236,7 +239,51 @@ class PassiveBehaviorRuntime:
                 logger.debug("NeuroBrain passive behavior request interrupted")
             except Exception:
                 logger.exception("NeuroBrain passive behavior stream failed")
-            await asyncio.sleep(_POLL_INTERVAL_SECONDS)
+            await asyncio.sleep(self._next_wakeup_seconds())
+
+    def _next_wakeup_seconds(self) -> float:
+        if not bool(getattr(self.runtime_state, "passive_behavior_enabled", False)):
+            return _DISABLED_CHECK_INTERVAL_SECONDS
+        if (
+            not self._connected()
+            or bool(getattr(self.turn_coordinator, "has_active_speech_input", False))
+            or getattr(self.session_state, "current_turn_id", None) is not None
+            or self._request_lock.locked()
+        ):
+            return _READINESS_CHECK_INTERVAL_SECONDS
+
+        provider = getattr(
+            self.runtime_state,
+            "selected_passive_behavior_provider",
+            None,
+        )
+        if provider is None:
+            return _READINESS_CHECK_INTERVAL_SECONDS
+        provider_identity = self._get_provider_identity(provider)
+        if (
+            provider_identity == self._unsupported_provider_identity
+            or not self.runtime_state.supports_text_chat_stream(provider)
+            or self._read_neurobrain_state() is None
+        ):
+            return _READINESS_CHECK_INTERVAL_SECONDS
+
+        request_interval = max(
+            int(getattr(self.runtime_state, "passive_behavior_request_interval_ms", 500)),
+            250,
+        ) / 1000
+        cooldown = max(
+            int(getattr(self.runtime_state, "passive_behavior_cooldown_ms", 3000)),
+            0,
+        ) / 1000
+        next_allowed_at = max(
+            self._last_request_at + request_interval,
+            self._last_decision_at + cooldown,
+            self._retry_not_before,
+        )
+        delay = next_allowed_at - time.monotonic()
+        if delay <= 0:
+            return _MIN_SCHEDULER_WAIT_SECONDS
+        return min(delay, _MAX_SCHEDULER_WAIT_SECONDS)
 
     async def _request_if_ready(self, *, force: bool = False) -> bool:
         if self._request_lock.locked():

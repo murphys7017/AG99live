@@ -526,7 +526,7 @@ function stopDesktopPolling(): void {
 
 function startDesktopPolling(): void {
   stopDesktopPolling();
-  if (section.value !== "settings" || desktopBusy.value) return;
+  if (section.value !== "settings" || document.hidden || desktopBusy.value) return;
   desktopPollTimer = setInterval(() => {
     if (!document.hidden && !desktopBusy.value) void loadDesktopSettings();
   }, DESKTOP_STATE_POLL_MS);

@@ -781,6 +781,9 @@ class OLVPetPlatformAdapter(Platform):
     def _refresh_runtime_settings(self) -> None:
         self.runtime_state.refresh()
         self._sync_client_profile_from_runtime_state()
+        focus_runtime = getattr(self, "focus_break_runtime", None)
+        if focus_runtime is not None:
+            focus_runtime.notify_settings_changed()
 
     async def _refresh_runtime_settings_async(
         self,
@@ -791,6 +794,9 @@ class OLVPetPlatformAdapter(Platform):
             reload_providers=reload_providers,
         )
         self._sync_client_profile_from_runtime_state()
+        focus_runtime = getattr(self, "focus_break_runtime", None)
+        if focus_runtime is not None:
+            focus_runtime.notify_settings_changed()
 
     async def _synchronize_desktop_settings(self) -> None:
         from .web_control import DESKTOP_SETTINGS_SPEC

@@ -637,6 +637,8 @@ def test_independent_motion_segment_results_preserve_speech_indexes(
                 "step": 7,
                 "emotion": {"joy": 0.7},
                 "behavior": {"engagement": 0.5},
+                "updated_at": "2026-12-16T12:00:00Z",
+                "revision": 42,
                 "last_tendency": {"Joy": 8},
             },
             True,
@@ -730,10 +732,28 @@ def test_segment_motion_reads_current_neurobrain_state(
         if not expected_state:
             assert "neurobrain_state" not in prompt
         else:
-            assert prompt["neurobrain_state"]["emotion"]["joy"] == 0.7
-            assert prompt["neurobrain_state"]["behavior"]["engagement"] == 0.5
-            assert "step" not in prompt["neurobrain_state"]
-            assert "last_tendency" not in prompt["neurobrain_state"]
+            assert prompt["neurobrain_state"] == {"emotion": {"joy": 0.7}}
+
+
+def test_neurobrain_motion_projection_contains_only_emotion(
+    install_fake_astrbot,
+    monkeypatch,
+) -> None:
+    _install_middleware_astrbot_stubs(install_fake_astrbot, monkeypatch)
+    from astrbot_plugin_ag99live_adapter.runtime.motion_emotion import (
+        _project_neurobrain_state,
+    )
+
+    assert _project_neurobrain_state(
+        {
+            "emotion": {"joy": 0.7},
+            "behavior": {"engagement": 0.5},
+            "updated_at": "volatile",
+            "revision": 42,
+            "step": 7,
+        }
+    ) == {"emotion": {"joy": 0.7}}
+    assert _project_neurobrain_state({"behavior": {"engagement": 0.5}}) is None
 
 
 def test_persona_hook_cancellation_reaches_segment_provider_requests(
