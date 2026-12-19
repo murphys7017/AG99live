@@ -38,6 +38,7 @@ from .runtime.plugin_runtime import (
     register_control_platform,
     get_plugin_config_snapshot,
     get_plugin_context,
+    get_platform_feature_settings,
     get_persisted_desktop_settings,
     persist_desktop_settings,
     unregister_control_platform,
@@ -66,7 +67,7 @@ from .runtime.turn_coordinator import TurnCoordinator
 from .runtime.passive_behavior import PassiveBehaviorRuntime
 from .features import FeatureRuntimeManager
 from .features.focus_break import FocusBreakRuntime
-from .features.day_night import DayNightRuntime
+from .features.schedule import ScheduleRuntime
 from .features.weather import WeatherRuntime
 from .runtime.interaction_orchestrator import InteractionOrchestrator, ProviderEvent
 from .platform_event import OLVPetPlatformEvent
@@ -384,6 +385,15 @@ class OLVPetPlatformAdapter(Platform):
             platform_id=self.platform_id,
             send_message=self.turn_coordinator.send_feature_message,
         )
+        schedule_settings = get_platform_feature_settings(
+            self.platform_id,
+            "schedule",
+        )
+        self.schedule_runtime = ScheduleRuntime(
+            platform_id=self.platform_id,
+            state_dir=STATE_DIR,
+            schedules=schedule_settings.get("schedules", []),
+        )
         self.feature_runtime.register(self.passive_behavior_runtime)
         self.focus_break_runtime = FocusBreakRuntime(
             get_settings=lambda: (
@@ -391,16 +401,14 @@ class OLVPetPlatformAdapter(Platform):
             ),
         )
         self.feature_runtime.register(self.focus_break_runtime)
-        self.day_night_runtime = DayNightRuntime(
-            get_settings=lambda: (
-                self.runtime_state.plugin_config.get("day_night", {})
-            ),
-        )
-        self.feature_runtime.register(self.day_night_runtime)
         self.weather_runtime = WeatherRuntime(
             get_settings=lambda: self.runtime_state.plugin_config.get("weather", {})
         )
         self.feature_runtime.register(self.weather_runtime)
+        self.feature_runtime.register(self.schedule_runtime)
+        self.turn_coordinator.set_feature_input_context_provider(
+            self.feature_runtime.consume_input_context
+        )
         self.turn_coordinator.set_passive_behavior_interrupt_handler(
             lambda: self.feature_runtime.interrupt("ambient_motion")
         )
@@ -781,6 +789,7 @@ class OLVPetPlatformAdapter(Platform):
     def _refresh_runtime_settings(self) -> None:
         self.runtime_state.refresh()
         self._sync_client_profile_from_runtime_state()
+        self._sync_schedule_settings()
         focus_runtime = getattr(self, "focus_break_runtime", None)
         if focus_runtime is not None:
             focus_runtime.notify_settings_changed()
@@ -794,9 +803,17 @@ class OLVPetPlatformAdapter(Platform):
             reload_providers=reload_providers,
         )
         self._sync_client_profile_from_runtime_state()
+        self._sync_schedule_settings()
         focus_runtime = getattr(self, "focus_break_runtime", None)
         if focus_runtime is not None:
             focus_runtime.notify_settings_changed()
+
+    def _sync_schedule_settings(self) -> None:
+        schedule_runtime = getattr(self, "schedule_runtime", None)
+        if schedule_runtime is None:
+            return
+        settings = get_platform_feature_settings(self.platform_id, "schedule")
+        schedule_runtime.replace_schedules(settings.get("schedules", []))
 
     async def _synchronize_desktop_settings(self) -> None:
         from .web_control import DESKTOP_SETTINGS_SPEC

@@ -101,6 +101,11 @@ const configProviders = ref<ProviderOption[]>([]);
 const sttProviders = ref<ProviderOption[]>([]);
 const settingsFieldError = ref("");
 const settingsFieldErrorCode = ref("");
+const COMPANION_CONFIG_SECTIONS = new Set([
+  "passive_behavior",
+  "focus_companion",
+  "weather",
+]);
 const desktopSettings = ref<DesktopSettingsState>({
   connected: false,
   connectionRevision: 0,
@@ -136,6 +141,9 @@ const activeTitle = computed(() => ({
   reading: "文本共读",
 }[section.value]));
 const modelNameOptions = computed(() => activePlatform.value?.available_models ?? []);
+const systemConfigSections = computed(() =>
+  configSections.value.filter((section) => !COMPANION_CONFIG_SECTIONS.has(section.key)),
+);
 
 function pageBridge() {
   const bridge = window.AstrBotPluginView;
@@ -957,13 +965,26 @@ onMounted(() => void loadOverview());
         :refresh-key="featureRefreshKey"
         :api-get="apiGet"
         :api-post="apiPost"
-        @open-settings="section = 'settings'"
+        :config-sections="configSections"
+        :settings="settings"
+        :providers="configProviders"
+        :stt-providers="sttProviders"
+        :models="modelNameOptions"
+        :settings-saving="settingsSaving"
+        :settings-dirty="settingsDirty"
+        :field-error-path="settingsFieldError"
+        :field-error-code="settingsFieldErrorCode"
+        :label-for="labelFor"
+        :description-for="descriptionFor"
+        :message="message"
+        @change="applyFieldChange"
+        @save-settings="void saveSettings()"
       />
 
       <section v-else-if="section === 'settings'" class="web-control-content">
         <div class="web-control-section-heading"><div><p>ADAPTER</p><h2>插件运行参数</h2></div></div>
         <SettingsForm
-          :sections="configSections"
+          :sections="systemConfigSections"
           :values="settings"
           :providers="configProviders"
           :stt-providers="sttProviders"

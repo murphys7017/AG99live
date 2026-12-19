@@ -629,24 +629,47 @@ function setupIpc(): void {
     recordPttAck(ack);
   });
 
-  ipcMain.handle("desktop:capture-screen-image", async () => {
+  ipcMain.handle("desktop:capture-screen-image", async (_event, requestedPurpose?: unknown) => {
+    const purpose = requestedPurpose === "observation" ? "observation" : "foreground";
+    const captureStartedAt = performance.now();
     const primaryDisplayId = String(screen.getPrimaryDisplay().id);
+    const sourceCaptureStartedAt = performance.now();
     const sources = await desktopCapturer.getSources({
       types: ["screen"],
       // Keep the live prompt image useful for visual understanding while
       // avoiding a 200KB+ base64 payload on every Persona request.
-      thumbnailSize: { width: 1024, height: 576 },
+      thumbnailSize: purpose === "observation"
+        ? { width: 768, height: 432 }
+        : { width: 1024, height: 576 },
       fetchWindowIcons: false,
     });
+    const sourceCaptureMs = performance.now() - sourceCaptureStartedAt;
     const selectedSource = sources.find((source) => source.display_id === primaryDisplayId)
       ?? sources[0]
       ?? null;
 
     if (!selectedSource || selectedSource.thumbnail.isEmpty()) {
+      if (purpose === "observation") {
+        console.info(
+          `[DesktopCapture] purpose=observation result=empty sources=${sources.length} `
+          + `getSourcesMs=${sourceCaptureMs.toFixed(1)} `
+          + `totalMs=${(performance.now() - captureStartedAt).toFixed(1)}`,
+        );
+      }
       return null;
     }
 
+    const encodeStartedAt = performance.now();
     const jpegBuffer = selectedSource.thumbnail.toJPEG(62);
+    if (purpose === "observation") {
+      console.info(
+        `[DesktopCapture] purpose=observation result=ok sources=${sources.length} `
+        + `getSourcesMs=${sourceCaptureMs.toFixed(1)} `
+        + `jpegEncodeMs=${(performance.now() - encodeStartedAt).toFixed(1)} `
+        + `bytes=${jpegBuffer.byteLength} `
+        + `elapsedBeforeBase64Ms=${(performance.now() - captureStartedAt).toFixed(1)}`,
+      );
+    }
     return {
       data: `data:image/jpeg;base64,${jpegBuffer.toString("base64")}`,
       mime_type: "image/jpeg",

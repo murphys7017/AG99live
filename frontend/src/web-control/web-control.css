@@ -342,6 +342,77 @@
   color: #c7d0ce;
 }
 
+.web-control-feature__settings {
+  margin-top: 14px;
+  border-top: 1px solid #343c3f;
+  padding-top: 12px;
+}
+
+.web-control-feature__settings summary {
+  color: #c9d5d1;
+  cursor: pointer;
+  font-size: 12px;
+  list-style: none;
+}
+
+.web-control-feature__settings summary::-webkit-details-marker {
+  display: none;
+}
+
+.web-control-feature__settings summary::after {
+  margin-left: 8px;
+  color: #90a69c;
+  content: "＋";
+}
+
+.web-control-feature__settings[open] summary::after {
+  content: "−";
+}
+
+.web-control-feature__settings .web-control-settings-grid {
+  margin-top: 12px;
+}
+
+details.web-control-feature__settings > .web-control-settings-grid--embedded {
+  display: block;
+}
+
+details.web-control-feature__settings > .web-control-settings-grid--embedded > .web-control-settings-group--embedded {
+  gap: 11px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+details.web-control-feature__settings > .web-control-settings-grid--embedded > .web-control-settings-group--embedded > header,
+details.web-control-feature__settings > .web-control-settings-grid--embedded > .web-control-settings-group--embedded > .web-control-settings-group__description {
+  display: none;
+}
+
+.web-control-feature__settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  color: #9eaaa7;
+  font-size: 11px;
+}
+
+.web-control-feature__settings-actions button {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #637e72;
+  border-radius: 5px;
+  background: #273a33;
+  color: #d7e9df;
+}
+
+.web-control-feature__settings-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 @media (max-width: 520px) {
   .web-control-feature > header {
     flex-direction: column;

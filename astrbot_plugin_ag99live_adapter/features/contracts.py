@@ -8,6 +8,8 @@ from typing import Any, Protocol, TypeAlias
 from .events import FeatureEvent, FeatureEventHandler
 from .state import FeatureStateEntry, FeatureStatePool
 
+FEATURE_PROMPT_MESSAGES_EXTRA_KEY = "_ag99live_feature_prompt_messages"
+
 
 FeatureTaskSpawner: TypeAlias = Callable[
     [Awaitable[Any], str | None],
@@ -199,6 +201,7 @@ class FeatureCommandError(ValueError):
 
 
 __all__ = [
+    "FEATURE_PROMPT_MESSAGES_EXTRA_KEY",
     "FeatureCommandDescriptor",
     "FeatureCommandError",
     "FeatureContext",

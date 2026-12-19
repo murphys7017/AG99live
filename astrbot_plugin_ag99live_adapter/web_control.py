@@ -30,6 +30,10 @@ from .features.weather import (
     WeatherConfigurationError,
     validate_weather_settings,
 )
+from .features.schedule import (
+    ScheduleConfigurationError,
+    normalize_schedules,
+)
 from .runtime.plugin_runtime import (
     ADAPTER_DISPLAY_NAME,
     ADAPTER_PLATFORM_NAME,
@@ -39,6 +43,7 @@ from .runtime.plugin_runtime import (
     apply_plugin_config_patch,
     get_live_control_platform,
     get_plugin_context,
+    persist_platform_feature_settings,
     get_persisted_desktop_settings,
     reconcile_control_platforms,
     restore_plugin_config_if_current,
@@ -701,64 +706,15 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
         ),
     ),
     ConfigSection(
-        key="day_night",
-        label="昼夜环境",
-        description="按指定时区生成白天和夜晚状态及分界事件。",
-        fields=(
-            ConfigField(
-                key="enabled",
-                kind="bool",
-                label="启用昼夜状态",
-                description="启用后，Adapter 会维护当前昼夜状态。",
-                default=False,
-            ),
-            ConfigField(
-                key="proactive_enabled",
-                kind="bool",
-                label="允许昼夜主动互动",
-                description="昼夜时段切换后发送带来源说明的对话消息；功能启用且本开关开启时生效。",
-                default=False,
-            ),
-            ConfigField(
-                key="timezone",
-                kind="text",
-                label="时区",
-                description="填写 IANA 时区，例如 Asia/Shanghai；填写 local 则使用 AstrBot 主机的系统时区。",
-                default="local",
-                max_length=64,
-            ),
-            ConfigField(
-                key="day_start_hour",
-                kind="int",
-                label="白天开始（整点）",
-                description="当地时间到达此小时后进入白天状态。",
-                default=7,
-                minimum=0,
-                maximum=23,
-                step=1,
-            ),
-            ConfigField(
-                key="night_start_hour",
-                kind="int",
-                label="夜晚开始（整点）",
-                description="当地时间到达此小时后进入夜晚状态，必须晚于白天开始时间。",
-                default=19,
-                minimum=0,
-                maximum=23,
-                step=1,
-            ),
-        ),
-    ),
-    ConfigSection(
         key="weather",
         label="天气环境",
-        description="通过和风天气专属 API Host 获取当前位置天气；密钥不由控制页接口回显。",
+        description="通过和风天气获取配置位置的天气及日出日落；密钥不由控制页接口回显。",
         fields=(
             ConfigField(
                 key="enabled",
                 kind="bool",
-                label="启用天气状态",
-                description="启用后按配置间隔低频刷新天气。",
+                label="启用天气与环境状态",
+                description="启用后按配置间隔更新天气，并维护日出日落状态。",
                 default=False,
             ),
             ConfigField(
@@ -766,6 +722,20 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
                 kind="bool",
                 label="允许天气主动互动",
                 description="检测到显著天气变化后发送带来源说明的对话消息；功能启用且本开关开启时生效。",
+                default=False,
+            ),
+            ConfigField(
+                key="day_night_enabled",
+                kind="bool",
+                label="启用昼夜环境",
+                description="按配置位置的当日日出和日落时间区分白天与夜晚。",
+                default=False,
+            ),
+            ConfigField(
+                key="day_night_proactive_enabled",
+                kind="bool",
+                label="允许昼夜主动互动",
+                description="日出或日落时通过对话链路发送环境变化；需同时启用昼夜环境。",
                 default=False,
             ),
             ConfigField(
@@ -1517,19 +1487,16 @@ def _normalize_cross_field(
             "expression_intensity_thresholds_invalid",
             "expression_intensity.level_2_max_score",
         )
-    day_night = normalized.get("day_night")
+    weather = normalized.get("weather")
     if (
-        day_night
-        and day_night.get("enabled")
-        and day_night.get("day_start_hour") is not None
-        and day_night.get("night_start_hour") is not None
-        and day_night.get("day_start_hour") >= day_night.get("night_start_hour")
+        weather
+        and weather.get("day_night_enabled")
+        and not weather.get("enabled")
     ):
         raise ConfigValidationError(
-            "day_night_boundary_order_invalid",
-            "day_night.night_start_hour",
+            "weather_day_night_requires_weather",
+            "weather.enabled",
         )
-    weather = normalized.get("weather")
     if weather and weather.get("enabled"):
         source = raw_config.get("weather", {}) if isinstance(raw_config, Mapping) else {}
         secrets = source if isinstance(source, Mapping) else {}
@@ -1609,6 +1576,10 @@ def register_web_control_page(context: Any, plugin: Any) -> bool:
     routes = (
         ("/overview", api.get_overview, ["GET"], "AG99live control page overview"),
         ("/features", api.get_features, ["GET"], "Read Adapter feature status"),
+        ("/features/schedules", api.get_schedules, ["GET"], "Read Adapter schedules"),
+        ("/features/schedules", api.save_schedules, ["POST"], "Save Adapter schedules"),
+        ("/features/schedules/test", api.test_schedule, ["POST"], "Test an Adapter schedule"),
+        ("/features/test-message", api.test_feature_message, ["POST"], "Queue a proactive conversation test"),
         ("/features/command", api.execute_feature_command, ["POST"], "Run an Adapter feature command"),
         ("/config/schema", api.get_config_schema, ["GET"], "Read AG99live config form schema"),
         ("/desktop/settings", api.get_desktop_settings, ["GET"], "Read desktop-owned settings"),
@@ -1712,6 +1683,86 @@ class WebControlPageApi:
             "features": platform.feature_runtime.snapshot(),
         })
 
+    async def get_schedules(self):
+        if response := _require_dashboard_user():
+            return response
+        platform, error = _resolve_platform_from_query()
+        if error:
+            return error
+        return jsonify({
+            "platform_id": platform.platform_id,
+            "schedules": platform.schedule_runtime.list_schedules(),
+        })
+
+    async def save_schedules(self):
+        if response := _require_dashboard_user():
+            return response
+        body = await _read_json_body()
+        if isinstance(body, tuple):
+            return body[1]
+        platform, error = _resolve_platform_from_body(body)
+        if error:
+            return error
+        try:
+            schedules = normalize_schedules(body.get("schedules"))
+            async with self._settings_lock:
+                persist_platform_feature_settings(
+                    platform.platform_id,
+                    "schedule",
+                    {"schedules": schedules},
+                )
+                platform.schedule_runtime.replace_schedules(schedules)
+        except ScheduleConfigurationError as exc:
+            return _error(exc.code, 400)
+        except Exception as exc:
+            logger.exception(
+                "AG99live schedule configuration save failed: platform=%s",
+                platform.platform_id,
+            )
+            return _error("schedule_save_failed", 500, detail=str(exc))
+        return jsonify({
+            "ok": True,
+            "platform_id": platform.platform_id,
+            "schedules": platform.schedule_runtime.list_schedules(),
+        })
+
+    async def test_schedule(self):
+        if response := _require_dashboard_user():
+            return response
+        body = await _read_json_body()
+        if isinstance(body, tuple):
+            return body[1]
+        platform, error = _resolve_platform_from_body(body)
+        if error:
+            return error
+        schedule_id = body.get("schedule_id")
+        if not isinstance(schedule_id, str) or not schedule_id.strip():
+            return _error("schedule_id_required", 400)
+        try:
+            result = await platform.schedule_runtime.test_schedule(
+                schedule_id.strip(),
+            )
+        except ScheduleConfigurationError as exc:
+            status_code = {
+                "schedule_not_found": 404,
+                "feature_unavailable": 503,
+                "feature_message_not_accepted": 409,
+            }.get(exc.code, 400)
+            return _error(exc.code, status_code)
+        except Exception as exc:
+            logger.exception(
+                "AG99live schedule test failed: platform=%s schedule=%s",
+                platform.platform_id,
+                schedule_id,
+            )
+            return _error("schedule_test_failed", 500, detail=str(exc))
+        return jsonify({
+            "ok": True,
+            "platform_id": platform.platform_id,
+            "schedule_id": schedule_id,
+            "result": result,
+        })
+
     async def execute_feature_command(self):
         if response := _require_dashboard_user():
             return response
@@ -1754,6 +1805,31 @@ class WebControlPageApi:
             "feature_id": feature_id,
             "command_id": command_id,
             "result": result,
+        })
+
+    async def test_feature_message(self):
+        if response := _require_dashboard_user():
+            return response
+        body = await _read_json_body()
+        if isinstance(body, tuple):
+            return body[1]
+        platform, error = _resolve_platform_from_body(body)
+        if error:
+            return error
+        try:
+            await platform.feature_runtime.send_test_message()
+        except FeatureCommandError as exc:
+            return _error(exc.code, exc.status_code)
+        except Exception as exc:
+            logger.exception(
+                "AG99live proactive test message failed: platform=%s",
+                platform.platform_id,
+            )
+            return _error("feature_test_message_failed", 500, detail=str(exc))
+        return jsonify({
+            "ok": True,
+            "platform_id": platform.platform_id,
+            "result": {"accepted": True, "phase": "queued"},
         })
 
     async def get_config_schema(self):

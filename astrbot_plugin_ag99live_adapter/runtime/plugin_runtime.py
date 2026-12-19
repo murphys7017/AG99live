@@ -27,6 +27,7 @@ DEFAULT_PRE_ACTION_PROVIDER_ID = "ollama/qwen3:1.7b"
 DEFAULT_SPEECH_MS_PER_HAN_CHAR = 213
 MAX_SPEECH_MS_PER_HAN_CHAR = 2000
 DESKTOP_SETTINGS_CONFIG_KEY = "desktop_runtime_settings"
+ADAPTER_FEATURE_CONFIG_KEY = "adapter_feature_runtime"
 _RETIRED_PLUGIN_CONFIG_PATHS = {
     "independent_motion": ("per_speech_segment", "segment_stream_enabled"),
     "desktop_return": (
@@ -341,6 +342,49 @@ def get_plugin_config_snapshot() -> PluginConfigSnapshot:
             path=None,
             mtime_ns=None,
         )
+
+
+def get_platform_feature_settings(
+    platform_id: str,
+    feature_id: str,
+) -> dict[str, Any]:
+    platform_key = str(platform_id or "").strip()
+    feature_key = str(feature_id or "").strip()
+    if not platform_key or not feature_key:
+        return {}
+    config = get_plugin_config_snapshot().config
+    feature_root = config.get(ADAPTER_FEATURE_CONFIG_KEY)
+    if not isinstance(feature_root, Mapping):
+        return {}
+    platform_settings = feature_root.get(platform_key)
+    if not isinstance(platform_settings, Mapping):
+        return {}
+    feature_settings = platform_settings.get(feature_key)
+    return deepcopy(dict(feature_settings)) if isinstance(feature_settings, Mapping) else {}
+
+
+def persist_platform_feature_settings(
+    platform_id: str,
+    feature_id: str,
+    settings: Mapping[str, Any],
+) -> None:
+    platform_key = str(platform_id or "").strip()
+    feature_key = str(feature_id or "").strip()
+    if not platform_key or not feature_key:
+        raise ValueError("feature_settings_identity_required")
+
+    with _state_lock:
+        config = deepcopy(get_plugin_config_snapshot().config)
+        feature_root = config.get(ADAPTER_FEATURE_CONFIG_KEY)
+        if not isinstance(feature_root, dict):
+            feature_root = {}
+            config[ADAPTER_FEATURE_CONFIG_KEY] = feature_root
+        platform_settings = feature_root.get(platform_key)
+        if not isinstance(platform_settings, dict):
+            platform_settings = {}
+            feature_root[platform_key] = platform_settings
+        platform_settings[feature_key] = deepcopy(dict(settings))
+        _write_plugin_config_locked(config)
 
 
 def get_persisted_desktop_settings(platform_id: str) -> dict[str, dict[str, Any]]:

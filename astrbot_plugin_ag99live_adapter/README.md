@@ -95,7 +95,7 @@ NeuroBrain 状态只是动作选择的辅助信号，不是动作命令；动作
 
 `passive_behavior.enabled` 默认关闭。开启后，OLV 桌宠 Adapter 自己维护一个异步后台任务；只有桌面端在线、没有活动 Turn 或正在采集/转写的语音输入、请求间隔和冷却条件都满足时，才读取 NeuroBrain 只读 API 的当前快照并调用所选 AstrBot Provider。每次后台决策（包括 Provider 返回 `none`）都会进入冷却，避免在没有动作时持续轮询。读取无需状态键或人格 ID。该链路不读取或写入聊天历史，不等待 Persona，也不参与普通回复、TTS 或用户消息处理。
 
-昼夜时段切换、显著天气变化和专注休息到期可分别通过 `day_night.proactive_enabled`、`weather.proactive_enabled` 和 `focus_companion.proactive_enabled` 发送到现有对话链路。消息正文会说明来源功能、用途以及它不是用户直接输入；桌宠忙碌时进入有界等待队列，用户输入仍可打断当前轮并优先处理。各开关默认关闭，且对应功能本身也必须启用。高频输入活动仍只更新 Adapter 状态池；桌面变化和返回电脑继续由 `astrbot_plugin_ag99_desktop_awareness` 提交。
+昼夜时段切换、显著天气变化和专注休息到期可分别通过 `weather.day_night_proactive_enabled`、`weather.proactive_enabled` 和 `focus_companion.proactive_enabled` 发送到现有对话链路。昼夜状态使用天气默认位置的当日日出和日落时间，不再维护独立的固定小时模块；日出日落数据按位置缓存，昼夜环境关闭时不请求该接口。消息正文会说明来源功能、用途以及它不是用户直接输入；桌宠忙碌时进入有界等待队列，用户输入仍可打断当前轮并优先处理。各开关默认关闭，且对应功能本身也必须启用。陪伴功能页提供独立的“测试主动对话”按钮，用于验证同一条主动消息链路。高频输入活动仍只更新 Adapter 状态池；桌面变化和返回电脑继续由 `astrbot_plugin_ag99_desktop_awareness` 提交。
 
 这些消息以普通文本用户消息进入对应 Adapter 会话的输入和历史链路，不需要配置 Personal Runtime Observation targets 或 Policy。来源说明只是消息正文的一部分，不增加 `source=system` 元数据；回复仍由现有 Persona、TTS 和桌宠播放链路处理。
 

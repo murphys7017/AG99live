@@ -36,8 +36,8 @@ const api = {
   endWindowDrag: () => {
     ipcRenderer.send("desktop:end-window-drag");
   },
-  captureDesktopScreenshot: () => {
-    return ipcRenderer.invoke("desktop:capture-screen-image") as Promise<{
+  captureDesktopScreenshot: (purpose?: "foreground" | "observation") => {
+    return ipcRenderer.invoke("desktop:capture-screen-image", purpose) as Promise<{
       data: string;
       mime_type: "image/jpeg";
       source: "screen";

@@ -31,7 +31,7 @@ export interface Ag99DesktopApi {
   setIgnoreMouseEvents: (ignore: boolean) => void;
   startWindowDrag: (screenX: number, screenY: number) => void;
   endWindowDrag: () => void;
-  captureDesktopScreenshot: () => Promise<{
+  captureDesktopScreenshot: (purpose?: "foreground" | "observation") => Promise<{
     data: string;
     mime_type: "image/jpeg";
     source: "screen";

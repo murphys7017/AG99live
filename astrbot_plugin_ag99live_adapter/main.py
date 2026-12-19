@@ -148,6 +148,21 @@ class MyPlugin(Star):
             self.config,
             default_config_dir=get_astrbot_config_dir(),
         )
+        from .adapters.astrbot.feature_prompt_messages import (
+            FeaturePromptMessagesCollector,
+        )
+
+        register_prompt_collector = getattr(
+            context,
+            "register_prompt_extension_collector",
+            None,
+        )
+        if callable(register_prompt_collector):
+            register_prompt_collector(FeaturePromptMessagesCollector())
+        else:
+            logger.warning(
+                "AG99live scheduled context requires AstrBot prompt extension support."
+            )
 
         from .platform_adapter import OLVPetPlatformAdapter  # noqa: F401
 

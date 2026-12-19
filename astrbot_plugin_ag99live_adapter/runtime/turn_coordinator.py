@@ -51,6 +51,7 @@ from ..protocol.constants import (
     SOURCE_FRONTEND,
 )
 from ..protocol.parser import build_message_envelope
+from ..features.contracts import FEATURE_PROMPT_MESSAGES_EXTRA_KEY
 from ..providers.contracts import (
     AvatarOutputPort,
     ControlEvent,
@@ -147,6 +148,9 @@ class TurnCoordinator:
         )
         self._passive_behavior_interrupt_handler: (
             Callable[[], Awaitable[None]] | None
+        ) = None
+        self._feature_input_context_provider: (
+            Callable[[], Awaitable[list[str]]] | None
         ) = None
         self.speech_ingress = SpeechIngressService(
             media_service=self.media_service,
@@ -735,6 +739,12 @@ class TurnCoordinator:
     ) -> None:
         self._passive_behavior_interrupt_handler = handler
 
+    def set_feature_input_context_provider(
+        self,
+        provider: Callable[[], Awaitable[list[str]]] | None,
+    ) -> None:
+        self._feature_input_context_provider = provider
+
     async def _begin_proactive_output_turn_locked(
         self, prefix: str, *, turn_id: str | None = None
     ) -> str:
@@ -881,6 +891,20 @@ class TurnCoordinator:
             timeout_seconds=timeout_seconds,
         )
 
+    @staticmethod
+    def _is_user_context_input(message_obj: Any, turn_id: str) -> bool:
+        if str(turn_id or "").startswith("feature:"):
+            return False
+        raw_message = getattr(message_obj, "raw_message", None)
+        if not isinstance(raw_message, Mapping):
+            return False
+        message_type = str(raw_message.get("type") or "")
+        if message_type == TYPE_INPUT_TEXT:
+            return bool(str(getattr(message_obj, "message_str", "") or "").strip())
+        if message_type.startswith("input.audio_stream_"):
+            return bool(str(getattr(message_obj, "message_str", "") or "").strip())
+        return False
+
     async def _commit_inbound_message(
         self,
         message_obj,
@@ -965,6 +989,27 @@ class TurnCoordinator:
                         current_turn_id,
                         backend_turn_id,
                     )
+                if callable(set_extra) and self._is_user_context_input(
+                    message_obj,
+                    normalized_turn_id,
+                ):
+                    provider = self._feature_input_context_provider
+                    if provider is not None:
+                        try:
+                            prompt_messages = await provider()
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            logger.exception(
+                                "Feature input context collection failed: turn_id=%s",
+                                current_turn_id,
+                            )
+                            prompt_messages = []
+                        if prompt_messages:
+                            set_extra(
+                                FEATURE_PROMPT_MESSAGES_EXTRA_KEY,
+                                prompt_messages,
+                            )
                 orchestrator.register_active_event(current_turn_id, event)
                 submit_event = (
                     commit_event if commit_event is not None else self._commit_event

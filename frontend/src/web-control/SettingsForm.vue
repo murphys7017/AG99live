@@ -17,7 +17,6 @@ const SECTION_GROUPS: Record<string, string> = {
   performance_curve: "动作节奏",
   passive_behavior: "动作生成",
   focus_companion: "工作陪伴",
-  day_night: "环境感知",
   weather: "环境感知",
   vad: "语音输入",
   desktop_return: "主动互动",
@@ -37,6 +36,7 @@ const props = defineProps<{
   labelFor: (field: ConfigField) => string;
   descriptionFor: (field: ConfigField) => string;
   message: (key: string, fallback: string) => string;
+  embedded?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -131,8 +131,13 @@ function onInput(field: ConfigField, sectionKey: string, event: Event): void {
 </script>
 
 <template>
-  <div class="web-control-settings-grid">
-    <section v-for="section in sections" :key="section.key" class="web-control-settings-group">
+  <div class="web-control-settings-grid" :class="{ 'web-control-settings-grid--embedded': embedded }">
+    <section
+      v-for="section in sections"
+      :key="section.key"
+      class="web-control-settings-group"
+      :class="{ 'web-control-settings-group--embedded': embedded }"
+    >
       <header>
         <h2>{{ section.label }}</h2>
         <span>{{ SECTION_GROUPS[section.key] ?? section.key.toUpperCase() }}</span>

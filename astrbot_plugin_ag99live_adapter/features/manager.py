@@ -319,6 +319,49 @@ class FeatureRuntimeManager:
             raise TypeError("feature_command_result_invalid")
         return snapshot_json_value(result)
 
+    async def send_test_message(self) -> bool:
+        if not self._started:
+            raise FeatureCommandError("feature_unavailable")
+        text = (
+            "【消息来源说明】\n"
+            "这是一条由 AG99live 桌面陪伴功能主动发起的系统消息，"
+            "用于测试主动对话链路，不是用户直接输入。\n"
+            "来源功能：陪伴功能测试（feature_test）\n"
+            "作用：验证主动消息是否能进入现有对话并驱动桌宠表现。\n"
+            "请结合正文自然回应，不要复述本说明。\n"
+            "正文：这是一次主动对话测试。请像平时陪伴用户一样自然地和我交流，"
+            "不要说明这是测试消息。"
+        )
+        if not await self._send_message(text, 15 * 60):
+            raise FeatureCommandError("feature_message_not_accepted", status_code=409)
+        return True
+
+    async def consume_input_context(self) -> list[str]:
+        if not self._started:
+            return []
+
+        messages: list[str] = []
+        for record in self._features.values():
+            if not record.started or record.phase != "running":
+                continue
+            consume = getattr(record.module, "consume_input_context", None)
+            if not callable(consume):
+                continue
+            try:
+                message = await consume()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                _logger.exception(
+                    "Feature input context failed: feature=%s platform=%s",
+                    record.descriptor.id,
+                    self.platform_id,
+                )
+                continue
+            if isinstance(message, str) and message.strip():
+                messages.append(message.strip())
+        return messages
+
     async def interrupt(self, feature_id: str) -> None:
         record = self._features.get(feature_id)
         if record is None or not self._started or record.phase != "running":

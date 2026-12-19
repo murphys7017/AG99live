@@ -1,5 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
+import SchedulePanel from "./SchedulePanel.vue";
+import SettingsForm from "./SettingsForm.vue";
+import type {
+  ConfigSection,
+  ConfigValues,
+  ProviderOption,
+} from "./configSchema";
 
 type FeatureCommand = {
   id: string;
@@ -30,10 +37,23 @@ const props = defineProps<{
   refreshKey: number;
   apiGet: (path: string, params?: Record<string, string | number | boolean>) => Promise<unknown>;
   apiPost: (path: string, body: unknown) => Promise<unknown>;
+  configSections: ConfigSection[];
+  settings: ConfigValues;
+  providers: ProviderOption[];
+  sttProviders: ProviderOption[];
+  models: string[];
+  settingsSaving: boolean;
+  settingsDirty: boolean;
+  fieldErrorPath: string;
+  fieldErrorCode: string;
+  labelFor: (field: ConfigSection["fields"][number]) => string;
+  descriptionFor: (field: ConfigSection["fields"][number]) => string;
+  message: (key: string, fallback: string) => string;
 }>();
 
 const emit = defineEmits<{
-  openSettings: [];
+  change: [path: string, value: string | number | boolean];
+  saveSettings: [];
 }>();
 
 const features = ref<FeatureInfo[]>([]);
@@ -41,6 +61,7 @@ const loading = ref(false);
 const error = ref("");
 const notice = ref("");
 const pendingCommand = ref("");
+const testPending = ref(false);
 let revision = 0;
 let commandRevision = 0;
 
@@ -87,6 +108,41 @@ function commandAvailable(feature: FeatureInfo, command: FeatureCommand): boolea
   return true;
 }
 
+function configSection(feature: FeatureInfo): ConfigSection | undefined {
+  if (!feature.config_section) return undefined;
+  return props.configSections.find((section) => section.key === feature.config_section);
+}
+
+function forwardChange(path: string, value: string | number | boolean): void {
+  emit("change", path, value);
+}
+
+async function testProactiveMessage(): Promise<void> {
+  const platformId = props.platformId;
+  if (testPending.value || !platformId) return;
+  const currentCommand = ++commandRevision;
+  testPending.value = true;
+  error.value = "";
+  notice.value = "";
+  try {
+    const response = await props.apiPost("control/features/test-message", {
+      platform_id: platformId,
+    }) as { result?: { accepted?: boolean } };
+    if (currentCommand !== commandRevision || props.platformId !== platformId) return;
+    if (response.result?.accepted !== true) {
+      error.value = "测试消息未进入队列，请检查桌面端连接或当前对话状态。";
+      return;
+    }
+    notice.value = "主动对话测试消息已进入队列。";
+  } catch (cause) {
+    if (currentCommand === commandRevision && props.platformId === platformId) {
+      error.value = featureErrorMessage(cause);
+    }
+  } finally {
+    if (currentCommand === commandRevision) testPending.value = false;
+  }
+}
+
 function featureErrorMessage(cause: unknown): string {
   const code = cause instanceof Error ? cause.message : String(cause);
   if (code.startsWith("weather_configuration_invalid:")) {
@@ -96,6 +152,8 @@ function featureErrorMessage(cause: unknown): string {
     weather_refresh_failed: "天气刷新失败，仍保留最近一次有效数据。",
     weather_refresh_too_soon: "手动刷新间隔至少为 60 秒。",
     weather_refresh_blocked: "天气请求已暂停，请先修正凭据或等待限流冷却结束。",
+    feature_message_not_accepted: "主动消息未进入队列，请检查桌面端连接或当前对话状态。",
+    feature_unavailable: "陪伴功能运行时尚未启动。",
   };
   return messages[code] ?? code;
 }
@@ -237,8 +295,12 @@ onBeforeUnmount(() => {
         <button type="button" :disabled="loading || !platformId" @click="void load()">
           {{ loading ? "刷新中…" : "刷新状态" }}
         </button>
-        <button type="button" :disabled="!platformId" @click="emit('openSettings')">
-          功能设置
+        <button
+          type="button"
+          :disabled="testPending || !platformId"
+          @click="void testProactiveMessage()"
+        >
+          {{ testPending ? "提交中…" : "测试主动对话" }}
         </button>
       </div>
     </div>
@@ -296,15 +358,43 @@ onBeforeUnmount(() => {
           >
             {{ pendingCommand === `${feature.id}:${command.id}` ? "处理中…" : command.label }}
           </button>
-          <button
-            v-if="feature.config_section"
-            type="button"
-            class="web-control-feature__secondary"
-            @click="emit('openSettings')"
-          >
-            设置
-          </button>
         </footer>
+        <SchedulePanel
+          v-if="feature.id === 'schedule'"
+          :platform-id="platformId"
+          :active="active"
+          :refresh-key="refreshKey"
+          :api-get="apiGet"
+          :api-post="apiPost"
+        />
+        <details v-if="configSection(feature)" class="web-control-feature__settings">
+          <summary>配置</summary>
+          <SettingsForm
+            :sections="[configSection(feature)!]"
+            :values="settings"
+            :providers="providers"
+            :stt-providers="sttProviders"
+            :models="models"
+            :field-error-path="fieldErrorPath"
+            :field-error-code="fieldErrorCode"
+            :disabled="settingsSaving"
+            :label-for="labelFor"
+            :description-for="descriptionFor"
+            :message="message"
+            embedded
+            @change="forwardChange"
+          />
+          <div class="web-control-feature__settings-actions">
+            <span>{{ settingsDirty ? "有未保存的修改" : "配置已保存" }}</span>
+            <button
+              type="button"
+              :disabled="settingsSaving || !settingsDirty"
+              @click="emit('saveSettings')"
+            >
+              {{ settingsSaving ? "保存中…" : "保存配置" }}
+            </button>
+          </div>
+        </details>
       </article>
     </div>
     <div v-else-if="!loading" class="web-control-empty">

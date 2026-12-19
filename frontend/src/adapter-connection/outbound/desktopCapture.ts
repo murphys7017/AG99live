@@ -27,9 +27,10 @@ export async function captureRealtimeDesktopScreenshot(
     // capture must release the slot so foreground screenshots can recover.
     const operation = (async (): Promise<DesktopCaptureImagePayload | null> => {
       const sequence = ++captureSequence;
+      const captureStartedAt = performance.now();
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
-        const native = capture();
+        const native = capture(purpose);
         void native.then(() => {
           // Late completion permits a new capture; never reuse its old image.
           if (sequence === captureSequence) captureNeedsRecovery = false;
@@ -43,6 +44,13 @@ export async function captureRealtimeDesktopScreenshot(
             }, 10_000);
           }),
         ]);
+        if (purpose === "observation") {
+          console.info(
+            `[DesktopCapture] purpose=observation result=${result ? "ok" : "empty"} `
+            + `ipcRoundTripMs=${(performance.now() - captureStartedAt).toFixed(1)} `
+            + `payloadChars=${result?.data.length ?? 0}`,
+          );
+        }
         if (!result) console.warn("[DesktopCapture] Desktop capture returned no image");
         return result ?? null;
       } catch (error) {
