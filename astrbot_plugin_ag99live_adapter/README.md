@@ -207,7 +207,7 @@ AG99live Web 控制台的 `desktop_observation.enabled` 只控制截图采集和
 
 ### 排查与性能
 
-这条链路必须同时满足五个条件：Adapter 配置中的 `desktop_observation.enabled` 为 true、桌面端声明 `ag99live.desktop_observation.v1` 截图能力、桌面感知插件启用、当前会话在 `platform_settings.personal_runtime_observation_targets` 中、实际命中的 AstrBot 配置启用了 `personal_policy_enabled`。前三个条件决定采集和事实生成，Personal Policy 关闭时事实会在策略入口结束，不会形成 Persona 主动表达。配置按 AstrBot 配置档命中，不要只检查 `data/cmd_config.json`。
+这条链路必须同时满足五个条件：Adapter 配置中的 `desktop_observation.enabled` 为 true、桌面端声明 `ag99live.desktop_observation.v2` 截图能力、桌面感知插件启用、当前会话在 `platform_settings.personal_runtime_observation_targets` 中、实际命中的 AstrBot 配置启用了 `personal_policy_enabled`。截图使用统一 AG99 二进制帧协议的类型 3，以最多 32 KiB 的 JPEG 分块传输；图片状态和 SnapshotHub 附件保留原始字节。前三个条件决定采集和事实生成，Personal Policy 关闭时事实会在策略入口结束，不会形成 Persona 主动表达。配置按 AstrBot 配置档命中，不要只检查 `data/cmd_config.json`。
 
 建议按顺序查看日志：Adapter 的截图能力同步 → 桌面感知插件的比较/提交日志 → `Personal Runtime observation admitted` → `observation gate resolved` → `Personal Policy evaluation`。如果停在截图能力同步，检查 Adapter 和桌面端；如果 Gate 已 `evaluate` 但没有 Policy 日志，检查实际配置档的 `personal_policy_enabled` 和策略 Provider。
 

@@ -1,7 +1,7 @@
-const AUDIO_FRAME_MAGIC = "AG99";
-const AUDIO_FRAME_VERSION = 1;
-const AUDIO_FRAME_TYPE_CHUNK = 1;
-const AUDIO_FRAME_HEADER_BYTES = 12;
+import {
+  BINARY_FRAME_TYPE_INPUT_AUDIO,
+  buildBinaryFrame,
+} from "./binaryFrame.js";
 
 export interface AudioStreamFrameMetadata {
   stream_id: string;
@@ -17,22 +17,7 @@ export function buildAudioStreamChunkFrame(
   metadata: AudioStreamFrameMetadata,
   payload: ArrayBuffer,
 ): ArrayBuffer {
-  const metadataBytes = new TextEncoder().encode(JSON.stringify(metadata));
-  const payloadBytes = new Uint8Array(payload);
-  const frame = new ArrayBuffer(AUDIO_FRAME_HEADER_BYTES + metadataBytes.byteLength + payloadBytes.byteLength);
-  const bytes = new Uint8Array(frame);
-  const view = new DataView(frame);
-
-  for (let index = 0; index < AUDIO_FRAME_MAGIC.length; index += 1) {
-    bytes[index] = AUDIO_FRAME_MAGIC.charCodeAt(index);
-  }
-  view.setUint8(4, AUDIO_FRAME_VERSION);
-  view.setUint8(5, AUDIO_FRAME_TYPE_CHUNK);
-  view.setUint16(6, 0, true);
-  view.setUint32(8, metadataBytes.byteLength, true);
-  bytes.set(metadataBytes, AUDIO_FRAME_HEADER_BYTES);
-  bytes.set(payloadBytes, AUDIO_FRAME_HEADER_BYTES + metadataBytes.byteLength);
-  return frame;
+  return buildBinaryFrame(BINARY_FRAME_TYPE_INPUT_AUDIO, metadata, payload);
 }
 
 export function float32ToPcm16le(input: Float32Array): ArrayBuffer {

@@ -35,7 +35,7 @@ def read_latest_desktop_frame(
         return None
     attachment = snapshot_hub.get_attachment(frame.attachment_ref)
     image = getattr(attachment, "payload", None)
-    if not isinstance(image, str) or not image:
+    if not isinstance(image, bytes) or not image:
         return None
     return DesktopFrameSnapshot(
         image=image,

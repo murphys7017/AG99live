@@ -1,5 +1,12 @@
 /** Bounded downlink PCM frame decoder; uplink microphone frames use type 1. */
 import { incrementalIdentityString } from "./incrementalOutputProtocol.js";
+import {
+  BINARY_FRAME_HEADER_BYTES,
+  BINARY_FRAME_MAX_METADATA_BYTES,
+  BINARY_FRAME_TYPE_OUTPUT_AUDIO,
+  parseBinaryFrame,
+} from "../runtime/binaryFrame.js";
+
 export interface OutputAudioFrameMetadata {
   schema_version: "olv.incremental_output.v1";
   turn_id: string;
@@ -20,8 +27,6 @@ export interface OutputAudioFrame {
   pcm: Uint8Array;
 }
 
-const HEADER_SIZE = 12;
-const MAX_METADATA_BYTES = 64 * 1024;
 const MAX_PCM_BYTES = 64 * 1024;
 
 
@@ -33,34 +38,23 @@ function sequence(value: unknown, field: string): number {
 }
 
 export function parseOutputAudioFrame(buffer: ArrayBuffer): OutputAudioFrame {
-  if (buffer.byteLength < HEADER_SIZE
-    || buffer.byteLength > HEADER_SIZE + MAX_METADATA_BYTES + MAX_PCM_BYTES) {
+  if (
+    buffer.byteLength
+    > BINARY_FRAME_HEADER_BYTES + BINARY_FRAME_MAX_METADATA_BYTES + MAX_PCM_BYTES
+  ) {
     throw new Error("output_audio_frame_size_invalid");
   }
-  const view = new DataView(buffer);
-  if (view.getUint32(0, false) !== 0x41473939
-    || view.getUint8(4) !== 1 || view.getUint8(5) !== 2
-    || view.getUint16(6, true) !== 0) {
+  const frame = parseBinaryFrame(buffer);
+  if (frame.frameType !== BINARY_FRAME_TYPE_OUTPUT_AUDIO || frame.flags !== 0) {
     throw new Error("output_audio_frame_header_invalid");
   }
-  const metadataLength = view.getUint32(8, true);
-  if (metadataLength === 0 || metadataLength > MAX_METADATA_BYTES
-    || HEADER_SIZE + metadataLength >= buffer.byteLength) {
-    throw new Error("output_audio_metadata_size_invalid");
-  }
-  const raw: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(
-    new Uint8Array(buffer, HEADER_SIZE, metadataLength),
-  ));
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    throw new Error("output_audio_metadata_invalid");
-  }
-  const value = raw as Record<string, unknown>;
+  const value = frame.metadata;
   if (value.schema_version !== "olv.incremental_output.v1"
     || value.encoding !== "pcm16le" || value.sample_rate !== 32000
     || value.channels !== 1) {
     throw new Error("output_audio_format_invalid");
   }
-  const pcm = new Uint8Array(buffer, HEADER_SIZE + metadataLength);
+  const pcm = frame.payload;
   if (!pcm.length || pcm.length > MAX_PCM_BYTES || pcm.length % 2 !== 0) {
     throw new Error("output_audio_pcm_invalid");
   }

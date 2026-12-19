@@ -1,4 +1,8 @@
-import { captureObservationFrame } from "./outbound/desktopObservation.js";
+import {
+  captureObservationFrame,
+  DESKTOP_OBSERVATION_SCHEMA,
+  sendObservationImage,
+} from "./outbound/desktopObservation.js";
 import { readonly } from "vue";
 import type {
   DeepReadonly,
@@ -596,21 +600,36 @@ export function createAdapterConnection(
     },
     handleDesktopObservationRequest: (envelope) => {
       const connection = socket;
-      const respond = (result: { ok: false; error: string } | { ok: true; data: string; mime_type: "image/jpeg" }) => {
+      const respondError = (error: string) => {
         if (socket === connection && connection?.readyState === WebSocket.OPEN) {
           outboundClient.send(OUTBOUND_MESSAGE_TYPES.SYSTEM_DESKTOP_OBSERVATION_RESULT, {
-            schema_version: "ag99live.desktop_observation.v1",
-            request_id: envelope.payload.request_id, ...result,
+            schema_version: DESKTOP_OBSERVATION_SCHEMA,
+            request_id: envelope.payload.request_id,
+            ok: false,
+            error,
           });
         }
       };
       if (observationCaptureBusy) {
-        respond({ ok: false, error: "desktop_observation_busy" });
+        respondError("desktop_observation_busy");
         return;
       }
       observationCaptureBusy = true;
-      void captureObservationFrame().then(respond).catch(() => {
-        respond({ ok: false, error: "desktop_observation_capture_failed" });
+      void captureObservationFrame().then(async (result) => {
+        if (!result.ok) {
+          respondError(result.error);
+          return;
+        }
+        if (socket !== connection || !connection || connection.readyState !== WebSocket.OPEN) return;
+        const sent = await sendObservationImage(
+          envelope.payload.request_id,
+          result.data,
+          connection,
+          outboundClient.sendBinary,
+        );
+        if (!sent) respondError("desktop_observation_send_failed");
+      }).catch(() => {
+        respondError("desktop_observation_capture_failed");
       }).finally(() => { observationCaptureBusy = false; });
     },
     handleDesktopPresenceRequest: (envelope) => {
@@ -679,7 +698,7 @@ export function createAdapterConnection(
       ...(desktopHostPort.getApi()?.readDesktopPresence
         ? { desktop_presence_schema: "ag99live.desktop_presence.v1" as const } : {}),
       ...(desktopHostPort.getApi()?.captureDesktopScreenshot
-        ? { desktop_observation_schema: "ag99live.desktop_observation.v1" as const } : {}),
+        ? { desktop_observation_schema: DESKTOP_OBSERVATION_SCHEMA } : {}),
       audio_credit_schema: "olv.audio_credit.v1",
       persona_segment_stream_enabled: state.personaSegmentStreamEnabled,
     };

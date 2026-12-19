@@ -24,7 +24,7 @@ DESKTOP_FRAME_ATTACHMENT_TTL_SECONDS = 7200.0
 
 @dataclass(frozen=True, slots=True)
 class DesktopFrameSnapshot:
-    image: str
+    image: bytes
     revision: int
     captured_at: float
     generation: int
@@ -123,8 +123,8 @@ class DesktopStateStore:
         if changed:
             self._touch()
 
-    def update_frame(self, image: str, *, captured_at: float | None = None) -> DesktopFrameSnapshot | None:
-        if not self._connected or not isinstance(image, str) or not image:
+    def update_frame(self, image: bytes, *, captured_at: float | None = None) -> DesktopFrameSnapshot | None:
+        if not self._connected or not isinstance(image, bytes) or not image:
             return None
         self._frame_revision += 1
         frame = DesktopFrameSnapshot(

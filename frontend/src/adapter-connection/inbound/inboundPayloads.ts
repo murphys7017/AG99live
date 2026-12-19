@@ -595,13 +595,13 @@ export function parseSystemDesktopObservationRequestPayload(
 ): PayloadParseResult<SystemDesktopObservationRequestPayload> {
   const record = parseObjectPayload(envelope);
   if (!record.ok) return record;
-  if (envelope.turn_id !== null || record.payload.schema_version !== "ag99live.desktop_observation.v1") {
-    return invalidPayload(envelope.type, "payload.schema_version", "observation v1 without turn");
+  if (envelope.turn_id !== null || record.payload.schema_version !== "ag99live.desktop_observation.v2") {
+    return invalidPayload(envelope.type, "payload.schema_version", "observation v2 without turn");
   }
   const id = requiredString(envelope.type, record.payload, "request_id");
   if (!id.ok) return id;
   if (!id.payload.trim() || id.payload.length > 128) {
     return invalidPayload(envelope.type, "payload.request_id", "1..128 characters");
   }
-  return { ok: true, payload: { schema_version: "ag99live.desktop_observation.v1", request_id: id.payload } };
+  return { ok: true, payload: { schema_version: "ag99live.desktop_observation.v2", request_id: id.payload } };
 }

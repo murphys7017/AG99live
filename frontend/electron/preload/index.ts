@@ -38,7 +38,7 @@ const api = {
   },
   captureDesktopScreenshot: (purpose?: "foreground" | "observation") => {
     return ipcRenderer.invoke("desktop:capture-screen-image", purpose) as Promise<{
-      data: string;
+      data: Uint8Array;
       mime_type: "image/jpeg";
       source: "screen";
       captured_at: string;

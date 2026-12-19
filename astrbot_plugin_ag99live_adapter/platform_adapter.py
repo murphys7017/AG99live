@@ -52,6 +52,7 @@ from .protocol.constants import (
     TYPE_SYSTEM_MOTION_PREVIEW,
     TYPE_SYSTEM_MOTION_PREVIEW_RESULT,
 )
+from .protocol.binary_frame import FRAME_TYPE_DESKTOP_IMAGE, parse_binary_frame
 from .protocol.parser import build_message_envelope
 from .runtime.desktop_settings_broker import DesktopSettingsBroker
 from .runtime.desktop_capture_broker import DesktopFrameBroker, SCHEMA
@@ -676,26 +677,7 @@ class OLVPetPlatformAdapter(Platform):
         return delivery_turn_id if admitted else None
 
     async def handle_msg(self, message: dict[str, Any]):
-        self._record_desktop_frame_from_message(message)
         await self.turn_coordinator.handle_msg(message)
-
-    def _record_desktop_frame_from_message(self, message: dict[str, Any]) -> None:
-        """Cache a foreground desktop snapshot already carried by an input message."""
-        if not isinstance(message, dict):
-            return
-        payload = message.get("payload")
-        if not isinstance(payload, dict):
-            return
-        images = payload.get("images")
-        if not isinstance(images, list):
-            return
-        for item in images:
-            if not isinstance(item, dict) or item.get("source") != "screen":
-                continue
-            data = item.get("data")
-            if isinstance(data, str) and data.startswith("data:image/jpeg;base64,"):
-                self.desktop_state_store.update_frame(data)
-                return
 
     def _read_latest_desktop_frame(self):
         get_snapshot_hub = getattr(self._plugin_context, "get_snapshot_hub", None)
@@ -707,6 +689,10 @@ class OLVPetPlatformAdapter(Platform):
         )
 
     async def handle_binary_msg(self, message: bytes):
+        frame = parse_binary_frame(message)
+        if frame.frame_type == FRAME_TYPE_DESKTOP_IMAGE:
+            self.desktop_observation.resolve_binary(message)
+            return
         await self.turn_coordinator.handle_binary_msg(message)
 
     async def emit_message_chain(

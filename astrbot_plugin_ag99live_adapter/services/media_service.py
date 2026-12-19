@@ -209,6 +209,15 @@ class MediaService:
         return image_component
 
     def convert_image_component_with_diagnostic(self, image_payload):
+        if isinstance(image_payload, bytes):
+            local_path, diagnostic = self._write_frontend_image_bytes(
+                image_payload,
+                "image/jpeg",
+            )
+            if local_path:
+                return Image.fromFileSystem(path=local_path), None
+            return None, diagnostic
+
         if isinstance(image_payload, str) and image_payload:
             local_path, diagnostic = self._save_frontend_image_payload_to_local_path(
                 image_payload
@@ -224,6 +233,11 @@ class MediaService:
 
         data = image_payload.get("data")
         mime_type = image_payload.get("mime_type", "image/png")
+        if isinstance(data, bytes):
+            local_path, diagnostic = self._write_frontend_image_bytes(data, mime_type)
+            if local_path:
+                return Image.fromFileSystem(path=local_path), None
+            return None, diagnostic
         if isinstance(data, str) and data:
             local_path, diagnostic = self._save_frontend_image_payload_to_local_path(
                 data,

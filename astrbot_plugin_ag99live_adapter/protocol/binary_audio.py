@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
 from typing import Any
 
+from .binary_frame import (
+    BinaryFrameError,
+    FRAME_TYPE_INPUT_AUDIO,
+    FRAME_TYPE_OUTPUT_AUDIO,
+    build_binary_frame,
+    parse_binary_frame,
+)
 from .constants import TYPE_INPUT_AUDIO_STREAM_CHUNK
 
-MAGIC = b"AG99"
-VERSION = 1
-FRAME_TYPE_AUDIO_CHUNK = 1
-FRAME_TYPE_OUTPUT_AUDIO_CHUNK = 2
-HEADER_SIZE = 12
-MAX_METADATA_BYTES = 64 * 1024
+FRAME_TYPE_AUDIO_CHUNK = FRAME_TYPE_INPUT_AUDIO
+FRAME_TYPE_OUTPUT_AUDIO_CHUNK = FRAME_TYPE_OUTPUT_AUDIO
 MAX_OUTPUT_AUDIO_BYTES = 64 * 1024
 
 
@@ -46,18 +48,10 @@ def build_output_audio_frame(metadata: dict[str, Any], audio: bytes) -> bytes:
         or metadata["channels"] != 1
     ):
         raise BinaryAudioFrameError("output_audio_format_invalid")
-    encoded_metadata = json.dumps(
-        metadata, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    ).encode("utf-8")
-    if len(encoded_metadata) > MAX_METADATA_BYTES:
-        raise BinaryAudioFrameError("output_audio_metadata_too_large")
-    return (
-        MAGIC
-        + bytes((VERSION, FRAME_TYPE_OUTPUT_AUDIO_CHUNK, 0, 0))
-        + len(encoded_metadata).to_bytes(4, "little")
-        + encoded_metadata
-        + audio
-    )
+    try:
+        return build_binary_frame(FRAME_TYPE_OUTPUT_AUDIO_CHUNK, metadata, audio)
+    except BinaryFrameError as exc:
+        raise BinaryAudioFrameError(str(exc)) from exc
 
 
 @dataclass(frozen=True)
@@ -78,44 +72,17 @@ class BinaryAudioFrameError(ValueError):
 
 
 def parse_binary_audio_frame(data: bytes) -> BinaryAudioChunkFrame:
-    if len(data) < HEADER_SIZE:
-        raise BinaryAudioFrameError("Binary audio frame is too short.")
-    if data[:4] != MAGIC:
-        raise BinaryAudioFrameError("Binary audio frame has invalid magic.")
-
-    version = data[4]
-    if version != VERSION:
-        raise BinaryAudioFrameError(f"Unsupported binary audio frame version: {version}")
-
-    frame_type = data[5]
-    if frame_type != FRAME_TYPE_AUDIO_CHUNK:
-        raise BinaryAudioFrameError(f"Unsupported binary audio frame type: {frame_type}")
-
-    flags = int.from_bytes(data[6:8], byteorder="little", signed=False)
-    if flags != 0:
-        raise BinaryAudioFrameError(f"Unsupported binary audio frame flags: {flags}")
-
-    meta_len = int.from_bytes(data[8:12], byteorder="little", signed=False)
-    if meta_len <= 0:
-        raise BinaryAudioFrameError("Binary audio frame metadata is empty.")
-    if meta_len > MAX_METADATA_BYTES:
-        raise BinaryAudioFrameError("Binary audio frame metadata is too large.")
-
-    meta_start = HEADER_SIZE
-    meta_end = meta_start + meta_len
-    if meta_end > len(data):
-        raise BinaryAudioFrameError("Binary audio frame metadata exceeds frame size.")
-
     try:
-        metadata_raw = data[meta_start:meta_end].decode("utf-8")
-        metadata = json.loads(metadata_raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise BinaryAudioFrameError(f"Invalid binary audio metadata: {exc}") from exc
+        frame = parse_binary_frame(data)
+    except BinaryFrameError as exc:
+        raise BinaryAudioFrameError(str(exc)) from exc
+    if frame.frame_type != FRAME_TYPE_AUDIO_CHUNK:
+        raise BinaryAudioFrameError(f"Unsupported binary audio frame type: {frame.frame_type}")
+    if frame.flags != 0:
+        raise BinaryAudioFrameError(f"Unsupported binary audio frame flags: {frame.flags}")
 
-    if not isinstance(metadata, dict):
-        raise BinaryAudioFrameError("Binary audio metadata must be an object.")
-
-    payload = data[meta_end:]
+    metadata = frame.metadata
+    payload = frame.payload
     if not payload:
         raise BinaryAudioFrameError("Binary audio payload is empty.")
 

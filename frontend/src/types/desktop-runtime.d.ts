@@ -32,7 +32,7 @@ export interface Ag99DesktopApi {
   startWindowDrag: (screenX: number, screenY: number) => void;
   endWindowDrag: () => void;
   captureDesktopScreenshot: (purpose?: "foreground" | "observation") => Promise<{
-    data: string;
+    data: Uint8Array;
     mime_type: "image/jpeg";
     source: "screen";
     captured_at: string;

@@ -637,7 +637,7 @@ function setupIpc(): void {
     const sources = await desktopCapturer.getSources({
       types: ["screen"],
       // Keep the live prompt image useful for visual understanding while
-      // avoiding a 200KB+ base64 payload on every Persona request.
+      // keeping the screenshot payload bounded for Persona requests.
       thumbnailSize: purpose === "observation"
         ? { width: 768, height: 432 }
         : { width: 1024, height: 576 },
@@ -667,11 +667,11 @@ function setupIpc(): void {
         + `getSourcesMs=${sourceCaptureMs.toFixed(1)} `
         + `jpegEncodeMs=${(performance.now() - encodeStartedAt).toFixed(1)} `
         + `bytes=${jpegBuffer.byteLength} `
-        + `elapsedBeforeBase64Ms=${(performance.now() - captureStartedAt).toFixed(1)}`,
+        + `elapsedBeforeReturnMs=${(performance.now() - captureStartedAt).toFixed(1)}`,
       );
     }
     return {
-      data: `data:image/jpeg;base64,${jpegBuffer.toString("base64")}`,
+      data: new Uint8Array(jpegBuffer),
       mime_type: "image/jpeg",
       source: "screen",
       captured_at: new Date().toISOString(),

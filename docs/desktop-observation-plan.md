@@ -14,7 +14,7 @@ AG99 的 Prompt Memory Collector 也使用同一 Hub 发布本轮记忆快照；
 
 ## 当前链路
 AG99live DesktopCaptureRuntime → Core SnapshotHub/FrameStore → `astrbot_plugin_ag99_desktop_awareness` 订阅或读取帧并建立基准 → 分块 SSIM/颜色差比较 → 达到用户阈值 → 插件提交 desktop_changed → 现有收件箱/忙碌检查/安静时段/策略决策 → Persona/语音/动作。
-请求与结果以 request_id 关联，不创建聊天 Turn。图片仅在 AG99live、Core 和桌面感知插件的受控短期链路中保留，不落盘、不进入普通历史；是否交给视觉 Provider 由 Personal Policy 和当前 Provider 能力决定。协议仍为 ag99live.desktop_observation.v1；桌面端只负责采集和回传。
+请求与结果以 request_id 关联，不创建聊天 Turn。截图通过 AG99 二进制帧协议的类型 3 以最多 32 KiB 的 JPEG 分块回传，图片仅在 AG99live、Core 和桌面感知插件的受控短期链路中以原始字节保留，不进入普通历史；需要作为对话输入时才由 Adapter 写入临时 JPEG 文件。是否交给视觉 Provider 由 Personal Policy 和当前 Provider 能力决定。Electron 能力声明使用 ag99live.desktop_observation.v2；桌面端只负责采集和回传。
 
 ## 纯数学判断
 - 将每帧缩放为192×108 RGB，划分为144个12×12区域。

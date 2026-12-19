@@ -1,7 +1,7 @@
 import { desktopHostPort } from "../../desktop-bridge/desktopHostPort.js";
 
 export interface DesktopCaptureImagePayload {
-  data: string;
+  data: Uint8Array;
   mime_type: "image/jpeg";
   source: "screen";
   captured_at: string;
@@ -48,7 +48,7 @@ export async function captureRealtimeDesktopScreenshot(
           console.info(
             `[DesktopCapture] purpose=observation result=${result ? "ok" : "empty"} `
             + `ipcRoundTripMs=${(performance.now() - captureStartedAt).toFixed(1)} `
-            + `payloadChars=${result?.data.length ?? 0}`,
+            + `payloadBytes=${result?.data.byteLength ?? 0}`,
           );
         }
         if (!result) console.warn("[DesktopCapture] Desktop capture returned no image");
