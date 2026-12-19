@@ -95,6 +95,10 @@ NeuroBrain 状态只是动作选择的辅助信号，不是动作命令；动作
 
 `passive_behavior.enabled` 默认关闭。开启后，OLV 桌宠 Adapter 自己维护一个异步后台任务；只有桌面端在线、没有活动 Turn 或正在采集/转写的语音输入、请求间隔和冷却条件都满足时，才读取 NeuroBrain 只读 API 的当前快照并调用所选 AstrBot Provider。每次后台决策（包括 Provider 返回 `none`）都会进入冷却，避免在没有动作时持续轮询。读取无需状态键或人格 ID。该链路不读取或写入聊天历史，不等待 Persona，也不参与普通回复、TTS 或用户消息处理。
 
+昼夜分界、显著天气变化和专注休息到期可分别通过 `day_night.proactive_enabled`、`weather.proactive_enabled` 和 `focus_companion.proactive_enabled` 提交到 AG99 Personal Runtime。各开关默认关闭，且对应功能本身也必须启用。Adapter 只发送白名单内的结构化事实；Core Personal Policy 将事实与目标会话上下文一起评估，可保持安静，也可生成表达意图交给现有 Persona 回复链路。启用这些开关可能产生策略模型请求，但 Adapter 不直接调用回复模型。高频输入活动仍只更新 Adapter 状态池；桌面变化和返回电脑继续由 `astrbot_plugin_ag99_desktop_awareness` 提交。
+
+要接收这些事实，目标会话需加入 AstrBot `platform_settings.personal_runtime_observation_targets`，并启用对应配置档的 Personal Policy。真实用户输入会撤销尚未完成的低优先级事实；已经开始的输出由现有 Turn 生命周期管理。
+
 后台 Provider 使用 AstrBot 的 `text_chat_stream()`。每次只输出 `none` 或白名单中的动作配方 ID。有效配方通过 `output.ambient_recipe` 发送，`turn_id=null`，payload 仅包含 `recipe_id` 和过期时间 `expires_at_epoch_ms`，不创建、占用或结束任何对话 Turn，也不发合成完成信号。
 
 桌面端校验配方并按段身份去重，再由 TypeScript 素材组合器读取本地动作曲线、生成动作意图并编译参数计划。无 `turn_id` 的环境配方检查过期时间并通过 `AmbientActionDirector` 准入；带 `turn_id` 的回复段配方按 `turn_id` 和 `message_id` 关联到输出段，由段播放生命周期决定启动和释放，不受等待播放队列时的环境配方过期时间影响。两条路径都由参数混合器执行，Provider 不生成 `motion_steps` 或 Live2D 参数。过期、断线、前台忙碌或组合失败时不进入正式对话动作播放队列。

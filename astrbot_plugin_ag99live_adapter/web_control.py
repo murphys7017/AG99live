@@ -652,13 +652,20 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
     ConfigSection(
         key="focus_companion",
         label="工作与休息",
-        description="根据桌面端聚合的输入活动累计专注时间；不采集按键内容，也不请求大模型。",
+        description="根据桌面端聚合的输入活动累计专注时间；不采集按键内容。",
         fields=(
             ConfigField(
                 key="enabled",
                 kind="bool",
                 label="启用专注与休息计时",
                 description="启用后复用桌面 Presence 采样；无需同时启用独立 Presence 采集。",
+                default=False,
+            ),
+            ConfigField(
+                key="proactive_enabled",
+                kind="bool",
+                label="允许主动休息提醒",
+                description="到达休息时向 AG99 Personal Runtime 提交系统事实；是否表达由主动策略决定，可能调用策略模型。",
                 default=False,
             ),
             ConfigField(
@@ -696,13 +703,20 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
     ConfigSection(
         key="day_night",
         label="昼夜环境",
-        description="按指定时区生成白天和夜晚状态及分界事件，不调用大模型。",
+        description="按指定时区生成白天和夜晚状态及分界事件。",
         fields=(
             ConfigField(
                 key="enabled",
                 kind="bool",
                 label="启用昼夜状态",
                 description="启用后，Adapter 会维护当前昼夜状态并在分界时发布事件。",
+                default=False,
+            ),
+            ConfigField(
+                key="proactive_enabled",
+                kind="bool",
+                label="允许昼夜主动互动",
+                description="将昼夜分界提交给 AG99 Personal Runtime；是否表达由主动策略决定，可能调用策略模型。",
                 default=False,
             ),
             ConfigField(
@@ -738,13 +752,20 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
     ConfigSection(
         key="weather",
         label="天气环境",
-        description="通过和风天气专属 API Host 获取当前位置天气；密钥不由控制页接口回显，按 AstrBot 插件配置管理。",
+        description="通过和风天气专属 API Host 获取当前位置天气；密钥不由控制页接口回显。",
         fields=(
             ConfigField(
                 key="enabled",
                 kind="bool",
                 label="启用天气状态",
                 description="启用后按配置间隔低频刷新天气，并发布显著变化事件。",
+                default=False,
+            ),
+            ConfigField(
+                key="proactive_enabled",
+                kind="bool",
+                label="允许天气主动互动",
+                description="将显著天气变化提交给 AG99 Personal Runtime；是否表达由主动策略决定，可能调用策略模型。",
                 default=False,
             ),
             ConfigField(

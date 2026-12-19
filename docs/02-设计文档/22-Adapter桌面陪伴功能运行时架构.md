@@ -1,6 +1,6 @@
 # Adapter 桌面陪伴功能运行时架构
 
-> 状态：阶段 A、B 已提交；阶段 C 昼夜与天气状态切片已进入源码，真实运行验收待用户执行。
+> 状态：阶段 A、B 已提交；阶段 C 昼夜、天气与休息提醒已接入可选的 Core Observation 桥接，真实运行验收待用户执行。
 > 更新日期：2026-12-19
 > 范围：`astrbot_plugin_ag99live_adapter`、AG99live Web 控制页及 Adapter 与 AstrBot Core 的现有接口。
 
@@ -184,7 +184,7 @@ Feature 不调用 `Context.send_message()` 假装策略已经批准，不把回�
 - Web 控制页仅在陪伴功能页面打开期间每 5 秒刷新状态，不增加 Electron 轮询器或 LLM 请求。
 - 专注时长、休息时长和输入空闲阈值由 Adapter 插件配置 schema 提供。
 
-当前切片只在控制台显示工作与休息状态，不自动说话、不伪造对话 Turn，也不新建动作协议。Core Observation 或桌面本地动作反馈需要各自明确的消费者与准入策略后再接入。
+工作与休息状态仍由控制台管理。启用 `focus_companion.proactive_enabled` 后，休息到期会作为短期结构化事实提交给 Core；Personal Policy 决定是否表达。Adapter 不生成回复台词、不伪造对话 Turn，也不新建动作协议。
 
 待真实运行验收：系统输入空闲暂停与恢复、专注 deadline、休息自动结束、锁屏/断连与配置开关、旧版桌面端无可选活动字段时的等待状态。完整测试套件未运行。
 
@@ -204,11 +204,11 @@ Feature 不调用 `Context.send_message()` 假装策略已经批准，不把回�
 - API Host 限制在 `qweatherapi.com` 域名下，坐标限制为合法经纬度且最多两位小数。
 - 刷新间隔为 10 至 30 分钟，默认 20 分钟；请求超时 10 秒，网络/服务端错误使用带抖动的指数退避，HTTP 429 尊重 `Retry-After` 并暂缓请求，其他 HTTP 4xx 暂停自动请求直到配置变化。手动刷新至少间隔 60 秒。
 - Feature State Pool 保存最近有效快照，最长保留 30 分钟；超过所设刷新间隔显示为过期，短暂请求失败时继续展示仍在 TTL 内的旧数据。
-- 只在天气现象、降水类型或温度显著变化时发布事件，不直接请求大模型，也不驱动 Live2D。
+- 只在天气现象、降水类型或温度显著变化时发布事件；数据刷新本身不请求模型，也不驱动 Live2D。
 - API Key 和 JWT 私钥通过 Web 设置页只写入，不回显；空输入保留已保存的值。JWT 私钥使用多行密码样式输入。凭据仍按 AstrBot 插件配置文件保存，不代表静态加密存储。
 - Web 状态单独显示并链接 QWeather，以及 API 响应提供的全部 attribution；数据字段缺失或为空时不以默认值冒充天气信息。
 
-当前仅提供 Adapter 状态、缓存与变化事件，不直接请求大模型，也不改变 Live2D 表现。系统媒体会话仍待接入；天气配置、请求与归属标注尚待 AstrBot 和 Web 控制页现场验收。
+`weather.proactive_enabled` 与 `day_night.proactive_enabled` 默认关闭。开启后，白名单内的显著变化事实提交给 AG99 Personal Runtime；是否开口由 Personal Policy 决定。状态刷新不直接调用回复模型，也不改变 Live2D 表现。系统媒体会话仍待接入；天气配置、请求、Observation 准入与实际回复尚待 AstrBot 和 Web 控制页现场验收。
 
 ### 阶段 D：桌面互动和外部集成
 

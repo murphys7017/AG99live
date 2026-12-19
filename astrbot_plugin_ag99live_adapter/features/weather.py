@@ -40,7 +40,7 @@ _COORDINATE = re.compile(r"^-?(?:\d{1,3})(?:\.\d{1,2})?$")
 WEATHER_FEATURE = FeatureDescriptor(
     id=_FEATURE_ID,
     label="天气环境",
-    description="低频更新当前位置天气，保留最近有效快照并报告明显变化。",
+    description="低频更新天气并报告显著变化；事实可提交给 AG99 主动策略。",
     config_section="weather",
     commands=(
         FeatureCommandDescriptor(

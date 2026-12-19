@@ -17,15 +17,15 @@ from .signals import (
     DESKTOP_INPUT_ACTIVITY_STATE,
 )
 
-
 _FOCUS_FEATURE_ID = "focus_break"
+_FOCUS_BREAK_DUE_EVENT = "focus_break.due"
 _DEFAULT_FOCUS_MINUTES = 50
 _DEFAULT_BREAK_MINUTES = 10
 
 FOCUS_BREAK_FEATURE = FeatureDescriptor(
     id=_FOCUS_FEATURE_ID,
     label="工作与休息",
-    description="按桌面输入活动累计专注时长，在 Web 控制台管理休息周期。",
+    description="按桌面输入活动累计专注时长；到期事实可交由 AG99 主动策略判断。",
     config_section="focus_companion",
     commands=(
         FeatureCommandDescriptor(id="start", label="开始专注"),
@@ -58,6 +58,7 @@ class FocusBreakRuntime:
         self._activity: str | None = None
         self._activity_observed_at: float | None = None
         self._phase = "idle"
+        self._reported_phase = "idle"
         self._focused_seconds = 0.0
         self._focus_anchor: float | None = None
         self._break_deadline: float | None = None
@@ -68,6 +69,7 @@ class FocusBreakRuntime:
         self._context = context
         self._stopping = False
         self._activity, _, self._activity_observed_at = self._read_activity()
+        self._reported_phase = self._phase
         self._unsubscribe = context.subscribe_event(
             DESKTOP_INPUT_ACTIVITY_EVENT,
             self._on_activity_changed,
@@ -84,6 +86,7 @@ class FocusBreakRuntime:
             self._unsubscribe()
             self._unsubscribe = None
         self._reset_session()
+        self._reported_phase = self._phase
         self._context = None
         self._task = None
 
@@ -262,6 +265,7 @@ class FocusBreakRuntime:
         while not self._stopping:
             self._changed.clear()
             self._reconcile()
+            await self._publish_phase_change()
             try:
                 await asyncio.wait_for(
                     self._changed.wait(),
@@ -269,6 +273,28 @@ class FocusBreakRuntime:
                 )
             except TimeoutError:
                 pass
+
+    async def _publish_phase_change(self) -> None:
+        phase = self._phase
+        if phase == self._reported_phase:
+            return
+        self._reported_phase = phase
+        if phase != "break_due":
+            return
+        context = self._context
+        settings = self._settings()
+        if context is None or not bool(settings.get("enabled", False)):
+            return
+        await context.publish_event(
+            _FOCUS_BREAK_DUE_EVENT,
+            {
+                "phase": phase,
+                "focus_minutes": self._focus_minutes(settings),
+                "break_minutes": self._break_minutes(settings),
+            },
+            ttl_seconds=15 * 60,
+            coalesce_key="break_due",
+        )
 
     def _reconcile(self) -> None:
         activity, idle_seconds, observed_at = self._read_activity()

@@ -13,7 +13,6 @@ from .contracts import (
     FeatureStatus,
 )
 
-
 _FEATURE_ID = "day_night"
 _STATE_KEY = "environment.day_night"
 _EVENT_KIND = "environment.day_night.changed"
@@ -23,7 +22,7 @@ _STATE_TTL_SECONDS = _CONFIG_CHECK_SECONDS * 2
 DAY_NIGHT_FEATURE = FeatureDescriptor(
     id=_FEATURE_ID,
     label="昼夜环境",
-    description="按配置时区发布白天与夜晚状态及分界事件，不请求大模型。",
+    description="按配置时区维护昼夜状态；分界事实可提交给 AG99 主动策略。",
     config_section="day_night",
     commands=(),
 )

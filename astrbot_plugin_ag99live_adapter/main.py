@@ -122,16 +122,18 @@ def _optional_decorating_result_hook():
 class MyPlugin(Star):
     def __init__(self, context: Context, config: dict | None = None):
         super().__init__(context)
+        from .adapters.astrbot.paths import get_astrbot_config_dir
+        from .features.observation_bridge import register_feature_runtime_sensor
         from .runtime.plugin_runtime import (
             prune_retired_plugin_config_fields,
             set_plugin_config,
             set_plugin_context,
         )
-        from .adapters.astrbot.paths import get_astrbot_config_dir
 
         self.context = context
         self.config = config if config is not None else {}
         self._independent_motion_tasks: set[asyncio.Task] = set()
+        self._feature_runtime_sensor = register_feature_runtime_sensor(context)
 
         _configure_noisy_loggers()
         removed_config_fields = prune_retired_plugin_config_fields(self.config)
@@ -1448,6 +1450,8 @@ class MyPlugin(Star):
                 return
 
     async def terminate(self) -> None:
+        from .features.observation_bridge import clear_feature_runtime_sensor
+
         capture = getattr(self, "_desktop_capture", None)
         if capture is not None:
             await capture.stop()
@@ -1460,6 +1464,9 @@ class MyPlugin(Star):
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        clear_feature_runtime_sensor(
+            getattr(self, "_feature_runtime_sensor", None)
+        )
 
 
 def _configure_noisy_loggers() -> None:
