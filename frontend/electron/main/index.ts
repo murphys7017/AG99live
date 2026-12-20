@@ -636,11 +636,9 @@ function setupIpc(): void {
     const sourceCaptureStartedAt = performance.now();
     const sources = await desktopCapturer.getSources({
       types: ["screen"],
-      // Keep the live prompt image useful for visual understanding while
-      // keeping the screenshot payload bounded for Persona requests.
-      thumbnailSize: purpose === "observation"
-        ? { width: 768, height: 432 }
-        : { width: 1024, height: 576 },
+      // This IPC path is retained as a compatibility fallback. The normal
+      // observation path uses the long-lived display stream below.
+      thumbnailSize: { width: 1024, height: 576 },
       fetchWindowIcons: false,
     });
     const sourceCaptureMs = performance.now() - sourceCaptureStartedAt;
@@ -696,6 +694,35 @@ function setupMediaPermissions(): void {
 
     callback(isAudioOnlyMediaRequest(details));
   });
+}
+
+/**
+ * Select a screen once for a renderer-owned display stream. Reusing that
+ * stream keeps repeated observation requests out of the main-process JPEG
+ * encoding path, which otherwise can stall native window input handling.
+ */
+function setupDesktopDisplayMediaCapture(): void {
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+    void desktopCapturer.getSources({
+      types: ["screen"],
+      thumbnailSize: { width: 1, height: 1 },
+      fetchWindowIcons: false,
+    }).then((sources) => {
+      const primaryDisplayId = String(screen.getPrimaryDisplay().id);
+      const source = sources.find((candidate) => candidate.display_id === primaryDisplayId)
+        ?? sources[0]
+        ?? null;
+      if (!source) {
+        console.warn("[DesktopCapture] No screen source available for display media.");
+        callback({});
+        return;
+      }
+      callback({ video: source });
+    }).catch((error: unknown) => {
+      console.warn("[DesktopCapture] Failed to select display media source.", error);
+      callback({});
+    });
+  }, { useSystemPicker: false });
 }
 
 function getRequestedMediaTypes(details: unknown): string[] {
@@ -812,6 +839,7 @@ app.whenReady().then(async () => {
 
   const attachRecoveryHook = setupTransparentWindowRecovery();
   setupMediaPermissions();
+  setupDesktopDisplayMediaCapture();
   app.on("browser-window-created", (_, window) => {
     watchWindowShortcuts(window);
     attachRecoveryHook(window);
