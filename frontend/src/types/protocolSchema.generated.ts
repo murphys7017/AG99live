@@ -7,6 +7,7 @@ export const SCHEMA_MODEL_INFO_V4 = "live2d_scan.v4" as const;
 export const SCHEMA_MOTION_INTENT_V4 = "engine.motion_intent.v4" as const;
 export const SCHEMA_MOTION_TUNING_SAMPLE_V2 = "ag99.motion_tuning_sample.v2" as const;
 export const SCHEMA_OUTPUT_SEGMENT_V6 = "output.segment.v6" as const;
+export const SCHEMA_AUDIO_FEATURES_V1 = "ag99.audio_features.v1" as const;
 export const SCHEMA_PARAMETER_ACTION_LIBRARY_V2 = "parameter_action_library.v2" as const;
 export const SCHEMA_PARAMETER_PLAN_V3 = "engine.parameter_plan.v3" as const;
 export const SCHEMA_PERFORMANCE_CURVE_HINT_V1 = "ag99.performance_curve_hint.v1" as const;
@@ -22,6 +23,7 @@ export const PROTOCOL_SCHEMAS = {
   motion_intent: SCHEMA_MOTION_INTENT_V4,
   motion_tuning_sample: SCHEMA_MOTION_TUNING_SAMPLE_V2,
   output_segment: SCHEMA_OUTPUT_SEGMENT_V6,
+  audio_features: SCHEMA_AUDIO_FEATURES_V1,
   parameter_action_library: SCHEMA_PARAMETER_ACTION_LIBRARY_V2,
   parameter_plan: SCHEMA_PARAMETER_PLAN_V3,
   performance_curve_hint: SCHEMA_PERFORMANCE_CURVE_HINT_V1,

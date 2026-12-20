@@ -1,5 +1,6 @@
 import type {
   OutputTranscriptionPayload,
+  OutputAudioFeaturesPayload,
   ProtocolEnvelope,
 } from "../../types/protocol.js";
 import type {
@@ -26,7 +27,13 @@ export interface InboundOutputDispatchDeps {
       turnId: string | null,
       messageId: string,
       material: OutputSegmentMaterial,
+      sequence: number,
     ) => OutputSegmentCommitResult;
+    appendAudioFeatures: (
+      turnId: string,
+      messageId: string,
+      payload: OutputAudioFeaturesPayload,
+    ) => void;
   };
   pushHistory: (role: string, text: string) => void;
   rewriteHttpUrl: (rawUrl: string | null) => string;
@@ -39,7 +46,9 @@ export interface InboundOutputDispatchDeps {
 
 type InboundOutputEvent = Extract<
   InboundAdapterEvent,
-  { kind: "output_segment" } | { kind: "output_transcription" }
+  | { kind: "output_segment" }
+  | { kind: "output_audio_features" }
+  | { kind: "output_transcription" }
 >;
 
 export async function dispatchInboundOutputEvent(
@@ -48,6 +57,14 @@ export async function dispatchInboundOutputEvent(
 ): Promise<void> {
   if (event.kind === "output_transcription") {
     applyOutputTranscription(deps, event.envelope);
+    return;
+  }
+  if (event.kind === "output_audio_features") {
+    deps.sessionStore.appendAudioFeatures(
+      event.turnId,
+      event.messageId,
+      event.payload,
+    );
     return;
   }
   applyOutputSegment(deps, event);
@@ -132,6 +149,7 @@ function applyOutputSegment(
     event.turnId,
     event.messageId,
     material,
+    payload.sequence,
   );
   if (commitResult.status === "rejected") {
     console.error("[InboundOutputDispatcher] output segment commit rejected.", {

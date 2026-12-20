@@ -41,7 +41,10 @@ import {
 } from "../types/motionLab.js";
 import type { SemanticAxisProfile } from "../types/semantic-axis-profile";
 import type { CompiledSemanticMotion } from "../types/compiledSemanticMotion";
-import type { SemanticParameterPlan } from "../types/protocol";
+import type {
+  SemanticMotionIntent,
+  SemanticParameterPlan,
+} from "../types/protocol";
 import {
   normalizeMotionTuningSamplesStatePayload,
   serializeMotionTuningSample,
@@ -793,10 +796,8 @@ async function deleteSample(sampleId: string): Promise<void> {
   }
 }
 
-function previewCompiledMotion(semanticMotion: CompiledSemanticMotion): void {
-  void previewMotion({
-    compiled_semantic_motion: { ...semanticMotion },
-  });
+function previewSemanticMotionIntent(intent: SemanticMotionIntent): void {
+  void previewMotion({ motion: { ...intent } });
 }
 
 async function previewMotion(preview: MotionLabPreview): Promise<void> {
@@ -1081,7 +1082,7 @@ onMounted(() => void loadOverview());
           :motion-tuning-samples-status="motionTuningStatus"
           :effective-examples="motionTuningStatus.effectiveExamples"
           @request-motion-tuning-samples-sync="void loadSamples()"
-          @preview-compiled-semantic-motion="previewCompiledMotion"
+          @preview-semantic-motion-intent="previewSemanticMotionIntent"
           @preview-recorded-parameter-plan="previewRecorded"
           @save-motion-tuning-sample="saveSample"
           @delete-motion-tuning-sample="deleteSample"

@@ -69,12 +69,24 @@ export interface InteractionGazeInput {
 }
 
 export interface ExternalAudioSignalSourceOptions {
+  getSignalFrame?: () => ExternalAudioSignalFrame | null;
   getRemainingMs?: () => number | null;
   onSpeechPosture?: () => void;
   lipSyncEnabled?: boolean;
   postureBindings?: InteractionParameterBinding[];
   onFailed?: (reason: string) => void;
   onLipSyncUnavailable?: (reason: string) => void;
+}
+
+export interface ExternalAudioSignalFrame {
+  voiced: boolean;
+  lipSyncIntensity: number;
+  mouthRound: number;
+  mouthWide: number;
+  speechHeadGain: number;
+  speechBodyGain: number;
+  posturePhase: number;
+  postureStrength: number;
 }
 
 export interface MotionResourceLifecycleCallbacks {
@@ -129,16 +141,6 @@ declare global {
       beginExternalAudioSignalSource?: (
         sourceId: string,
         options?: ExternalAudioSignalSourceOptions,
-      ) => void;
-      writeExternalAudioSignalSource?: (
-        sourceId: string,
-        values: {
-          lipSyncIntensity?: number;
-          mouthRound?: number;
-          mouthWide?: number;
-          speechEnergyValue?: number;
-          speechEmphasisValue?: number;
-        },
       ) => void;
       endExternalAudioSignalSource?: (sourceId: string) => void;
       hasConfiguredLipSyncParameters?: () => boolean;

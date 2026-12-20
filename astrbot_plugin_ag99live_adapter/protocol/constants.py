@@ -16,6 +16,7 @@ TYPE_INPUT_AUDIO_STREAM_END = "input.audio_stream_end"
 TYPE_OUTPUT_SEGMENT = "output.segment"
 TYPE_OUTPUT_TRANSCRIPTION = "output.transcription"
 TYPE_OUTPUT_EXECUTION = "output.execution"
+TYPE_OUTPUT_AUDIO_FEATURES = "output.audio_features"
 TYPE_OUTPUT_AMBIENT_RECIPE = "output.ambient_recipe"
 
 TYPE_CONTROL_TURN_STARTED = "control.turn_started"
@@ -77,6 +78,7 @@ OUTPUT_TYPES = {
     TYPE_OUTPUT_SEGMENT,
     TYPE_OUTPUT_TRANSCRIPTION,
     TYPE_OUTPUT_EXECUTION,
+    TYPE_OUTPUT_AUDIO_FEATURES,
     "output.text_stream_start",
     "output.text_stream_delta",
     "output.text_stream_end",

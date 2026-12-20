@@ -44,6 +44,8 @@ import {
 } from "./session.js";
 import { getActivePlaybackSegment } from "./selectors.js";
 import { cancelIncrementalProduction, createIncrementalSegmentWriter } from "./incrementalSegments.js";
+import { createAudioFeatureTrackStore } from "./audioFeatureTrack.js";
+import type { OutputAudioFeaturesPayload } from "../types/protocol.js";
 
 // ── Store state ────────────────────────────────────────────────────
 
@@ -70,6 +72,7 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
     sessions: new Map(),
     activeSessionId: null,
   });
+  const audioFeatureTracks = createAudioFeatureTrackStore();
 
   // ── helpers ─────────────────────────────────────────────────────
 
@@ -295,6 +298,7 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
     turnId: string | null,
     messageId: string,
     material: OutputSegmentMaterial,
+    sequence: number,
   ): OutputSegmentCommitResult {
     const session = requireSession(turnId);
     const segmentId = normalizeRequiredMessageId(messageId);
@@ -330,6 +334,12 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
       }
       segment.rejected = true;
       segment.rejectionReason = rejectionReason;
+      audioFeatureTracks.registerSegment(
+        turnId ?? "",
+        segmentId,
+        sequence,
+        false,
+      );
       session.segments.set(segmentId, segment);
       session.segmentOrder.push(segmentId);
       if (session.phase === "collecting") {
@@ -369,6 +379,12 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
         ? material.audio.reason
         : "output_segment_audio_absent";
     }
+    audioFeatureTracks.registerSegment(
+      turnId ?? "",
+      segmentId,
+      sequence,
+      material.audio.state === "present",
+    );
 
     if (material.motion.state === "present") {
       segment.motion.payload = material.motion.payload;
@@ -409,6 +425,62 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
       speechCueCount: material.speech.state === "present" ? material.speech.cues.length : 0,
     });
     return { status: "committed" };
+  }
+
+  function appendAudioFeatures(
+    turnId: string,
+    messageId: string,
+    payload: OutputAudioFeaturesPayload,
+  ): void {
+    const session = requireSession(turnId);
+    if (
+      session.backend.turnFinished
+      || session.interrupted
+      || isTerminalPhase(session.phase)
+    ) {
+      return;
+    }
+    const segment = session.segments.get(messageId);
+    if (
+      segment
+      && (
+        segment.rejected
+        || (!segment.incremental && !segment.audio.url)
+        || segment.audio.terminal !== "idle"
+      )
+    ) {
+      return;
+    }
+    if (!audioFeatureTracks.append(turnId, messageId, payload)) {
+      console.warn("[TurnPlaybackSessionStore] audio feature batch rejected.", {
+        turnId,
+        messageId,
+        sequence: payload.sequence,
+        streamId: payload.stream_id,
+        featureSeq: payload.feature_seq,
+      });
+    }
+  }
+
+  function getAudioFeatures(
+    turnId: string | null,
+    messageId: string,
+    elapsedMs: number,
+  ) {
+    if (!turnId) return null;
+    return audioFeatureTracks.sample(turnId, messageId, elapsedMs);
+  }
+
+  async function waitForInitialAudioFeatures(
+    turnId: string,
+    messageId: string,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    return (await audioFeatureTracks.waitForInitial(
+      turnId,
+      messageId,
+      timeoutMs,
+    )) === "ready";
   }
 
   // ── text ────────────────────────────────────────────────────────
@@ -539,6 +611,7 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
     segment.audio.terminal = terminal;
     segment.audio.terminalAtMs = performance.now();
     segment.audio.reason = reason || segment.audio.reason;
+    if (turnId) audioFeatureTracks.clearSegment(turnId, messageId);
   }
 
   function markAudioReleased(
@@ -761,6 +834,7 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
     }
     markPhaseInternal(session, "failed");
     session.interrupted = true;
+    if (turnId) audioFeatureTracks.clearTurn(turnId);
     cancelIncrementalProduction(session, "interrupted");
     session.backend.reason = session.backend.reason || "interrupted";
     log("session interrupted", {
@@ -782,6 +856,7 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
       return false;
     }
     markPhaseInternal(session, "failed");
+    if (turnId) audioFeatureTracks.clearTurn(turnId);
     session.backend.reason = reason || session.backend.reason;
     cancelIncrementalProduction(session, reason || "session_failed");
     return true;
@@ -848,6 +923,8 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
     }
 
     for (const id of toDelete) {
+      const session = state.sessions.get(id);
+      if (session?.turnId) audioFeatureTracks.clearTurn(session.turnId);
       state.sessions.delete(id);
     }
 
@@ -864,9 +941,24 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
     normalizeMotionPayload: options?.normalizeMotionPayload ?? ((payload) =>
       ({ ok: false, reason: "motion_payload_normalizer_unavailable" })),
   });
+  function startIncrementalStream(
+    resource: import("./incrementalSegments.js").IncrementalResource,
+    id: import("./incrementalSegments.js").IncrementalIdentity,
+  ): void {
+    incrementalWriter.startIncrementalStream(resource, id);
+    if (resource === "audio") {
+      audioFeatureTracks.registerSegment(
+        id.turnId,
+        id.messageId,
+        id.segmentIndex,
+        true,
+      );
+    }
+  }
 
   return {
     ...incrementalWriter,
+    startIncrementalStream,
     state: readonly(state),
     ensureSession,
     requireSession,
@@ -881,6 +973,9 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
     getActiveSession,
     setActiveSession,
     commitOutputSegment,
+    appendAudioFeatures,
+    getAudioFeatures,
+    waitForInitialAudioFeatures,
     resolveDeferredMotion,
     markTextDelivered,
     markTextFailed,

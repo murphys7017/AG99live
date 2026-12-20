@@ -13,8 +13,6 @@ const SPEECH_OUTPUT_KEEPALIVE_FREQUENCY_HZ = 20;
 
 export interface SpeechOutputSession {
   readonly context: AudioContext;
-  readonly analyser: AnalyserNode;
-  readonly sampleRate: number;
   prepare(): Promise<void>;
   start(atTimeSeconds?: number): void;
   dispose(): void;
@@ -23,7 +21,11 @@ export interface SpeechOutputSession {
 export interface SpeechOutputRuntime {
   prepare(turnId?: string): Promise<void>;
   attach(audio: HTMLAudioElement, turnId: string | null): SpeechOutputSession;
-  attachPcm(identity: { turnId: string; messageId: string }, notBefore?: number): PcmOutputSession;
+  attachPcm(
+    identity: { turnId: string; messageId: string },
+    notBefore?: number,
+    waitForInitialFeatures?: () => Promise<void>,
+  ): PcmOutputSession;
   dispose(): Promise<void>;
 }
 
@@ -259,23 +261,17 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
   function attachSource(context: AudioContext, source: AudioNode, replace = true, turnId?: string): SpeechOutputSession {
     if (replace) activeSession?.dispose();
 
-    const analyser = context.createAnalyser();
-    analyser.fftSize = 1024;
-    analyser.smoothingTimeConstant = 0.28;
     const outputGain = context.createGain();
     // Media can consume samples before its JS "playing" event arrives.
     // Keep it audible from attachment; PCM supplies a scheduled start below.
     outputGain.gain.value = 1;
     source.connect(outputGain);
-    outputGain.connect(analyser);
-    analyser.connect(ensureSpeechBus(context));
+    outputGain.connect(ensureSpeechBus(context));
 
     let sessionDisposed = false;
     let outputStarted = false;
     const session: SpeechOutputSession = {
       context,
-      analyser,
-      sampleRate: context.sampleRate,
       prepare: () => prepare(turnId),
       start(atTimeSeconds) {
         if (sessionDisposed || outputStarted) {
@@ -310,11 +306,6 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
           // Browser audio graph teardown can race with element disposal.
         }
         try {
-          analyser.disconnect();
-        } catch (_error) {
-          // Browser audio graph teardown can race with element disposal.
-        }
-        try {
           outputGain.disconnect();
         } catch (_error) {
           // Browser audio graph teardown can race with element disposal.
@@ -334,11 +325,18 @@ export function createSpeechOutputRuntime(): SpeechOutputRuntime {
       const context = requireAudioContext();
       return attachSource(context, context.createMediaElementSource(audio), true, turnId ?? undefined);
     },
-    attachPcm(identity, notBefore) {
+    attachPcm(identity, notBefore, waitForInitialFeatures) {
       const context = requireAudioContext();
       const input = context.createGain();
       const output = attachSource(context, input, false, identity.turnId);
-      const session = createPcmOutputSession(context, input, output, identity, notBefore);
+      const session = createPcmOutputSession(
+        context,
+        input,
+        output,
+        identity,
+        notBefore,
+        waitForInitialFeatures,
+      );
       const dispose = session.dispose.bind(session);
       session.dispose = () => { pcmSessions.delete(session); dispose(); };
       pcmSessions.add(session);

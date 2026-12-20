@@ -1,10 +1,7 @@
 import type { AudioPlaybackClock } from "./contracts.js";
 import { loadSpeechVolume, SPEECH_VOLUME_KEY } from "../app/petPreferences.js";
 import { onOutputPresented, presentedOutputTime } from "./outputPresentationClock.js";
-import type {
-  SpeechOutputRuntime,
-  SpeechOutputSession,
-} from "./speechOutputRuntime.js";
+import type { SpeechOutputRuntime } from "./speechOutputRuntime.js";
 
 export interface AudioPlaybackStartedEvent {
   startedAtMs: number;
@@ -22,9 +19,7 @@ export interface RuntimeAudioPlaybackClock {
 export interface PlaybackTimelineAudioSourceContext {
   audioUrl: string | null;
   clock: AudioPlaybackClock;
-  getAudioCurrentTimeSeconds: () => number;
   isCurrentAudio: () => boolean;
-  speechOutput: SpeechOutputSession | null;
 }
 
 export interface PlaybackTimelineAudioElementContext extends PlaybackTimelineAudioSourceContext {
@@ -262,9 +257,7 @@ export function createBrowserAudioTimelineSink(options: {
         audioUrl,
         audio,
         clock,
-        getAudioCurrentTimeSeconds: () => (clock.getCurrentTimeMs() ?? 0) / 1000,
         isCurrentAudio: () => activeAudioElement === audio,
-        speechOutput,
       });
       if (activeAudioElement !== audio) {
         throw new DOMException("Audio playback stopped before load.", "AbortError");

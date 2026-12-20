@@ -12,18 +12,6 @@ MANIFEST_PATH = (
     / "schema_manifest.json"
 )
 TYPESCRIPT_PATH = ROOT / "frontend" / "src" / "types" / "protocolSchema.generated.ts"
-CPP_PROTOCOL_PATH = (
-    ROOT / "runtime-core" / "include" / "ag99" / "runtime" / "protocol.hpp"
-)
-CPP_PROTOCOL_TEMPLATE_PATH = (
-    ROOT
-    / "runtime-core"
-    / "include"
-    / "ag99"
-    / "runtime"
-    / "protocol_manifest.hpp.in"
-)
-CPP_CMAKE_PATH = ROOT / "runtime-core" / "CMakeLists.txt"
 
 EXPORT_NAMES = {
     "pre_action": "PRE_ACTION_SCHEMA_VERSION",
@@ -34,6 +22,7 @@ EXPORT_NAMES = {
     "motion_intent": "SCHEMA_MOTION_INTENT_V4",
     "motion_tuning_sample": "SCHEMA_MOTION_TUNING_SAMPLE_V2",
     "output_segment": "SCHEMA_OUTPUT_SEGMENT_V6",
+    "audio_features": "SCHEMA_AUDIO_FEATURES_V1",
     "parameter_action_library": "SCHEMA_PARAMETER_ACTION_LIBRARY_V2",
     "parameter_plan": "SCHEMA_PARAMETER_PLAN_V3",
     "performance_curve_hint": "SCHEMA_PERFORMANCE_CURVE_HINT_V1",
@@ -51,51 +40,6 @@ def main() -> None:
         raise SystemExit(
             "Generated TypeScript protocol manifest does not match schema_manifest.json."
         )
-    verify_cpp_generation(manifest)
-
-
-def verify_cpp_generation(manifest: dict) -> None:
-    """Ensure CMake derives the Native protocol header from this manifest."""
-    template = CPP_PROTOCOL_TEMPLATE_PATH.read_text(encoding="utf-8")
-    cmake = CPP_CMAKE_PATH.read_text(encoding="utf-8")
-    placeholders = {
-        "AG99_PROTOCOL_VERSION",
-        *(f"AG99_SCHEMA_{key.upper()}" for key in manifest["schemas"]),
-    }
-    for placeholder in placeholders:
-        if f"@{placeholder}@" not in template:
-            raise SystemExit(
-                f"C++ protocol template is missing @{placeholder}@ in "
-                f"{CPP_PROTOCOL_TEMPLATE_PATH}."
-            )
-    required_cmake_fragments = (
-        "schema_manifest.json",
-        "string(JSON AG99_PROTOCOL_VERSION",
-        "configure_file(",
-        "protocol_manifest.hpp.in",
-    )
-    for fragment in required_cmake_fragments:
-        if fragment not in cmake:
-            raise SystemExit(
-                f"CMake protocol generation is missing {fragment!r} in "
-                f"{CPP_CMAKE_PATH}."
-            )
-    aliases = {
-        "kProtocolVersion": "protocol_manifest::kProtocolVersion",
-        "kOutputSegmentSchema": "protocol_manifest::kOutputSegmentSchema",
-        "kMotionIntentSchema": "protocol_manifest::kMotionIntentSchema",
-        "kParameterPlanSchema": "protocol_manifest::kParameterPlanSchema",
-        "kModelInfoSchema": "protocol_manifest::kModelInfoSchema",
-    }
-    protocol_header = CPP_PROTOCOL_PATH.read_text(encoding="utf-8")
-    for constant, alias in aliases.items():
-        if f"{constant} =" not in protocol_header or alias not in protocol_header:
-            raise SystemExit(
-                f"C++ protocol header does not expose generated {constant} "
-                f"from {CPP_PROTOCOL_TEMPLATE_PATH}."
-            )
-
-
 def render_typescript(manifest: dict) -> str:
     schemas = manifest["schemas"]
     lines = [

@@ -4,6 +4,8 @@ import type { PcmOutputSession } from "./pcmOutputSession.js";
 import type { SpeechOutputRuntime } from "./speechOutputRuntime.js";
 import { reportLatencyStage } from "../adapter-connection/runtime/latency.js";
 
+const INITIAL_AUDIO_FEATURE_WAIT_MS = 120;
+
 export class PcmSegmentPlaybackError extends Error {
   constructor(reason: string, readonly cause?: unknown) {
     super(reason);
@@ -34,6 +36,11 @@ interface ActiveStream {
 export function createPcmTimelinePlayback<TMotion>(options: {
   runtime: PlaybackTimelineRuntime<TMotion>;
   speechOutput: SpeechOutputRuntime;
+  waitForInitialAudioFeatures(
+    turnId: string,
+    messageId: string,
+    timeoutMs: number,
+  ): Promise<boolean>;
   createLipSyncSink(turnId: string, messageId: string): PlaybackTimelineAudioLipSyncSink;
   onPreparing(): void;
   onStarted(turnId: string, durationMs: number | null): void;
@@ -98,7 +105,17 @@ export function createPcmTimelinePlayback<TMotion>(options: {
     const notBefore = previous?.output.getScheduledEndTime();
     let output: PcmOutputSession;
     try {
-      output = options.speechOutput.attachPcm({ turnId, messageId }, notBefore);
+      output = options.speechOutput.attachPcm(
+        { turnId, messageId },
+        notBefore,
+        async () => {
+          await options.waitForInitialAudioFeatures(
+            turnId,
+            messageId,
+            INITIAL_AUDIO_FEATURE_WAIT_MS,
+          );
+        },
+      );
     } catch (error) {
       options.onFailed("pcm_device_attach_failed", turnId, messageId);
       throw new PcmSegmentPlaybackError("pcm_device_attach_failed", error);
@@ -133,9 +150,7 @@ export function createPcmTimelinePlayback<TMotion>(options: {
       stream.lipSync = options.createLipSyncSink(turnId, messageId);
       stream.lipSync.attachAudio({
         audioUrl: null, clock: output.clock,
-        getAudioCurrentTimeSeconds: () => (output.clock.getCurrentTimeMs() ?? 0) / 1000,
         isCurrentAudio: () => active === stream && !stream.terminal,
-        speechOutput: output,
       });
       await stream.lipSync.prepare();
       if (stream.terminal) return;

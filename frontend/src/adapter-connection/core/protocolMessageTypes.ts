@@ -8,6 +8,7 @@ export const INBOUND_MESSAGE_TYPES = {
   SYSTEM_DESKTOP_SETTINGS_QUERY: "system.desktop_settings_query",
   SYSTEM_DESKTOP_SETTINGS_SYNC_COMPLETE: "system.desktop_settings_sync_complete",
   OUTPUT_SEGMENT: "output.segment",
+  OUTPUT_AUDIO_FEATURES: "output.audio_features",
   OUTPUT_TRANSCRIPTION: "output.transcription",
   OUTPUT_EXECUTION: "output.execution",
   CONTROL_TURN_STARTED: "control.turn_started",

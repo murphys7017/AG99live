@@ -71,7 +71,6 @@ import {
   ActiveParameterRuntime,
   type ActiveParameterFrameFailure,
   type ExternalAudioSignalSourceOptions,
-  type ExternalAudioSignalValues,
 } from "./activeparameterruntime";
 import { TextureInfo } from "./lapptexturemanager";
 import { CubismMoc } from "@framework/model/cubismmoc";
@@ -2377,13 +2376,6 @@ export class LAppModel extends CubismUserModel {
       axisId: "speech", bindings: options?.postureBindings ?? [],
     });
     this._activeParameterRuntime.beginExternalAudioSignalSource(sourceId, options, bindings);
-  }
-
-  public writeExternalAudioSignalSource(
-    sourceId: string,
-    values: ExternalAudioSignalValues,
-  ): void {
-    this._activeParameterRuntime.writeExternalAudioSignalSource(sourceId, values);
   }
 
   public endExternalAudioSignalSource(sourceId: string): void {

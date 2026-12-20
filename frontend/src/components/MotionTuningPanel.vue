@@ -12,9 +12,11 @@ import type {
   DesktopMotionTuningSamplesStatus,
 } from "../types/desktop";
 import type {
+  SemanticMotionIntent,
   SemanticParameterPlan,
 } from "../types/protocol";
 import {
+  SCHEMA_MOTION_INTENT_V4,
   SCHEMA_MOTION_TUNING_SAMPLE_V2,
   SCHEMA_PARAMETER_PLAN_V3,
 } from "../types/protocol";
@@ -40,7 +42,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   requestMotionTuningSamplesSync: [];
-  previewCompiledSemanticMotion: [semanticMotion: CompiledSemanticMotion];
+  previewSemanticMotionIntent: [intent: SemanticMotionIntent];
   previewRecordedParameterPlan: [
     plan: SemanticParameterPlan,
     semanticMotion: CompiledSemanticMotion,
@@ -108,6 +110,7 @@ type MotionDraftSource = Readonly<{
   sourceLabel: string;
   motionKind: "pose" | "sequence";
   axes: Record<string, number>;
+  rawAxisValues?: Record<string, number>;
   explicitAxisIds: readonly string[];
   error?: string;
   durationMs: number;
@@ -209,6 +212,10 @@ const savedDraftSources = computed<MotionDraftSource[]>(() =>
     if (!sample) {
       return [];
     }
+    const rawAxisValues = { ...(sample.rawAxisValues ?? {}) };
+    const adjustedAxes = {
+      ...(sample.adjustedAxes ?? rawAxisValues),
+    };
     return [{
       id: entry.id,
       sourceRecordId: sample.sourceRecordId,
@@ -220,8 +227,9 @@ const savedDraftSources = computed<MotionDraftSource[]>(() =>
       createdAt: sample.createdAt,
       sourceLabel: entry.sourceLabel,
       motionKind: sample.compiledSemanticMotion.kind,
-      axes: { ...entry.axes },
-      explicitAxisIds: Object.keys(entry.axes),
+      axes: adjustedAxes,
+      rawAxisValues,
+      explicitAxisIds: Object.keys(adjustedAxes),
       durationMs: sample.compiledSemanticMotion.timing.resolvedDurationMs,
       sample,
     }];
@@ -396,35 +404,24 @@ function buildHistoryDraftSource(
     };
   }
 
-  const explicitAxisIds = semanticMotion.axes.map((axis) => axis.axisId);
-  const axes: Record<string, number> = {};
-  for (const axis of semanticMotion.axes) {
-    const value = axis.value;
-    if (!Number.isFinite(value)) {
-      return {
-        ...base,
-        motionKind: "pose",
-        axes: {},
-        explicitAxisIds: [],
-        error: `motion_tuning_compiled_axis_value_invalid:${axis.axisId}`,
-      };
-    }
-    axes[axis.axisId] = value;
-  }
-  if (!explicitAxisIds.length) {
+  const rawAxisValues = {
+    ...(record.diagnostics?.transformTrace?.rawAxisValues ?? {}),
+  };
+  if (!Object.keys(rawAxisValues).length) {
     return {
       ...base,
       motionKind: "pose",
       axes: {},
+      rawAxisValues,
       explicitAxisIds: [],
-      error: "motion_tuning_explicit_axes_missing",
     };
   }
   return {
     ...base,
     motionKind: "pose",
-    axes,
-    explicitAxisIds,
+    axes: rawAxisValues,
+    rawAxisValues,
+    explicitAxisIds: Object.keys(rawAxisValues),
   };
 }
 
@@ -468,13 +465,63 @@ function updateAxisValue(axis: SemanticAxisDefinition, event: Event): void {
   explicitDraftAxisIds.add(axis.id);
 }
 
-function buildAdjustedSemanticMotion(): CompiledSemanticMotion | null {
+function playAdjustedIntent(): void {
+  if (selectedDraftSource.value?.error) {
+    playStatusText.value = `当前记录不可编辑：${selectedDraftSource.value.error}`;
+    return;
+  }
+  const intent = buildAdjustedPoseIntent();
+  if (!intent) {
+    playStatusText.value = "请至少调整一个主轴并填写标签后再预览。";
+    return;
+  }
+
+  emit("previewSemanticMotionIntent", intent);
+  playStatusText.value = "";
+}
+
+function buildAdjustedPoseIntent(): SemanticMotionIntent | null {
   const profile = currentProfile.value;
   const source = selectedDraftSource.value;
-  if (!profile || !source) {
+  if (!profile || !source || source.error || source.motionKind !== "pose") {
     return null;
   }
-  if (source.error) {
+  const intentTags = parseTags(tagsText.value);
+  if (!intentTags.length) {
+    return null;
+  }
+  const axisValues: Record<string, number> = {};
+  for (const axis of promptAxes.value) {
+    if (!explicitDraftAxisIds.has(axis.id)) {
+      continue;
+    }
+    const value = Number(draftAxes[axis.id] ?? axis.neutral);
+    if (!Number.isFinite(value)) {
+      continue;
+    }
+    const clampedValue = clamp(value, axis.value_range[0], axis.value_range[1]);
+    axisValues[axis.id] = roundTo(clampedValue, 4);
+  }
+  if (!Object.keys(axisValues).length) {
+    return null;
+  }
+  return {
+    schema_version: SCHEMA_MOTION_INTENT_V4,
+    model_id: profile.model_id,
+    profile_id: profile.profile_id,
+    profile_revision: profile.revision,
+    mode: source.mode,
+    emotion_label: normalizeEmotionLabel(emotionLabelText.value, source.emotionLabel),
+    intent_tags: intentTags,
+    duration_hint_ms: Math.round(source.durationMs),
+    axis_values: axisValues,
+  };
+}
+
+function buildAdjustedSampleSemanticMotion(): CompiledSemanticMotion | null {
+  const profile = currentProfile.value;
+  const source = selectedDraftSource.value;
+  if (!profile || !source || source.error) {
     return null;
   }
   const recorded = source.record?.semanticMotion ?? source.sample?.compiledSemanticMotion;
@@ -497,23 +544,20 @@ function buildAdjustedSemanticMotion(): CompiledSemanticMotion | null {
     };
   }
 
+  if (recorded.kind !== "pose") {
+    return null;
+  }
   const axes: Record<string, number> = {};
   for (const axis of promptAxes.value) {
     if (!explicitDraftAxisIds.has(axis.id)) {
       continue;
     }
     const value = Number(draftAxes[axis.id] ?? axis.neutral);
-    if (!Number.isFinite(value)) {
-      continue;
+    if (Number.isFinite(value)) {
+      axes[axis.id] = clamp(value, axis.value_range[0], axis.value_range[1]);
     }
-    axes[axis.id] = clamp(value, axis.value_range[0], axis.value_range[1]);
   }
-
   if (!Object.keys(axes).length) {
-    return null;
-  }
-
-  if (recorded.kind !== "pose") {
     return null;
   }
   return {
@@ -528,21 +572,6 @@ function buildAdjustedSemanticMotion(): CompiledSemanticMotion | null {
       source: "semantic_axis" as const,
     })),
   };
-}
-
-function playAdjustedIntent(): void {
-  if (selectedDraftSource.value?.error) {
-    playStatusText.value = `当前记录不可编辑：${selectedDraftSource.value.error}`;
-    return;
-  }
-  const semanticMotion = buildAdjustedSemanticMotion();
-  if (!semanticMotion) {
-    playStatusText.value = "当前没有可播放的语义主轴草稿。";
-    return;
-  }
-
-  emit("previewCompiledSemanticMotion", semanticMotion);
-  playStatusText.value = "";
 }
 
 function playRecordedPlan(): void {
@@ -573,7 +602,7 @@ function saveSample(): void {
     return;
   }
 
-  const compiledSemanticMotion = buildAdjustedSemanticMotion();
+  const compiledSemanticMotion = buildAdjustedSampleSemanticMotion();
   if (!compiledSemanticMotion) {
     saveStatusText.value = "当前第一阶段动作结果无效，无法保存。";
     return;
@@ -604,7 +633,9 @@ function saveSample(): void {
     enabledForLlmReference: enabledForLlmReference.value,
     originalAxes: source.motionKind === "pose" ? { ...source.axes } : {},
     rawAxisValues: {
-      ...(source.record?.diagnostics?.transformTrace?.rawAxisValues ?? {}),
+      ...(source.record?.diagnostics?.transformTrace?.rawAxisValues
+        ?? source.sample?.rawAxisValues
+        ?? {}),
     },
     resolvedAxes: {
       ...(source.record?.diagnostics?.transformTrace?.resolvedAxes ?? source.axes),
@@ -1250,12 +1281,12 @@ function normalizeEmotionKey(value: string): string {
               播放原始记录
             </button>
             <button
-              v-if="!selectedDraftSource?.error"
+              v-if="selectedDraftSource?.motionKind === 'pose' && !selectedDraftSource.error"
               type="button"
               class="settings-card__button"
               @click="playAdjustedIntent"
             >
-              {{ selectedDraftSource?.motionKind === 'sequence' ? "播放序列效果" : "播放手调效果" }}
+              播放手调效果
             </button>
             <button
               v-if="!selectedDraftSource?.error"

@@ -3,6 +3,8 @@ import type {
   ControlErrorPayload,
   ControlTurnFinishedPayload,
   OutputSegmentPayload,
+  OutputAudioFeatureFrame,
+  OutputAudioFeaturesPayload,
   OutputExecutionPayload,
   OutputTranscriptionPayload,
   ProtocolEnvelope,
@@ -23,6 +25,7 @@ import {
   SCHEMA_MOTION_INTENT_V4,
   SCHEMA_OUTPUT_SEGMENT_V6,
 } from "../../types/protocolSchema.generated.js";
+import { SCHEMA_AUDIO_FEATURES_V1 } from "../../types/protocolSchema.generated.js";
 import {
   asRecord,
   invalidPayload,
@@ -118,6 +121,185 @@ export function parseOutputSegmentPayload(
       avatar: optionalString(record.payload.avatar) ?? "",
     },
   }
+}
+
+export function parseOutputAudioFeaturesPayload(
+  envelope: ProtocolEnvelope<unknown>,
+): PayloadParseResult<OutputAudioFeaturesPayload> {
+  const parsed = parseObjectPayload(envelope);
+  if (!parsed.ok) return parsed;
+  const payload = parsed.payload;
+  if (payload.schema_version !== SCHEMA_AUDIO_FEATURES_V1) {
+    return invalidPayload(
+      envelope.type,
+      "payload.schema_version",
+      SCHEMA_AUDIO_FEATURES_V1,
+    );
+  }
+  const keys = validateExactKeys(
+    envelope.type,
+    "payload",
+    payload,
+    [
+      "schema_version",
+      "sequence",
+      "stream_id",
+      "feature_seq",
+      "frame_hop_ms",
+      "status",
+      "final",
+      "frames",
+      "reason",
+    ],
+  );
+  if (!keys.ok) return keys;
+  const sequence = requireSafeNonNegativeInteger(envelope.type, payload, "sequence");
+  if (!sequence.ok) return sequence;
+  const streamId = requiredString(envelope.type, payload, "stream_id");
+  if (!streamId.ok || !streamId.payload.trim() || streamId.payload.length > 256) {
+    return invalidPayload(envelope.type, "payload.stream_id", "non-empty bounded string");
+  }
+  const featureSeq = requireSafeNonNegativeInteger(envelope.type, payload, "feature_seq");
+  if (!featureSeq.ok) return featureSeq;
+  const frameHop = requiredNumber(envelope.type, payload, "frame_hop_ms");
+  if (!frameHop.ok || Math.abs(frameHop.payload - 1000 / 30) > 1e-6) {
+    return invalidPayload(envelope.type, "payload.frame_hop_ms", "1000 / 30 milliseconds");
+  }
+  const status = requiredString(envelope.type, payload, "status");
+  if (
+    !status.ok
+    || !["ready", "unavailable", "failed"].includes(status.payload)
+  ) {
+    return invalidPayload(envelope.type, "payload.status", "audio feature status");
+  }
+  const final = requiredBoolean(envelope.type, payload, "final");
+  if (!final.ok) return final;
+  const reason = requiredString(envelope.type, payload, "reason");
+  if (!reason.ok || new TextEncoder().encode(reason.payload).byteLength > 512) {
+    return invalidPayload(envelope.type, "payload.reason", "UTF-8 string up to 512 bytes");
+  }
+  if (!Array.isArray(payload.frames) || payload.frames.length > 120) {
+    return invalidPayload(envelope.type, "payload.frames", "array of at most 120 frames");
+  }
+  const frames: OutputAudioFeatureFrame[] = [];
+  for (let index = 0; index < payload.frames.length; index += 1) {
+    const frame = parseAudioFeatureFrame(envelope.type, payload.frames[index]);
+    if (!frame.ok) return frame;
+    const previous = frames.length > 0 ? frames[frames.length - 1] : undefined;
+    if (previous && frame.payload.frame_index !== previous.frame_index + 1) {
+      return invalidPayload(envelope.type, `payload.frames.${index}.frame_index`, "contiguous frame index");
+    }
+    if (Math.abs(frame.payload.t_ms - frame.payload.frame_index * frameHop.payload) > 1e-6) {
+      return invalidPayload(envelope.type, `payload.frames.${index}.t_ms`, "frame_index * frame_hop_ms");
+    }
+    if (previous && frame.payload.t_ms <= previous.t_ms) {
+      return invalidPayload(envelope.type, `payload.frames.${index}.t_ms`, "strictly increasing timestamp");
+    }
+    frames.push(frame.payload);
+  }
+  if (status.payload === "ready" ? reason.payload !== "" : frames.length > 0 || !final.payload || !reason.payload) {
+    return invalidPayload(envelope.type, "payload.status", "consistent ready or terminal state");
+  }
+  return {
+    ok: true,
+    payload: {
+      schema_version: SCHEMA_AUDIO_FEATURES_V1,
+      sequence: sequence.payload,
+      stream_id: streamId.payload,
+      feature_seq: featureSeq.payload,
+      frame_hop_ms: frameHop.payload,
+      status: status.payload as OutputAudioFeaturesPayload["status"],
+      final: final.payload,
+      frames,
+      reason: reason.payload,
+    },
+  };
+}
+
+function parseAudioFeatureFrame(
+  type: string,
+  value: unknown,
+): PayloadParseResult<OutputAudioFeatureFrame> {
+  const frame = asRecord(value);
+  if (!frame) return invalidPayload(type, "payload.frames[]", "object");
+  const keys = validateExactKeys(
+    type,
+    "payload.frames[]",
+    frame,
+    [
+      "frame_index",
+      "t_ms",
+      "voiced",
+      "speech_energy",
+      "speech_emphasis",
+      "lip_sync_intensity",
+      "mouth_round",
+      "mouth_wide",
+      "speech_head_gain",
+      "speech_body_gain",
+      "posture_phase",
+      "posture_strength",
+    ],
+  );
+  if (!keys.ok) return keys;
+  const frameIndex = requireSafeNonNegativeInteger(type, frame, "frame_index");
+  if (!frameIndex.ok) return frameIndex;
+  const timestamp = requiredNumber(type, frame, "t_ms");
+  if (!timestamp.ok || timestamp.payload < 0) {
+    return invalidPayload(type, "payload.frames[].t_ms", "non-negative finite number");
+  }
+  const voiced = requiredBoolean(type, frame, "voiced");
+  if (!voiced.ok) return voiced;
+  const values: Record<string, number> = {};
+  for (const key of [
+    "speech_energy",
+    "speech_emphasis",
+    "lip_sync_intensity",
+    "mouth_round",
+    "mouth_wide",
+    "speech_head_gain",
+    "speech_body_gain",
+    "posture_strength",
+  ] as const) {
+    const parsed = requiredNumber(type, frame, key);
+    if (!parsed.ok || parsed.payload < 0 || parsed.payload > 1) {
+      return invalidPayload(type, `payload.frames[].${key}`, "normalized number");
+    }
+    values[key] = parsed.payload;
+  }
+  const posturePhase = requiredNumber(type, frame, "posture_phase");
+  if (!posturePhase.ok || posturePhase.payload < 0 || posturePhase.payload >= 2 * Math.PI) {
+    return invalidPayload(type, "payload.frames[].posture_phase", "radians in [0, 2π)");
+  }
+  return {
+    ok: true,
+    payload: {
+      frame_index: frameIndex.payload,
+      t_ms: timestamp.payload,
+      voiced: voiced.payload,
+      speech_energy: values.speech_energy,
+      speech_emphasis: values.speech_emphasis,
+      lip_sync_intensity: values.lip_sync_intensity,
+      mouth_round: values.mouth_round,
+      mouth_wide: values.mouth_wide,
+      speech_head_gain: values.speech_head_gain,
+      speech_body_gain: values.speech_body_gain,
+      posture_phase: posturePhase.payload,
+      posture_strength: values.posture_strength,
+    },
+  };
+}
+
+function requireSafeNonNegativeInteger(
+  type: string,
+  record: Record<string, unknown>,
+  key: string,
+): PayloadParseResult<number> {
+  const value = record[key];
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    return invalidPayload(type, `payload.${key}`, "non-negative safe integer");
+  }
+  return { ok: true, payload: value };
 }
 
 export function parseOutputExecutionPayload(

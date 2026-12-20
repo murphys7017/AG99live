@@ -116,6 +116,7 @@ export function createAppPlaybackTimelineRuntime(options: {
     audioSink: options.audioSink,
     speechOutputRuntime: options.speechOutputRuntime,
     live2dRuntime: options.live2dRuntime,
+    sessionStore,
     presentation: {
       reportAudioPlaybackPreparing: adapterPlayback.reportAudioPlaybackPreparing,
       reportAudioPlaybackStarted: adapterPlayback.reportAudioPlaybackStarted,

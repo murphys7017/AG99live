@@ -73,6 +73,9 @@ class IncrementalOutputSession:
         require_current: Callable[[], None],
         on_text_complete: Callable[[str], None],
         on_audio_sent: Callable[[], None] | None = None,
+        on_audio_stream_started: Callable[[int, str, str], None] | None = None,
+        on_audio_chunk: Callable[[int, str, str, int, bytes], None] | None = None,
+        on_audio_stream_ended: Callable[[int, str, str, str, str], None] | None = None,
         on_motion_started: Callable[[int, str], None] | None = None,
         turn_audio_credit: AudioCredit | None = None,
         segment_offset: int = 0,
@@ -86,6 +89,9 @@ class IncrementalOutputSession:
         self._require_current = require_current
         self._on_text_complete = on_text_complete
         self._on_audio_sent = on_audio_sent
+        self._on_audio_stream_started = on_audio_stream_started
+        self._on_audio_chunk = on_audio_chunk
+        self._on_audio_stream_ended = on_audio_stream_ended
         self._on_motion_started = on_motion_started
         self._segments: dict[int, _Segment] = {}
         self._text_units = 0
@@ -258,6 +264,12 @@ class IncrementalOutputSession:
             self._segments[segment_index] = segment
             if resource == "motion" and self._on_motion_started is not None:
                 self._on_motion_started(segment_index, segment.message_id)
+            if resource == "audio" and self._on_audio_stream_started is not None:
+                self._on_audio_stream_started(
+                    segment_index,
+                    segment.message_id,
+                    stream.stream_id,
+                )
             if resource == "motion":
                 pending = self._pending_motion.pop(segment_index, None)
                 if pending is not None:
@@ -309,6 +321,14 @@ class IncrementalOutputSession:
                         turn_id=self.turn_id, sample_offset=stream.samples,
                         encoding="pcm16le", sample_rate=32000, channels=1,
                     )
+                    if self._on_audio_chunk is not None:
+                        self._on_audio_chunk(
+                            segment_index,
+                            segment.message_id,
+                            stream.stream_id,
+                            stream.samples,
+                            block,
+                        )
                     await self._send_once(build_output_audio_frame(payload, block))
                     first_pcm_frame = "pcm" not in self._observed_resources
                     self._observe_first("pcm", segment_index, segment.message_id)
@@ -437,6 +457,14 @@ class IncrementalOutputSession:
         await self._send_event(resource, "end", payload)
         stream.status = status
         stream.seq += 1
+        if resource == "audio" and self._on_audio_stream_ended is not None:
+            self._on_audio_stream_ended(
+                segment_index,
+                segment.message_id,
+                stream.stream_id,
+                status,
+                reason,
+            )
         if status != "completed" and resource != "motion":
             self.failure_reason = self.failure_reason or reason
         if resource == "text" and segment.text:

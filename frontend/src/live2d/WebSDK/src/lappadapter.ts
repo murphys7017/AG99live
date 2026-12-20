@@ -195,23 +195,6 @@ export class LAppAdapter {
     this.getModel()?.stopInteractionGaze();
   }
 
-  public writeExternalAudioSignalSource(
-    sourceId: string,
-    values: {
-      lipSyncIntensity?: number;
-      mouthRound?: number;
-      mouthWide?: number;
-      speechEnergyValue?: number;
-      speechEmphasisValue?: number;
-    },
-  ): void {
-    const model = this.getModel();
-    if (!model) {
-      throw new Error("live2d_model_unavailable");
-    }
-    model.writeExternalAudioSignalSource(sourceId, values);
-  }
-
   public endExternalAudioSignalSource(sourceId: string): void {
     const model = this.getModel();
     if (!model) {

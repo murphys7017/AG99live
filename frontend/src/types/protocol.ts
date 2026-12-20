@@ -9,6 +9,7 @@ export {
   SCHEMA_MOTION_INTENT_V4,
   SCHEMA_MOTION_TUNING_SAMPLE_V2,
   SCHEMA_OUTPUT_SEGMENT_V6,
+  SCHEMA_AUDIO_FEATURES_V1,
   SCHEMA_PARAMETER_ACTION_LIBRARY_V2,
   SCHEMA_PARAMETER_PLAN_V3,
   SCHEMA_PERFORMANCE_CURVE_HINT_V1,
@@ -23,6 +24,7 @@ import {
   SCHEMA_MOTION_INTENT_V4,
   SCHEMA_MOTION_TUNING_SAMPLE_V2,
   SCHEMA_OUTPUT_SEGMENT_V6,
+  SCHEMA_AUDIO_FEATURES_V1,
   SCHEMA_PARAMETER_ACTION_LIBRARY_V2,
   SCHEMA_PARAMETER_PLAN_V3,
   SCHEMA_PERFORMANCE_CURVE_HINT_V1,
@@ -104,6 +106,33 @@ export interface OutputSegmentPayload {
   images: string[];
   speaker_name: string;
   avatar: string;
+}
+
+export interface OutputAudioFeatureFrame {
+  frame_index: number;
+  t_ms: number;
+  voiced: boolean;
+  speech_energy: number;
+  speech_emphasis: number;
+  lip_sync_intensity: number;
+  mouth_round: number;
+  mouth_wide: number;
+  speech_head_gain: number;
+  speech_body_gain: number;
+  posture_phase: number;
+  posture_strength: number;
+}
+
+export interface OutputAudioFeaturesPayload {
+  schema_version: typeof SCHEMA_AUDIO_FEATURES_V1;
+  sequence: number;
+  stream_id: string;
+  feature_seq: number;
+  frame_hop_ms: number;
+  status: "ready" | "unavailable" | "failed";
+  final: boolean;
+  frames: OutputAudioFeatureFrame[];
+  reason: string;
 }
 
 export interface OutputTranscriptionPayload {

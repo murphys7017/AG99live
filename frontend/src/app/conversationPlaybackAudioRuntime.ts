@@ -27,6 +27,7 @@ import type { SpeechOutputRuntime } from "../playback-timeline/speechOutputRunti
 import { createPcmTimelinePlayback } from "../playback-timeline/pcmTimelinePlayback.js";
 import { reportLatencyStage } from "../adapter-connection/runtime/latency.js";
 import type { Live2dRuntimePort } from "../live2d/runtimePort.js";
+import type { TurnPlaybackSessionPort } from "../turn-playback/sessionStorePort.js";
 
 export interface ConversationPlaybackAudioPresentation {
   reportAudioPlaybackPreparing(): void;
@@ -49,6 +50,7 @@ export function createConversationPlaybackAudioRuntime(options: {
   audioSink: PlaybackTimelineAudioSink;
   speechOutputRuntime: SpeechOutputRuntime;
   live2dRuntime: Live2dRuntimePort;
+  sessionStore: TurnPlaybackSessionPort;
   presentation: ConversationPlaybackAudioPresentation;
   createLipSyncRuntime?: (
     callbacks: PlaybackTimelineLipSyncRuntimeCallbacks,
@@ -78,6 +80,12 @@ export function createConversationPlaybackAudioRuntime(options: {
       messageId,
       pushHistory: (_role, text) => presentation.reportPlaybackHistory(text),
       createLipSyncRuntime,
+      getAudioFeatures: (featureTurnId, featureMessageId, elapsedMs) =>
+        options.sessionStore.getAudioFeatures(
+          featureTurnId,
+          featureMessageId,
+          elapsedMs,
+        ),
       markLipSyncTimelineStarted: playbackTimelineRuntime.markLipSyncTimelineStarted,
       markLipSyncTimelineTerminal: playbackTimelineRuntime.markLipSyncTimelineTerminal,
     });
@@ -95,6 +103,12 @@ export function createConversationPlaybackAudioRuntime(options: {
   const pcmPlayback = createPcmTimelinePlayback({
     runtime: playbackTimelineRuntime,
     speechOutput: options.speechOutputRuntime,
+    waitForInitialAudioFeatures: (turnId, messageId, timeoutMs) =>
+      options.sessionStore.waitForInitialAudioFeatures(
+        turnId,
+        messageId,
+        timeoutMs,
+      ),
     createLipSyncSink,
     onPreparing: () => presentation.reportAudioPlaybackPreparing(),
     onStarted: (turnId, durationMs) => presentation.reportAudioPlaybackStarted(turnId, durationMs),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from typing import Any, Awaitable, Callable
+from uuid import uuid4
 
 from astrbot.api import logger
 
@@ -30,6 +31,7 @@ from ..protocol.constants import (
     TYPE_OUTPUT_AMBIENT_RECIPE,
 )
 from ..protocol.parser import build_message_envelope
+from ..protocol.audio_features import build_output_audio_features
 from ..protocol.schema_versions import MOTION_INTENT_V4_SCHEMA_VERSION
 from ..providers.contracts import (
     AvatarOutputPort,
@@ -52,6 +54,7 @@ from .output_segment import (
 )
 from .persona_lifecycle import PersonaSegmentIdentity, PersonaTurnIdentity
 from .performance_curve_coordinator import PerformanceCurveCoordinator
+from ..services.audio_analysis import AudioAnalysisRuntime, AudioStreamIdentity
 
 
 class OutputSegmentCoordinator:
@@ -90,6 +93,7 @@ class OutputSegmentCoordinator:
         self._next_sequence_by_turn: dict[str, int] = {}
         self._flushed_segment_keys: set[str] = set()
         self._turn_locks: dict[str, asyncio.Lock] = {}
+        self._segment_flush_locks: dict[str, asyncio.Lock] = {}
         self._closing_turn_ids: set[str] = set()
         self._closed_turn_ids: set[str] = set()
         self._emitted_turn_ids: set[str] = set()
@@ -97,11 +101,13 @@ class OutputSegmentCoordinator:
         self._turn_level_motion_consumed: set[str] = set()
         self._incremental_outputs: dict[str, dict[str, IncrementalOutputSession]] = {}
         self._turn_audio_credit: dict[str, AudioCredit] = {}
+        self.audio_analysis = AudioAnalysisRuntime(send_json)
         self.deferred_motion = DeferredMotionDelivery(
             send_json=send_json, is_turn_terminal=is_turn_terminal,
         )
 
     def reset(self) -> None:
+        self.audio_analysis.reset()
         self.deferred_motion.clear()
         for writers in self._incremental_outputs.values():
             for writer in writers.values():
@@ -115,6 +121,7 @@ class OutputSegmentCoordinator:
         self._next_sequence_by_turn.clear()
         self._flushed_segment_keys.clear()
         self._turn_locks.clear()
+        self._segment_flush_locks.clear()
         self._closing_turn_ids.clear()
         self._closed_turn_ids.clear()
         self._emitted_turn_ids.clear()
@@ -141,6 +148,7 @@ class OutputSegmentCoordinator:
         return bool(segment is not None and segment.persona_segment_index is not None)
 
     def clear_turn(self, turn_id: str) -> None:
+        self.audio_analysis.cancel_turn(turn_id)
         self.deferred_motion.clear(turn_id)
         for writer in self._incremental_outputs.pop(turn_id, {}).values():
             writer.invalidate()
@@ -236,10 +244,117 @@ class OutputSegmentCoordinator:
                     turn_id,
                     "audio_payload_sent_at",
                 ),
+                on_audio_stream_started=lambda index, message_id, stream_id: (
+                    self._start_audio_analysis_stream(
+                        turn_id=turn_id,
+                        message_id=message_id,
+                        sequence=index,
+                        stream_id=stream_id,
+                    )
+                ),
+                on_audio_chunk=lambda index, message_id, stream_id, sample_offset, pcm: (
+                    self.audio_analysis.submit_pcm16le(
+                        AudioStreamIdentity(
+                            turn_id=turn_id,
+                            message_id=message_id,
+                            sequence=index,
+                            stream_id=stream_id,
+                        ),
+                        sample_offset=sample_offset,
+                        pcm16le=pcm,
+                    )
+                ),
+                on_audio_stream_ended=lambda index, message_id, stream_id, status, reason: (
+                    self._end_audio_analysis_stream(
+                        turn_id=turn_id,
+                        message_id=message_id,
+                        sequence=index,
+                        stream_id=stream_id,
+                        status=status,
+                        reason=reason,
+                    )
+                ),
                 on_motion_started=mark_motion_started,
             )
             writers[persona_result_id] = writer
             return writer
+
+    def _start_audio_analysis_stream(
+        self,
+        *,
+        turn_id: str,
+        message_id: str,
+        sequence: int,
+        stream_id: str,
+    ) -> None:
+        identity = AudioStreamIdentity(turn_id, message_id, sequence, stream_id)
+        try:
+            self.audio_analysis.start_pcm_stream(identity, sample_rate=32_000)
+        except Exception as exc:  # noqa: BLE001 - Analysis never blocks PCM output.
+            logger.warning(
+                "WIRING audio_analysis_stream_unavailable turn_id=%s "
+                "message_id=%s sequence=%s reason=%s",
+                turn_id,
+                message_id,
+                sequence,
+                type(exc).__name__,
+            )
+            asyncio.create_task(
+                self._send_audio_analysis_unavailable(
+                    identity,
+                    f"audio_analysis_stream_unavailable:{type(exc).__name__}",
+                )
+            )
+
+    def _end_audio_analysis_stream(
+        self,
+        *,
+        turn_id: str,
+        message_id: str,
+        sequence: int,
+        stream_id: str,
+        status: str,
+        reason: str,
+    ) -> None:
+        identity = AudioStreamIdentity(turn_id, message_id, sequence, stream_id)
+        if status == "completed":
+            self.audio_analysis.finish_pcm_stream(identity)
+        else:
+            self.audio_analysis.cancel_stream(
+                identity,
+                reason or f"audio_analysis_stream_{status}",
+            )
+
+    async def _send_audio_analysis_unavailable(
+        self,
+        identity: AudioStreamIdentity,
+        reason: str,
+    ) -> None:
+        try:
+            await self._send_json(
+                build_output_audio_features(
+                    turn_id=identity.turn_id,
+                    message_id=identity.message_id,
+                    sequence=identity.sequence,
+                    stream_id=identity.stream_id,
+                    feature_seq=0,
+                    frames=[],
+                    final=True,
+                    status="unavailable",
+                    reason=reason[:128],
+                )
+            )
+        except Exception:  # noqa: BLE001 - Audio output remains independent.
+            logger.debug(
+                "WIRING audio_analysis_unavailable_send_failed turn_id=%s "
+                "message_id=%s",
+                identity.turn_id,
+                identity.message_id,
+                exc_info=True,
+            )
+
+    async def close(self) -> None:
+        await self.audio_analysis.close()
 
     async def discard_incremental_output(
         self, *, turn_id: str, persona_result_id: str
@@ -337,6 +452,10 @@ class OutputSegmentCoordinator:
                 reply_text = sanitize_assistant_output_text("\n".join(texts).strip())
                 semantic_text = str(extras.get("semantic_text") or "").strip()
             segment = self._get_pending_segment(normalized_turn_id, segment_message_id)
+            if segment.finalized:
+                raise RuntimeError(
+                    f"output_segment_already_finalized:{segment_message_id}"
+                )
             persona_plain_echo = (
                 persona_segment is None
                 and segment.persona_segment_index is not None
@@ -468,7 +587,7 @@ class OutputSegmentCoordinator:
                     f"output_segment_missing:{normalized_turn_id}:{normalized_message_id}"
                 )
             segment.finalize()
-            await self._flush_finalized_segments_in_order(normalized_turn_id)
+        await self._flush_finalized_segments_in_order(normalized_turn_id)
 
     def output_failure_reason(self, turn_id: str) -> str | None:
         return self._output_failures.get(turn_id)
@@ -491,6 +610,7 @@ class OutputSegmentCoordinator:
         # publish the eventual result while the Turn is still playable.
         if self._is_turn_terminal(normalized_turn_id):
             return
+        await self._flush_finalized_segments_in_order(normalized_turn_id)
         async with self._get_turn_lock(normalized_turn_id):
             if normalized_turn_id in self._closed_turn_ids:
                 return
@@ -743,13 +863,16 @@ class OutputSegmentCoordinator:
             }, ""
         return None, ""
 
-    async def _flush_segment(self, segment: PendingOutputSegment) -> None:
+    async def _flush_segment(self, segment: PendingOutputSegment) -> bool:
         if segment.sequence is None:
             raise RuntimeError(f"output_segment_sequence_missing:{segment.message_id}")
+        if self._is_turn_terminal(segment.turn_id):
+            return False
         audio_slot: dict[str, Any] = {"state": "absent"}
+        cached_path: str | None = None
         if segment.audio_path:
             try:
-                _, audio_url = await asyncio.to_thread(
+                cached_path, audio_url = await asyncio.to_thread(
                     self.media_service.cache_audio_file,
                     segment.audio_path,
                 )
@@ -772,6 +895,68 @@ class OutputSegmentCoordinator:
                     "reason": segment.audio_failure_reason,
                 }
 
+        if cached_path is not None:
+            try:
+                status, reason, identity = await self.audio_analysis.start_cached_wav(
+                    turn_id=segment.turn_id,
+                    message_id=segment.message_id,
+                    sequence=segment.sequence,
+                    cached_path=cached_path,
+                )
+                if status != "ready":
+                    if identity is None:
+                        identity = AudioStreamIdentity(
+                            segment.turn_id,
+                            segment.message_id,
+                            segment.sequence,
+                            uuid4().hex,
+                        )
+                        await self._send_audio_analysis_unavailable(
+                            identity,
+                            reason or "audio_analysis_unavailable",
+                        )
+                    logger.debug(
+                        "WIRING audio_analysis_unavailable turn_id=%s "
+                        "message_id=%s reason=%s",
+                        segment.turn_id,
+                        segment.message_id,
+                        reason or "audio_analysis_unavailable",
+                    )
+            except Exception as exc:  # noqa: BLE001 - Analysis never fails the audio.
+                identity = AudioStreamIdentity(
+                    segment.turn_id,
+                    segment.message_id,
+                    segment.sequence,
+                    uuid4().hex,
+                )
+                await self._send_audio_analysis_unavailable(
+                    identity,
+                    f"audio_analysis_unavailable:{type(exc).__name__}",
+                )
+                logger.debug(
+                    "WIRING audio_analysis_start_failed turn_id=%s message_id=%s "
+                    "reason=%s",
+                    segment.turn_id,
+                    segment.message_id,
+                    type(exc).__name__,
+                )
+
+        async with self._get_turn_lock(segment.turn_id):
+            key = self._segment_key(segment.turn_id, segment.message_id)
+            if (
+                self._pending_segments.get(key) is not segment
+                or self._is_turn_terminal(segment.turn_id)
+            ):
+                return False
+            self._require_output_queue_open(segment.turn_id)
+            await self._publish_segment_locked(segment, audio_slot)
+        return True
+
+    async def _publish_segment_locked(
+        self,
+        segment: PendingOutputSegment,
+        audio_slot: dict[str, Any],
+    ) -> None:
         motion_slot = self.build_motion_slot(segment)
         if self.deferred_motion.contains(segment.turn_id, segment.message_id):
             ready_slot = await self.deferred_motion.wait_ready(
@@ -954,21 +1139,29 @@ class OutputSegmentCoordinator:
         )
 
     async def _flush_finalized_segments_in_order(self, turn_id: str) -> None:
-        next_sequence = self._next_sequence_by_turn.setdefault(turn_id, 0)
-        while True:
-            message_id = self._segment_sequences.get(turn_id, {}).get(next_sequence)
-            if message_id is None:
-                return
-            segment = self._pending_segments.get(self._segment_key(turn_id, message_id))
-            if segment is None:
-                raise RuntimeError(
-                    f"output_segment_sequence_state_missing:{turn_id}:{next_sequence}"
-                )
-            if not segment.finalized:
-                return
-            await self._flush_segment(segment)
-            next_sequence += 1
-            self._next_sequence_by_turn[turn_id] = next_sequence
+        async with self._get_segment_flush_lock(turn_id):
+            while True:
+                async with self._get_turn_lock(turn_id):
+                    next_sequence = self._next_sequence_by_turn.setdefault(turn_id, 0)
+                    message_id = self._segment_sequences.get(turn_id, {}).get(next_sequence)
+                    if message_id is None:
+                        return
+                    segment = self._pending_segments.get(
+                        self._segment_key(turn_id, message_id)
+                    )
+                    if segment is None:
+                        raise RuntimeError(
+                            f"output_segment_sequence_state_missing:{turn_id}:{next_sequence}"
+                        )
+                    if not segment.finalized:
+                        return
+                flushed = await self._flush_segment(segment)
+                if not flushed:
+                    return
+                async with self._get_turn_lock(turn_id):
+                    if self._next_sequence_by_turn.get(turn_id, 0) != next_sequence:
+                        raise RuntimeError("output_segment_flush_sequence_changed")
+                    self._next_sequence_by_turn[turn_id] = next_sequence + 1
 
     def _register_segment_sequence(
         self,
@@ -987,6 +1180,9 @@ class OutputSegmentCoordinator:
 
     def _get_turn_lock(self, turn_id: str) -> asyncio.Lock:
         return self._turn_locks.setdefault(turn_id, asyncio.Lock())
+
+    def _get_segment_flush_lock(self, turn_id: str) -> asyncio.Lock:
+        return self._segment_flush_locks.setdefault(turn_id, asyncio.Lock())
 
     @staticmethod
     def _segment_key(turn_id: str, message_id: str) -> str:

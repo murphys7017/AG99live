@@ -17,7 +17,7 @@ import {
 import {
   SpeechSignalRuntime,
   type ExternalAudioSignalSourceOptions,
-  type ExternalAudioSignalValues,
+  type ExternalAudioSignalFrame,
   type SpeechAudioFrame,
 } from "./speechsignalruntime";
 import type { ResolvedParameterFrameEntry } from "./parametermixer";
@@ -26,7 +26,7 @@ import type {
   IdleParameterPlanTerminalEvent,
 } from "../../../types/direct-parameter-plan";
 
-export type { ExternalAudioSignalSourceOptions, ExternalAudioSignalValues };
+export type { ExternalAudioSignalSourceOptions, ExternalAudioSignalFrame };
 
 // The director admits one ambient candidate at a time. Keep a bounded release
 // overlap budget so source handoffs can fade out without growing the runtime map.
@@ -179,13 +179,6 @@ export class ActiveParameterRuntime {
   ): void {
     this.speechSignals.beginSource(sourceId, options);
     this.speechBindings = bindings;
-  }
-
-  public writeExternalAudioSignalSource(
-    sourceId: string,
-    values: ExternalAudioSignalValues,
-  ): void {
-    this.speechSignals.writeSource(sourceId, values);
   }
 
   public endExternalAudioSignalSource(sourceId: string): void {

@@ -32,7 +32,23 @@ export interface TurnPlaybackSessionPort {
     turnId: string | null,
     messageId: string,
     material: OutputSegmentMaterial,
+    sequence: number,
   ): OutputSegmentCommitResult;
+  appendAudioFeatures(
+    turnId: string,
+    messageId: string,
+    payload: import("../types/protocol.js").OutputAudioFeaturesPayload,
+  ): void;
+  getAudioFeatures(
+    turnId: string | null,
+    messageId: string,
+    elapsedMs: number,
+  ): import("../types/protocol.js").OutputAudioFeatureFrame | null;
+  waitForInitialAudioFeatures(
+    turnId: string,
+    messageId: string,
+    timeoutMs: number,
+  ): Promise<boolean>;
   resolveDeferredMotion(
     turnId: string,
     messageId: string,

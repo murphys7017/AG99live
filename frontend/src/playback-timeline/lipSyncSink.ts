@@ -1,12 +1,11 @@
-import type { SpeechOutputSession } from "./speechOutputRuntime.js";
+import type { OutputAudioFeatureFrame } from "../types/protocol.js";
 
 export interface PlaybackTimelineLipSyncAttachOptions {
   audioUrl: string | null;
   getRemainingMs?: () => number | null;
   onSpeechPosture?: () => void;
-  getAudioCurrentTimeSeconds: () => number;
+  getAudioFeatureFrame: () => OutputAudioFeatureFrame | null;
   isCurrentAudio: () => boolean;
-  speechOutput: SpeechOutputSession | null;
   onStarted: () => void;
   onUnavailable: (reason: string, degraded: boolean) => void;
 }

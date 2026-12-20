@@ -46,6 +46,7 @@ export function createPcmOutputSession(
   output: SpeechOutputSession,
   identity: { turnId: string; messageId: string },
   notBefore = 0,
+  waitForInitialFeatures?: () => Promise<void>,
 ): PcmOutputSession {
   const chunks: ScheduledChunk[] = [];
   const pendingChunks: PendingChunk[] = [];
@@ -146,11 +147,24 @@ export function createPcmOutputSession(
   function startBufferedSpeech(): Promise<void> {
     clearPrebufferTimer();
     // The route can change between receipt of frame zero and the end of prebuffering.
-    firstFlush ??= output.prepare().then(() => {
-      if (disposed) throw new DOMException("PCM playback stopped.", "AbortError");
-      schedulePendingChunks();
-    });
+    firstFlush ??= Promise.resolve()
+      .then(() => waitForInitialFeatures?.())
+      .then(() => {
+        if (disposed) throw new DOMException("PCM playback stopped.", "AbortError");
+        return output.prepare();
+      })
+      .then(() => {
+        if (disposed) throw new DOMException("PCM playback stopped.", "AbortError");
+        schedulePendingChunks();
+      });
     return firstFlush;
+  }
+
+  function beginBufferedSpeech(): void {
+    void startBufferedSpeech().catch(error => {
+      rejectStarted(error);
+      rejectCompleted(error);
+    });
   }
 
   function schedulePendingChunks(contiguousOnly = false): void {
@@ -223,8 +237,6 @@ export function createPcmOutputSession(
 
   return {
     context,
-    analyser: output.analyser,
-    sampleRate: output.sampleRate,
     completed,
     started,
     getScheduledEndTime() {
@@ -290,14 +302,11 @@ export function createPcmOutputSession(
         if (firstStartTime === null) {
           const pendingSamples = pendingChunks.reduce((sum, chunk) => sum + chunk.samples, 0);
           if (pendingSamples >= INITIAL_PREBUFFER_SAMPLES) {
-            await startBufferedSpeech();
+            beginBufferedSpeech();
           } else if (prebufferTimer === null) {
             prebufferTimer = setTimeout(() => {
               prebufferTimer = null;
-              void startBufferedSpeech().catch(error => {
-                rejectStarted(error);
-                rejectCompleted(error);
-              });
+              beginBufferedSpeech();
             }, INITIAL_PREBUFFER_MAX_WAIT_MS);
           }
         } else {

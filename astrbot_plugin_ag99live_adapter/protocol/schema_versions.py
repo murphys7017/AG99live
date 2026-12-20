@@ -22,6 +22,7 @@ MODEL_INFO_SCHEMA_VERSION: Final[str] = _SCHEMAS["model_info"]
 MOTION_INTENT_V4_SCHEMA_VERSION: Final[str] = _SCHEMAS["motion_intent"]
 MOTION_TUNING_SAMPLE_SCHEMA_VERSION: Final[str] = _SCHEMAS["motion_tuning_sample"]
 OUTPUT_SEGMENT_SCHEMA_VERSION: Final[str] = _SCHEMAS["output_segment"]
+AUDIO_FEATURES_SCHEMA_VERSION: Final[str] = _SCHEMAS["audio_features"]
 PARAMETER_ACTION_LIBRARY_SCHEMA_VERSION: Final[str] = _SCHEMAS[
     "parameter_action_library"
 ]

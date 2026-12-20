@@ -33,7 +33,7 @@
   "devDependencies": {
     "@types/node": "^22.15.3",
     "@vitejs/plugin-vue": "^5.2.1",
-    "electron": "^37.2.6",
+    "electron": "45.8.1",
     "electron-builder": "^26.15.3",
     "electron-vite": "^3.1.0",
     "typescript": "^5.6.3",

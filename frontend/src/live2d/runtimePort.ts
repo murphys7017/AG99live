@@ -53,16 +53,6 @@ export interface Live2dRuntimePort {
     sourceId: string,
     options?: ExternalAudioSignalSourceOptions,
   ): void;
-  writeExternalAudioSignalSource(
-    sourceId: string,
-    values: {
-      lipSyncIntensity?: number;
-      mouthRound?: number;
-      mouthWide?: number;
-      speechEnergyValue?: number;
-      speechEmphasisValue?: number;
-    },
-  ): void;
   endExternalAudioSignalSource(sourceId: string): void;
   hasConfiguredLipSyncParameters(): boolean;
 }
@@ -134,9 +124,6 @@ export function createWindowLive2dRuntimePort(
         ...options,
         postureBindings: options?.postureBindings ?? getSpeechPostureBindings?.(),
       });
-    },
-    writeExternalAudioSignalSource(sourceId, values) {
-      getAdapter()?.writeExternalAudioSignalSource?.(sourceId, values);
     },
     endExternalAudioSignalSource(sourceId) {
       getAdapter()?.endExternalAudioSignalSource?.(sourceId);

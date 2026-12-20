@@ -17,6 +17,7 @@ import type {
   ControlSynthFinishedPayload,
   ControlTurnFinishedPayload,
   OutputSegmentPayload,
+  OutputAudioFeaturesPayload,
   OutputTranscriptionPayload,
   OutputExecutionPayload,
   ProtocolEnvelope,
@@ -40,6 +41,7 @@ import {
   parseSystemDesktopObservationRequestPayload,
   parseSystemDesktopPresenceRequestPayload,
   parseOutputSegmentPayload,
+  parseOutputAudioFeaturesPayload,
   parseOutputTranscriptionPayload,
   parseOutputExecutionPayload,
   parseSystemModelSyncPayload,
@@ -135,6 +137,13 @@ export type InboundAdapterEvent =
     turnId: string;
     payload: OutputSegmentPayload;
     envelope: ProtocolEnvelope<OutputSegmentPayload>;
+  }
+  | {
+    kind: "output_audio_features";
+    messageId: string;
+    turnId: string;
+    payload: OutputAudioFeaturesPayload;
+    envelope: ProtocolEnvelope<OutputAudioFeaturesPayload>;
   }
   | {
     kind: "turn_started";
@@ -258,6 +267,21 @@ export function mapInboundEnvelopeToEvent(
       }
       return {
         kind: "output_segment",
+        messageId: messageId.messageId,
+        turnId: turnId.turnId,
+        payload: parsed.payload,
+        envelope: withPayload(envelope, parsed.payload),
+      };
+    }
+    case INBOUND_MESSAGE_TYPES.OUTPUT_AUDIO_FEATURES: {
+      const parsed = parseOutputAudioFeaturesPayload(envelope);
+      if (!parsed.ok) return protocolPayloadError(envelope, parsed.error);
+      const turnId = requireTurnId(envelope);
+      if (!turnId.ok) return turnId.event;
+      const messageId = requireSegmentMessageId(envelope);
+      if (!messageId.ok) return messageId.event;
+      return {
+        kind: "output_audio_features",
         messageId: messageId.messageId,
         turnId: turnId.turnId,
         payload: parsed.payload,

@@ -72,7 +72,13 @@ export interface InboundDispatchDeps {
       turnId: string | null,
       messageId: string,
       material: OutputSegmentMaterial,
+    sequence: number,
     ) => OutputSegmentCommitResult;
+  appendAudioFeatures: (
+    turnId: string,
+    messageId: string,
+    payload: import("../../types/protocol.js").OutputAudioFeaturesPayload,
+  ) => void;
   };
   pushHistory: (role: string, text: string) => void;
   rejectMotionLabRawEvent: (eventId: string, reason: string) => void;
@@ -150,6 +156,7 @@ export async function dispatchInboundEvent(
       deps.markDesktopSettingsSyncComplete(event.envelope);
       return;
     case "output_segment":
+    case "output_audio_features":
     case "output_transcription":
       await dispatchInboundOutputEvent(deps, event);
       return;

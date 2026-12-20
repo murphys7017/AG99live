@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -44,6 +45,9 @@ from .runtime.plugin_runtime import (
     unregister_control_platform,
 )
 from .runtime.state import RuntimeState
+from .motion.compiler import MotionPlanService
+from .motion.motion_intent import resolve_selected_semantic_axis_profile
+from .motion.payload_dispatch import resolve_motion_payload_schema_version
 from .protocol.builder import build_system_motion_tuning_samples_state
 from .protocol.constants import (
     TYPE_SYSTEM_DESKTOP_RUNTIME_SETTINGS,
@@ -61,6 +65,10 @@ from .runtime.desktop_presence_broker import DesktopPresenceBroker
 from .runtime.desktop_state import DesktopStateStore
 from .runtime.desktop_snapshot_reader import read_latest_desktop_frame
 from .protocol.desktop_presence import SCHEMA as PRESENCE_SCHEMA
+from .protocol.schema_versions import (
+    MOTION_INTENT_V4_SCHEMA_VERSION,
+    PARAMETER_PLAN_V3_SCHEMA_VERSION,
+)
 from .runtime.session_state import SessionState
 from .runtime.turn_identity_map import TurnIdentityMap
 from .transport.websocket_server import WebSocketTransport
@@ -283,6 +291,15 @@ class OLVPetPlatformAdapter(Platform):
             self.desktop_state_store,
         )
         self._motion_preview_pending: dict[str, asyncio.Future[str]] = {}
+        self.motion_plan_service = MotionPlanService(
+            get_profile_snapshot=lambda: resolve_selected_semantic_axis_profile(
+                runtime_state=self.runtime_state,
+                require_prompt_axes=False,
+            ),
+            get_settings_snapshot=lambda: get_persisted_desktop_settings(
+                self.platform_id
+            ),
+        )
         self.desktop_settings_broker = DesktopSettingsBroker(
             send_json=self.transport.send_json,
             is_connected=lambda: self.transport._ws_client is not None,
@@ -509,6 +526,7 @@ class OLVPetPlatformAdapter(Platform):
                 await self._reset_connection_runtime("adapter_stopped")
             except Exception:
                 logger.exception("AG99live runtime cleanup failed while run() stopped")
+            await self.turn_coordinator.output_segments.close()
             await self.interaction_orchestrator.close()
             await self.feature_runtime.stop()
             unregister_control_platform(self.platform_id, self)
@@ -893,6 +911,36 @@ class OLVPetPlatformAdapter(Platform):
         compiled_semantic_motion: dict[str, Any] | None = None,
     ) -> str:
         """Return a desktop rejection reason, or an empty string on acceptance."""
+        if (
+            isinstance(motion, dict)
+            and resolve_motion_payload_schema_version(motion)
+            == MOTION_INTENT_V4_SCHEMA_VERSION
+        ):
+            if "axis_values" not in motion:
+                return "motion_preview_raw_intent_kind_unsupported"
+            if semantic_motion is not None or compiled_semantic_motion is not None:
+                return "motion_preview_raw_intent_payload_conflict"
+            result = self.motion_plan_service.compile_manual_pose_intent(motion)
+            if not result.ok or result.plan is None:
+                return result.reason or "motion_preview_manual_pose_invalid"
+            if not isinstance(result.semantic_motion, Mapping):
+                return "motion_preview_compiled_semantic_motion_missing"
+            motion = dict(result.plan)
+            semantic_motion = dict(result.semantic_motion)
+        if (
+            isinstance(motion, dict)
+            and resolve_motion_payload_schema_version(motion)
+            == PARAMETER_PLAN_V3_SCHEMA_VERSION
+        ):
+            if not isinstance(semantic_motion, dict):
+                return "motion_preview_semantic_motion_missing"
+            result = self.motion_plan_service.validate_precompiled_plan(
+                motion,
+                semantic_motion=semantic_motion,
+            )
+            if not result.ok or result.plan is None:
+                return result.reason or "motion_preview_parameter_plan_invalid"
+            motion = dict(result.plan)
         if self._motion_preview_pending:
             return "motion_preview_busy"
         try:
@@ -993,6 +1041,7 @@ class OLVPetPlatformAdapter(Platform):
                 await self._reset_connection_runtime("adapter_terminated")
             except Exception:
                 logger.exception("AG99live runtime cleanup failed during terminate()")
+            await self.turn_coordinator.output_segments.close()
             await self.interaction_orchestrator.close()
             await self.feature_runtime.stop()
             self.desktop_settings_broker.fail_pending("adapter_terminated")

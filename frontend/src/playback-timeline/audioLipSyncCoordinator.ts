@@ -6,6 +6,7 @@ import type {
   PlaybackTimelineLipSyncRuntime,
   PlaybackTimelineLipSyncRuntimeCallbacks,
 } from "./lipSyncSink.js";
+import type { OutputAudioFeatureFrame } from "../types/protocol.js";
 
 export interface PlaybackTimelineAudioLipSyncSink {
   attachAudio(event: PlaybackTimelineAudioSourceContext): void;
@@ -25,6 +26,11 @@ export function createPlaybackTimelineAudioLipSyncSink(options: {
   createLipSyncRuntime: (
     callbacks: PlaybackTimelineLipSyncRuntimeCallbacks,
   ) => PlaybackTimelineLipSyncRuntime;
+  getAudioFeatures: (
+    turnId: string | null,
+    messageId: string,
+    elapsedMs: number,
+  ) => OutputAudioFeatureFrame | null;
   markLipSyncTimelineStarted: (
     turnId: string | null,
     messageId: string,
@@ -92,9 +98,14 @@ export function createPlaybackTimelineAudioLipSyncSink(options: {
           return duration === null || elapsed === null ? null : Math.max(0, duration - elapsed);
         },
         onSpeechPosture: () => reportLatencyStage("speech_posture_visible", options.turnId, null, options.messageId),
-        getAudioCurrentTimeSeconds: event.getAudioCurrentTimeSeconds,
+        getAudioFeatureFrame: () => {
+          if (!event.clock.isPlaying()) return null;
+          const elapsedMs = event.clock.getCurrentTimeMs();
+          return elapsedMs === null
+            ? null
+            : options.getAudioFeatures(options.turnId, options.messageId, elapsedMs);
+        },
         isCurrentAudio: event.isCurrentAudio,
-        speechOutput: event.speechOutput,
       });
     },
     async prepare() {
