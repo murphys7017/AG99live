@@ -20,7 +20,7 @@
 
 ## 1.1 当前进度快照
 
-审阅基线：2026-12-16，AG99live 源码工作区（含未提交修改）。源码实现状态与桌面实测状态必须分开记录。
+审阅基线（本轮修改前）：2026-12-16，AG99live `main` 工作区干净，HEAD 为 `5b0b2408`，与 `origin/main` 同步。AstrBot 磁盘配置选择 `Mk6_1.0`；这不证明运行中的 Electron/AstrBot 进程已加载当前构建。源码实现状态与桌面实测状态必须分开记录。
 
 | 工作流 | 当前实现 | 验收状态 |
 | --- | --- | --- |
@@ -36,7 +36,7 @@
 | Web Motion Lab | 浏览器提交 raw intent/轴编辑值到 Adapter preview API；Adapter 编译或校验保存的 parameter plan 后发送桌面预览 | 生产预览入口已接入 Python；历史 `compiled_semantic_motion` 仅作样例/诊断 DTO，不再作为编译输入 |
 | Electron / bridge 预览 | `previewMotionIntent()` 只允许已由 Adapter 编译的动作资源；`previewRecordedParameterPlan()` 校验身份后重放计划 | Electron 不再编译 raw semantic intent 或历史 compiled semantic DTO |
 | 版本与运行证据 | Python 3.12 compileall、protocol manifest、完整 TypeScript typecheck、Adapter 控制页生产构建和 `git diff --check` 已通过；协议边界烟测接受合法上下文、拒绝旧 revision/未知字段。构建产物提交 raw `engine.motion_intent.v4`，不含旧 `compiled_semantic_motion` 编译输入 | 静态检查不覆盖真实 AstrBot、TTS、OLV、模型参数和嘴型观感 |
-| 随项目提供的模型口型声明 | Mk6 与 DeepSeek 的 `.model3.json` 将 `ParamMouthOpenY` 放在 `LipSync` 组；YaDianNa 的组存在但 `Ids` 为空，尽管模型 CDI/Physics 文件中有 `ParamMouthOpenY` | 已修正 AG99live 源码中的 YaDianNa 声明；部署、重载和桌面观感尚未验收。用户实际测试模型尚未确认 |
+| Mk6 模型口型声明 | Mk6 的 `.model3.json` 将 `ParamMouthOpenY` 放在 `LipSync` 组；Physics 将其作为输入驱动 `PhyMouth1/2` | 源码与 AstrBot 部署目录声明一致，磁盘配置选择 `Mk6_1.0`；运行进程加载状态和桌面观感尚未验收 |
 
 ### 当前嘴型故障判断
 
@@ -44,15 +44,15 @@
 
 首批特征等待边界已经修正：Electron 在首批 PCM 预缓冲后最多等待 120 ms；超时只释放音频起播，不把当前特征轨标为 unavailable，后续仍可接收并采样迟到特征。缓存 WAV 由 Adapter 启动后台分析后立即发布输出段，分析完成后继续发送特征。两种路径仍需分别验证，不能把等待超时推断成所有 TTS 都会闭嘴。
 
-源码与 AstrBot 部署目录中的 Mk6、DeepSeek 模型均声明 `ParamMouthOpenY`；YaDianNa 原先的 LipSync `Ids` 为空。Cubism 会据此得到零个 LipSync 参数，即使其 CDI/Physics 文件中有同名参数，桌面音频特征也不会生成嘴部贡献。源码模型声明已补为 `ParamMouthOpenY`，仍需通过部署和实际重载确认用户是否正在使用 YaDianNa，以及模型开合观感是否恢复。
+Mk6 源码与 AstrBot 部署目录中的模型都声明 `ParamMouthOpenY`，当前磁盘配置也选择 `Mk6_1.0`。静态配置正确仍不能证明运行进程已加载它，也不能证明嘴型参数在真实播放时发生变化。
 
 ### 嘴型诊断顺序
 
 1. 确认测试客户端与 Adapter 来自当前源码构建，记录实际模型和使用的是完整 WAV 还是 OLV；用一条短 TTS 固定 `turn_id`、`message_id`、`sequence` 和 `stream_id`。
 2. 检查 Adapter 是否对该身份发出 `ready` 特征，首批/总帧数、时间范围、`lip_sync_intensity` 最小值和最大值；日志只记录摘要，不记录 PCM 或完整特征正文。
 3. 检查 Electron 是否接受同身份特征，是否发生 `audio feature batch rejected`、首批等待超时或 unavailable；检查 `speech-audio:<turn_id>:<message_id>:<serial>` 的采样数量、强度范围和实际参数贡献。
-4. 检查实际加载模型的 LipSync 参数 ID、参数范围和 `_lipsync` 状态；确认 mixer 产生 `ParamMouthOpenY` 贡献及其最终写入值是否变化，或被后续模型处理覆盖。
-5. 按首个失败边界修复。随项目提供的 YaDianNa LipSync ID 缺失已经在源码修正；仍不得把此静态修正当作用户现场问题已解决，也不得先盲目放大嘴型系数。
+4. 检查实际加载模型的 LipSync 参数 ID、参数范围和 `_lipsync` 状态；对比 Mixer 解析值、Physics/Pose 后的帧暂存值和提交到 Cubism 的值。
+5. 按首个失败边界修复；不得把静态配置检查当作用户现场问题已解决，也不得先盲目放大嘴型系数。
 6. 同一模型分别验收完整 TTS 和 OLV：嘴型确实开合、与音频同步；打断后特征和口型状态清理；无口型参数模型仍能正常播放。
 
 诊断结果应使用同一段身份串起 Adapter、Electron track、播放采样与 Cubism 参数记录。若问题依赖桌面现场信息，保留 Phase 1 为未验收状态，不把未验证假设写成根因；Phase 2 静态迁移可以继续。
@@ -515,10 +515,10 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 
 ### Phase 1：音频特征服务
 
-**状态：实现与源码诊断已接入，真实桌面验收未完成。**Adapter 侧记录特征批次/范围，Electron 侧记录按段采样和实际口型参数贡献；不要重复搭建已有 Runtime、协议或消费链。嘴型现场验收与 CPU/延迟基线仍需完成。Phase 2 的静态编译迁移可继续，但不得把 Phase 1 标记为完成。
+**状态：实现与源码诊断已接入，真实桌面验收未完成。**Adapter 侧记录特征批次/范围，Electron 侧记录按段采样；Live2D 诊断跳过零强度帧，并对每段最多两帧记录 Mixer 解析值、Physics/Pose 后的帧暂存值和提交到 Cubism 的值。不要重复搭建已有 Runtime、协议或消费链。嘴型现场验收与 CPU/延迟基线仍需完成。Phase 2 的静态编译迁移可继续，但不得把 Phase 1 标记为完成。
 
 1. 确认 Adapter 与 Electron 运行版本、实际模型和 `_lipsync` 状态；分别记录完整 WAV 与 OLV 测试。
-2. 为一段真实 TTS 建立有界诊断摘要，沿相同身份记录 Adapter 特征状态/数值范围、Electron 接收与拒绝、播放采样值、模型参数配置和最终 mixer 写入值。
+2. 为一段真实 TTS 建立有界诊断摘要，沿相同身份记录 Adapter 特征状态/数值范围、Electron 接收与拒绝、播放采样值、模型参数配置、Mixer 解析值、Physics/Pose 后帧暂存值及最终提交值。
 3. 根据第一个失败边界修复：Adapter 无有效帧、身份/时序错配、特征生产迟到、参数未配置/关闭，或 Cubism 写入被覆盖。120 ms 只允许作为播放起播等待上限，不能把等待超时当作永久不可用；保持分析故障与音频播放解耦。
 4. 在同一模型上重新验收完整 WAV 和 OLV 的嘴型开合与同步，并验证打断清理和无 LipSync 参数模型的正常播放。
 5. 记录 CPU/内存、首帧等待和真实观感结果；没有目标桌面结果前不得标记 Phase 1 完成，也不得删除/替换任何实际仍在生产使用的路径。

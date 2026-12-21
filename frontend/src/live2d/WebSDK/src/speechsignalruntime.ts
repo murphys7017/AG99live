@@ -157,9 +157,11 @@ export class SpeechSignalRuntime {
       : rawGain;
   }
 
-  public getLipSyncDiagnosticSourceId(): string | null {
+  public getLipSyncDiagnosticSourceId(lipSyncIntensity: number): string | null {
     if (
       this.activeSourceId === null
+      || !Number.isFinite(lipSyncIntensity)
+      || lipSyncIntensity <= 0
       || this.lipSyncDiagnosticFrameCount >= LIP_SYNC_DIAGNOSTIC_FRAME_LIMIT
     ) {
       return null;

@@ -43,6 +43,18 @@ export interface ActiveParameterFrameResult {
   parameters: readonly ResolvedParameterFrameEntry[];
 }
 
+interface PendingLipSyncDiagnosticFrame {
+  sourceId: string;
+  lipSyncIntensity: number;
+  lipSyncContributionCount: number;
+  parameters: readonly {
+    parameterId: string;
+    parameterIndex: number;
+    baseValue: number;
+    resolvedValue: number;
+  }[];
+}
+
 /**
  * Owns AG99's active parameter sources. Cubism lifecycle, Physics, and draw
  * remain in LAppModel. It resolves ambient plans and foreground sources into
@@ -58,6 +70,7 @@ export class ActiveParameterRuntime {
   private interactionGaze: ActiveInteractionGazeState | null = null;
   private readonly idlePlans = new Map<string, ActiveIdlePlan>();
   private idlePlanSequence = 0;
+  private pendingLipSyncDiagnosticFrame: PendingLipSyncDiagnosticFrame | null = null;
 
   public startIdlePlan(
     state: ActiveDirectParameterFrameState,
@@ -123,6 +136,7 @@ export class ActiveParameterRuntime {
     this.interactionSway = null;
     this.interactionGaze = null;
     this.idlePlans.clear();
+    this.pendingLipSyncDiagnosticFrame = null;
     this.mixer.reset();
   }
 
@@ -197,6 +211,7 @@ export class ActiveParameterRuntime {
     source: string,
     deltaTimeSeconds: number,
   ): ActiveParameterFrameFailure | null {
+    this.pendingLipSyncDiagnosticFrame = null;
     const reason = this.mixer.beginParameterFrame(model, source, deltaTimeSeconds);
     return reason ? { owner: "mixed", reason } : null;
   }
@@ -206,11 +221,44 @@ export class ActiveParameterRuntime {
   }
 
   public commitFrame(model: CubismModel | null): ActiveParameterFrameFailure | null {
+    const diagnosticFrame = this.pendingLipSyncDiagnosticFrame;
+    this.pendingLipSyncDiagnosticFrame = null;
     if (!model) {
       return { owner: "mixed", reason: "parameter_mixer_model_unavailable" };
     }
+    const preCommitValues = diagnosticFrame?.parameters.map((parameter) => {
+      try {
+        return model.getParameterValueByIndex(parameter.parameterIndex);
+      } catch {
+        return null;
+      }
+    }) ?? [];
     const reason = this.mixer.commitParameterFrame(model);
-    return reason ? { owner: "mixed", reason } : null;
+    if (reason) return { owner: "mixed", reason };
+    if (diagnosticFrame) {
+      try {
+        this.speechSignals.markLipSyncDiagnosticFrameLogged(diagnosticFrame.sourceId);
+        console.info("[LAppModel] Lip-sync parameter frame committed.", {
+          mode: "lip_sync",
+          audioSourceId: diagnosticFrame.sourceId,
+          lipSyncIntensity: diagnosticFrame.lipSyncIntensity,
+          lipSyncContributionCount: diagnosticFrame.lipSyncContributionCount,
+          parameters: diagnosticFrame.parameters.map((parameter, index) => ({
+            parameterId: parameter.parameterId,
+            baseValue: parameter.baseValue,
+            resolvedValue: parameter.resolvedValue,
+            preCommitValue: preCommitValues[index],
+            committedValue: model.getParameterValueByIndex(parameter.parameterIndex),
+          })),
+        });
+      } catch (error) {
+        console.error("[LAppModel] Lip-sync parameter diagnostic failed.", {
+          audioSourceId: diagnosticFrame.sourceId,
+          error,
+        });
+      }
+    }
+    return null;
   }
 
   public applyFrame(input: {
@@ -315,7 +363,7 @@ export class ActiveParameterRuntime {
       this.speechSignals.onSpeechPosture = undefined;
     }
     const lipSyncDiagnosticSourceId = execution.lipSyncContributionCount > 0
-      ? this.speechSignals.getLipSyncDiagnosticSourceId()
+      ? this.speechSignals.getLipSyncDiagnosticSourceId(input.lipSyncIntensity)
       : null;
     if (execution.directPlan.shouldLogFrame && planState) {
       console.info("[LAppModel] Active parameter frame resolved.", {
@@ -339,10 +387,9 @@ export class ActiveParameterRuntime {
       planState.diagnosticFrameCount += 1;
     }
     if (lipSyncDiagnosticSourceId) {
-      console.info("[LAppModel] Active parameter frame resolved.", {
-        mode: "lip_sync",
-        audioSourceId: lipSyncDiagnosticSourceId,
-        directPlanContributionCount: execution.directPlan.contributions.length,
+      this.pendingLipSyncDiagnosticFrame = {
+        sourceId: lipSyncDiagnosticSourceId,
+        lipSyncIntensity: input.lipSyncIntensity,
         lipSyncContributionCount: execution.lipSyncContributionCount,
         parameters: execution.parameters
           .filter((parameter) => parameter.contributions.some(
@@ -350,16 +397,11 @@ export class ActiveParameterRuntime {
           ))
           .map((parameter) => ({
             parameterId: parameter.parameterIdRaw,
+            parameterIndex: parameter.parameterIndex,
             baseValue: parameter.baseValue,
-            unclampedValue: parameter.unclampedValue,
-            value: parameter.value,
-            clamped: parameter.clamped,
-            contributions: parameter.contributions,
+            resolvedValue: parameter.value,
           })),
-      });
-    }
-    if (lipSyncDiagnosticSourceId) {
-      this.speechSignals.markLipSyncDiagnosticFrameLogged(lipSyncDiagnosticSourceId);
+      };
     }
     return {
       failure: null,
