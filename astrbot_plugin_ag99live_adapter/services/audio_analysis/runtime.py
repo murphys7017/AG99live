@@ -36,6 +36,7 @@ class _AudioAnalysisStream:
     queue: asyncio.Queue[bytes | None] = field(
         default_factory=lambda: asyncio.Queue(maxsize=MAX_PCM_QUEUE_CHUNKS)
     )
+    buffer_space_available: asyncio.Event = field(default_factory=asyncio.Event)
     first_features: asyncio.Future[str] | None = None
     worker: asyncio.Task[None] | None = None
     producer: asyncio.Task[None] | None = None
@@ -313,14 +314,27 @@ class AudioAnalysisRuntime:
         stream: _AudioAnalysisStream,
         pcm16le: bytes,
     ) -> bool:
-        if (
-            len(pcm16le) > stream.max_buffered_bytes
-            or stream.buffered_bytes + len(pcm16le) > stream.max_buffered_bytes
-        ):
+        if len(pcm16le) > stream.max_buffered_bytes:
             stream.failure_reason = "audio_analysis_queue_overflow"
             return False
-        await stream.queue.put(pcm16le)
+
+        while not stream.failure_reason:
+            if stream.buffered_bytes + len(pcm16le) <= stream.max_buffered_bytes:
+                break
+            stream.buffer_space_available.clear()
+            if stream.buffered_bytes + len(pcm16le) <= stream.max_buffered_bytes:
+                continue
+            await stream.buffer_space_available.wait()
+        if stream.failure_reason:
+            return False
+
         stream.buffered_bytes += len(pcm16le)
+        try:
+            await stream.queue.put(pcm16le)
+        except BaseException:
+            stream.buffered_bytes = max(0, stream.buffered_bytes - len(pcm16le))
+            stream.buffer_space_available.set()
+            raise
         stream.submitted_samples += len(pcm16le) // 2
         return True
 
@@ -370,6 +384,7 @@ class AudioAnalysisRuntime:
                     sample_offset=stream.processor.received_samples,
                 )
                 stream.buffered_bytes = max(0, stream.buffered_bytes - len(chunk))
+                stream.buffer_space_available.set()
                 pending_frames.extend(frames)
                 if stream.feature_seq == 0 and pending_frames:
                     if not await self._publish_frames(stream, pending_frames, final=False):
@@ -386,10 +401,13 @@ class AudioAnalysisRuntime:
             stream.failure_reason = f"audio_analysis_failed:{type(exc).__name__}"
             await self._publish_unavailable(stream, stream.failure_reason)
         finally:
+            stream.buffer_space_available.set()
             if stream.first_features and not stream.first_features.done():
                 stream.first_features.set_result("unavailable")
             if stream.failure_reason:
                 stream.state.reset()
+                if stream.producer is not None and not stream.producer.done():
+                    stream.producer.cancel()
             if self._streams.get(key) is stream:
                 self._streams.pop(key, None)
 
@@ -526,6 +544,7 @@ class AudioAnalysisRuntime:
                 break
             if queued is not None:
                 stream.buffered_bytes = max(0, stream.buffered_bytes - len(queued))
+        stream.buffer_space_available.set()
         self._enqueue_terminal(stream)
 
     def _require_available(self) -> None:
