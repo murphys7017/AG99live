@@ -20,7 +20,7 @@
 
 ## 1.1 当前进度快照
 
-审阅基线：2026-12-16，AG99live `main` 的 HEAD 为 `854e14e6`，本地领先 `origin/main` 一个提交。该提交的 post-commit hook 已同步 Adapter；本轮清理尚未提交或部署。Electron 生产构建已通过，但运行中的桌面进程是否加载新构建仍未确认。AstrBot 磁盘配置选择 `Mk6_1.0`；源码实现状态与桌面实测状态必须分开记录。
+审阅基线：2026-12-16，AG99live `main` 的 HEAD 为 `39b484c3`，本地领先 `origin/main` 两个提交。该提交的 post-commit hook 已部署 Adapter，AstrBot 插件重载与 Electron 运行进程更新状态仍待确认。Electron 生产构建已通过；AstrBot 磁盘配置选择 `Mk6_1.0`。源码实现状态与桌面实测状态必须分开记录。
 
 | 工作流 | 当前实现 | 验收状态 |
 | --- | --- | --- |
@@ -576,7 +576,7 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 2. **已完成：**删除 `frontend/src/model-engine/compiler/`、`composer/`、`runtime/speechOnlyMotion.ts` 与旧 ambient scheduler；历史 DTO parser 已移入 `model-engine/history/`。
 3. **已完成：**保留桌面侧 PlaybackTimeline、活动段身份、Director 准入/释放及 parameter mixer；这些不是编译实现。
 4. **已完成：**当前架构、状态、Adapter README 和协议说明已更新为 Python 计划生产边界。
-5. `854e14e6` 的 post-commit hook 已部署当时的 Adapter。当前清理尚未提交或部署；本轮 Electron typecheck/production build、Python 3.9 compileall 和 protocol manifest 检查已通过。仓库内 Web Motion Lab 构建产物包含 raw `engine.motion_intent.v4` 输入与 `engine.parameter_plan.v3` 结果路径；AstrBot 重载和真实桌面播放仍未验收。Python 3.12 与 Ruff 当前不可用。
+5. `39b484c3` 已提交，post-commit hook 已将 Adapter 部署到 AstrBot；需重载插件。本轮 Electron `npm run build`、uv 环境 Python 3.12 compileall、Ruff 对 `motion_intent.py` 的检查和 protocol manifest 检查均已通过。仓库内 Web Motion Lab 构建产物包含 raw `engine.motion_intent.v4` 输入与 `engine.parameter_plan.v3` 结果路径；真实桌面播放仍未验收。
 6. **本轮清理完成：**删除 TS 与 Python 中均无引用的 `MAX_IDLE_MOTION_STEPS`，并修正记录参数计划预览的来源标签。保留 `compiled_semantic_motion` 调参样例/诊断 DTO；实际回放使用单独的 `engine.parameter_plan.v3`。
 
 **代码完成条件：**生产 TS 没有 motion compiler/composer 或 raw audio analyzer；Python 是唯一语义计划/特征生产者；TypeScript 负责校验、按时钟执行和渲染。该条件已满足。全计划最终验收仍需 TS/Python 行为 parity 证据、目标桌面嘴型诊断以及真实 TTS/OLV/打断场景记录。
