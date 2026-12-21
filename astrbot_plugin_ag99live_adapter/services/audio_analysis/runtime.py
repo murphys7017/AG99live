@@ -14,12 +14,14 @@ from uuid import uuid4
 import numpy as np
 
 from ...protocol.audio_features import build_output_audio_features
+from ...protocol.binary_audio import MAX_OUTPUT_AUDIO_BYTES
 from .contracts import AudioFeatureFrame, AudioStreamIdentity
 from .dsp import AudioDspProcessor, SpeechSignalState
 
 SendJson = Callable[[dict[str, Any]], Awaitable[bool]]
 MAX_PCM_QUEUE_CHUNKS = 8
 MAX_PCM_QUEUE_DURATION_MS = 500
+MAX_PCM_STREAM_BUFFER_BYTES = MAX_OUTPUT_AUDIO_BYTES * 2
 PCM_ANALYSIS_CHUNK_FRAMES = 4096
 FEATURE_BATCH_SIZE = 3
 logger = logging.getLogger(__name__)
@@ -96,6 +98,10 @@ class AudioAnalysisRuntime:
         if len(self._streams) >= self._max_streams:
             raise RuntimeError("audio_analysis_stream_capacity_exhausted")
         stream = self._create_ordered_stream(identity, sample_rate)
+        stream.max_buffered_bytes = max(
+            stream.max_buffered_bytes,
+            MAX_PCM_STREAM_BUFFER_BYTES,
+        )
         self._speech_streams[identity.turn_id] = stream
         self._streams[key] = stream
         stream.worker = asyncio.create_task(
