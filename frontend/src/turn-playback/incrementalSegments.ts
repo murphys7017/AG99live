@@ -5,6 +5,8 @@ import type {
   OutputSegmentMotionExecutionPayload,
 } from "../types/motion.js";
 import { SCHEMA_PARAMETER_PLAN_V3 } from "../types/protocolSchema.generated.js";
+import { parseSemanticParameterPlan } from "../model-engine/planParser.js";
+import { isObject } from "../utils/guards.js";
 
 export type IncrementalResource = "text" | "audio" | "motion";
 export type IncrementalStatus = "completed" | "failed" | "cancelled";
@@ -36,6 +38,46 @@ const MAX_SEGMENTS = 256;
 const MAX_SEGMENT_TEXT_UNITS = 65536;
 const MAX_TURN_TEXT_UNITS = 262144;
 
+function normalizeIncrementalMotionPayload(
+  value: unknown,
+  normalizeMotionPayload: MotionPayloadNormalizer,
+  getMotionPlanProfileIdentity: () => {
+    modelId: string;
+    profileId: string;
+    profileRevision: number;
+  } | null,
+):
+  | { ok: true; payload: OutputSegmentMotionExecutionPayload }
+  | { ok: false; reason: string } {
+  if (isObject(value) && value.schema_version === SCHEMA_PARAMETER_PLAN_V3) {
+    if (
+      typeof value.profile_revision !== "number"
+      || !Number.isSafeInteger(value.profile_revision)
+      || value.profile_revision <= 0
+    ) {
+      return { ok: false, reason: "parameter_plan_profile_revision_invalid" };
+    }
+    const parsed = parseSemanticParameterPlan(value);
+    if (!parsed.ok) return { ok: false, reason: parsed.reason };
+    const profile = getMotionPlanProfileIdentity();
+    if (!profile) {
+      return { ok: false, reason: "parameter_plan_profile_identity_unavailable" };
+    }
+    if (
+      parsed.value.model_id !== profile.modelId
+      || parsed.value.profile_id !== profile.profileId
+      || parsed.value.profile_revision !== profile.profileRevision
+    ) {
+      return { ok: false, reason: "parameter_plan_profile_identity_mismatch" };
+    }
+    return { ok: true, payload: { kind: "parameter_plan", plan: parsed.value } };
+  }
+  const normalized = normalizeMotionPayload(value);
+  return normalized.ok
+    ? { ok: true, payload: normalized.payload }
+    : normalized;
+}
+
 export function cancelIncrementalProduction(session: TurnPlaybackSession, reason: string): void {
   for (const segment of session.segments.values()) {
     if (!segment.incremental) continue;
@@ -64,6 +106,11 @@ export function createIncrementalSegmentWriter(options: {
   requireSession(turnId: string): TurnPlaybackSession;
   markReady(turnId: string): void;
   normalizeMotionPayload: MotionPayloadNormalizer;
+  getMotionPlanProfileIdentity: () => {
+    modelId: string;
+    profileId: string;
+    profileRevision: number;
+  } | null;
 }) {
   const textUnits = new WeakMap<TurnPlaybackSession, number>();
 
@@ -191,7 +238,11 @@ export function createIncrementalSegmentWriter(options: {
       || (state.motionAnchor !== null && state.motionAnchor !== anchor)) {
       throw new Error("incremental_output_motion_anchor_invalid");
     }
-    const normalized = options.normalizeMotionPayload(payload);
+    const normalized = normalizeIncrementalMotionPayload(
+      payload,
+      options.normalizeMotionPayload,
+      options.getMotionPlanProfileIdentity,
+    );
     if (!normalized.ok) throw new Error(`incremental_output_motion_payload_invalid:${normalized.reason}`);
     state.motionRevision = revision;
     state.motionAnchor = anchor;

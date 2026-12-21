@@ -31,8 +31,20 @@ export interface DesktopRuntimeFoundation {
 }
 
 export function createDesktopRuntimeFoundation(): DesktopRuntimeFoundation {
-  const sessionStore = useTurnPlaybackSessionStore({ normalizeMotionPayload });
   const modelSync = createModelSync();
+  const sessionStore = useTurnPlaybackSessionStore({
+    normalizeMotionPayload,
+    getMotionPlanProfileIdentity: () => {
+      const profile = modelSync.selectedModel.value?.semantic_axis_profile;
+      return profile
+        ? {
+            modelId: profile.model_id,
+            profileId: profile.profile_id,
+            profileRevision: profile.revision,
+          }
+        : null;
+    },
+  });
   const live2dRuntime = createWindowLive2dRuntimePort(
     () => buildSpeechPostureBindings(modelSync.selectedModel.value),
   );
