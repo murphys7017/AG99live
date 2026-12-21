@@ -1,4 +1,4 @@
-import type { NormalizedMotionPayload } from "../../types/motion.js";
+import type { OutputSegmentMotionExecutionPayload } from "../../types/motion.js";
 import type {
   InboundPayloadContext,
 } from "./contracts.js";
@@ -15,7 +15,7 @@ const MAX_PENDING_INBOUND_MOTION_PAYLOADS = 64;
 const PENDING_INBOUND_MOTION_TTL_MS = 30_000;
 
 export interface PendingInboundMotionPayload {
-  payload: NormalizedMotionPayload;
+  payload: OutputSegmentMotionExecutionPayload;
   messageId: string;
   turnId: string;
   assistantText: string;
@@ -46,7 +46,7 @@ export interface StartPayloadContext {
 }
 
 export interface PendingMotionPreparation {
-  payload: NormalizedMotionPayload;
+  payload: OutputSegmentMotionExecutionPayload;
   context: StartPayloadContext;
 }
 
@@ -54,7 +54,7 @@ interface MotionRuntimeSchedulerHooks {
   onPendingStateChanged: (pendingCount: number, pendingMessageId: string) => void;
   onPendingStatus: (message: string) => void;
   onStartPayload: (
-    payload: NormalizedMotionPayload,
+    payload: OutputSegmentMotionExecutionPayload,
     context: StartPayloadContext,
   ) => boolean;
   onStartFailed?: (context: StartPayloadContext) => void;
@@ -355,7 +355,7 @@ export function createMotionRuntimeScheduler(
   }
 
   function queueInboundPayload(
-    payload: NormalizedMotionPayload,
+    payload: OutputSegmentMotionExecutionPayload,
     context: InboundPayloadContext,
   ): boolean {
     console.info("[MotionRuntimeScheduler] inbound motion payload received.", {

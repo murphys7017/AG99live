@@ -3,6 +3,7 @@ import type {
   ControlErrorPayload,
   ControlTurnFinishedPayload,
   OutputSegmentPayload,
+  OutputSegmentMotionSlot,
   OutputAudioFeatureFrame,
   OutputAudioFeaturesPayload,
   OutputExecutionPayload,
@@ -15,6 +16,8 @@ import type {
   SystemDesktopObservationRequestPayload,
   SystemServerInfoPayload,
 } from "../../types/protocol.js";
+import type { MotionPayloadNormalizer, OutputSegmentMotionExecutionPayload } from "../../types/motion.js";
+import { parseSemanticParameterPlan } from "../../model-engine/planParser.js";
 import {
   SPEECH_CUE_KINDS,
   SPEECH_CUE_POSITIONS,
@@ -22,8 +25,10 @@ import {
 import {
   PROTOCOL_SCHEMA_MANIFEST,
   PROTOCOL_VERSION,
+  SCHEMA_AMBIENT_ACTION_V1,
   SCHEMA_MOTION_INTENT_V4,
-  SCHEMA_OUTPUT_SEGMENT_V6,
+  SCHEMA_OUTPUT_SEGMENT_V7,
+  SCHEMA_PARAMETER_PLAN_V3,
 } from "../../types/protocolSchema.generated.js";
 import { SCHEMA_AUDIO_FEATURES_V1 } from "../../types/protocolSchema.generated.js";
 import {
@@ -50,6 +55,20 @@ function parseObjectPayload(
   return { ok: true, payload: record };
 }
 
+function asPlainRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null
+    ? value as Record<string, unknown>
+    : null;
+}
+
+type SegmentMotionResourcePayload = Extract<
+  OutputSegmentMotionSlot,
+  { state: "present"; message_type: "engine.motion_intent" }
+>["payload"];
+type SegmentMotionResourceSummary = NonNullable<SegmentMotionResourcePayload["summary"]>;
+
 function isAbsoluteUrlWithProtocol(
   value: string,
   protocols: readonly string[],
@@ -66,8 +85,8 @@ export function parseOutputSegmentPayload(
 ): PayloadParseResult<OutputSegmentPayload> {
   const record = parseObjectPayload(envelope);
   if (!record.ok) return record;
-  if (record.payload.schema_version !== SCHEMA_OUTPUT_SEGMENT_V6) {
-    return invalidPayload(envelope.type, "payload.schema_version", SCHEMA_OUTPUT_SEGMENT_V6);
+  if (record.payload.schema_version !== SCHEMA_OUTPUT_SEGMENT_V7) {
+    return invalidPayload(envelope.type, "payload.schema_version", SCHEMA_OUTPUT_SEGMENT_V7);
   }
   const rootKeys = validateExactKeys(
     envelope.type,
@@ -110,7 +129,7 @@ export function parseOutputSegmentPayload(
   return {
     ok: true,
     payload: {
-      schema_version: SCHEMA_OUTPUT_SEGMENT_V6,
+      schema_version: SCHEMA_OUTPUT_SEGMENT_V7,
       sequence,
       text: text.payload,
       audio: audio.payload,
@@ -409,7 +428,7 @@ function parseSegmentAudioSlot(type: string, value: unknown): PayloadParseResult
 }
 
 export function parseSegmentMotionSlot(type: string, value: unknown): PayloadParseResult<OutputSegmentPayload["motion"]> {
-  const slot = asRecord(value);
+  const slot = asPlainRecord(value);
   if (!slot) return invalidPayload(type, "payload.motion", "segment motion slot");
   if (slot.state === "pending") {
     const keys = validateExactKeys(type, "payload.motion", slot, ["state"]);
@@ -424,19 +443,7 @@ export function parseSegmentMotionSlot(type: string, value: unknown): PayloadPar
     if (!keys.ok) return keys;
     return { ok: true, payload: { state: "failed", reason: slot.reason.trim() } };
   }
-  const payload = asRecord(slot.payload);
-  const schemaVersion = payload?.schema_version;
-  const expectedMessageType = schemaVersion === SCHEMA_MOTION_INTENT_V4
-    ? "engine.motion_intent"
-    : null;
-  if (
-    slot.state === "present"
-    && slot.message_type === "engine.motion_intent"
-    && slot.message_type === expectedMessageType
-    && typeof slot.mode === "string"
-    && typeof slot.source === "string"
-    && payload
-  ) {
+  if (slot.state === "present") {
     const keys = validateExactKeys(
       type,
       "payload.motion",
@@ -444,18 +451,344 @@ export function parseSegmentMotionSlot(type: string, value: unknown): PayloadPar
       ["state", "message_type", "mode", "source", "payload"],
     );
     if (!keys.ok) return keys;
+    if (typeof slot.source !== "string" || !slot.source.trim()) {
+      return invalidPayload(type, "payload.motion.source", "non-empty string");
+    }
+    const payload = asPlainRecord(slot.payload);
+    if (!payload) {
+      return invalidPayload(type, "payload.motion.payload", "plain object");
+    }
+    if (slot.mode !== "expressive" && slot.mode !== "idle") {
+      return invalidPayload(type, "payload.motion.mode", "expressive or idle");
+    }
+
+    if (slot.message_type === "engine.parameter_plan") {
+      if (payload.schema_version !== SCHEMA_PARAMETER_PLAN_V3) {
+        return invalidPayload(
+          type,
+          "payload.motion.payload.schema_version",
+          SCHEMA_PARAMETER_PLAN_V3,
+        );
+      }
+      if (slot.mode !== payload.mode) {
+        return invalidPayload(type, "payload.motion.mode", "matching plan mode");
+      }
+      if (
+        typeof payload.profile_id !== "string" || !payload.profile_id.trim()
+        || typeof payload.model_id !== "string" || !payload.model_id.trim()
+        || typeof payload.profile_revision !== "number"
+        || !Number.isInteger(payload.profile_revision)
+        || payload.profile_revision <= 0
+      ) {
+        return invalidPayload(
+          type,
+          "payload.motion.payload",
+          "valid model/profile identity with a positive integer revision",
+        );
+      }
+      const plan = parseSemanticParameterPlan(payload);
+      if (!plan.ok) {
+        return invalidPayload(
+          type,
+          "payload.motion.payload",
+          `valid ${SCHEMA_PARAMETER_PLAN_V3} (${plan.reason})`,
+        );
+      }
+      if (plan.value.mode !== slot.mode) {
+        return invalidPayload(type, "payload.motion.mode", "matching plan mode");
+      }
+      return {
+        ok: true,
+        payload: {
+          state: "present",
+          message_type: "engine.parameter_plan",
+          mode: slot.mode,
+          source: slot.source.trim(),
+          payload: plan.value,
+        },
+      };
+    }
+
+    if (slot.message_type !== "engine.motion_intent") {
+      return invalidPayload(
+        type,
+        "payload.motion.message_type",
+        "engine.parameter_plan or engine.motion_intent",
+      );
+    }
+    if (payload.schema_version !== SCHEMA_MOTION_INTENT_V4) {
+      return invalidPayload(
+        type,
+        "payload.motion.payload.schema_version",
+        SCHEMA_MOTION_INTENT_V4,
+      );
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, "motion_steps")) {
+      return invalidPayload(
+        type,
+        "payload.motion.payload.motion_steps",
+        "motion_resource_id intent",
+      );
+    }
+    const resourceKeys = validateExactKeys(
+      type,
+      "payload.motion.payload",
+      payload,
+      [
+        "schema_version",
+        "profile_id",
+        "profile_revision",
+        "model_id",
+        "mode",
+        "intent_tags",
+        "emotion_label",
+        "motion_resource_id",
+        "summary",
+        "expression_intensity",
+      ],
+    );
+    if (!resourceKeys.ok) return resourceKeys;
+    if (
+      payload.mode !== slot.mode
+      || typeof payload.profile_id !== "string" || !payload.profile_id.trim()
+      || typeof payload.model_id !== "string" || !payload.model_id.trim()
+      || typeof payload.profile_revision !== "number"
+      || !Number.isInteger(payload.profile_revision)
+      || payload.profile_revision <= 0
+      || typeof payload.emotion_label !== "string" || !payload.emotion_label.trim()
+      || typeof payload.motion_resource_id !== "string" || !payload.motion_resource_id.trim()
+    ) {
+      return invalidPayload(
+        type,
+        "payload.motion.payload",
+        "motion resource intent with matching model/profile identity",
+      );
+    }
+    const intentTags = payload.intent_tags;
+    if (
+      !Array.isArray(intentTags)
+      || !intentTags.every((tag): tag is string => typeof tag === "string")
+    ) {
+      return invalidPayload(
+        type,
+        "payload.motion.payload.intent_tags",
+        "non-empty string[]",
+      );
+    }
+    const normalizedIntentTags = [...new Set(
+      intentTags.map((tag) => tag.trim()).filter(Boolean),
+    )].slice(0, 6);
+    if (normalizedIntentTags.length === 0) {
+      return invalidPayload(
+        type,
+        "payload.motion.payload.intent_tags",
+        "non-empty string[]",
+      );
+    }
+    let summary: SegmentMotionResourceSummary | undefined;
+    if (Object.prototype.hasOwnProperty.call(payload, "summary")) {
+      const parsedSummary = parseMotionResourceSummary(type, payload.summary);
+      if (!parsedSummary.ok) return parsedSummary;
+      summary = parsedSummary.payload;
+    }
+    const hasExpressionIntensity = Object.prototype.hasOwnProperty.call(
+      payload,
+      "expression_intensity",
+    );
+    const expressionIntensity = hasExpressionIntensity
+      ? parseMotionResourceExpressionIntensity(type, payload.expression_intensity)
+      : undefined;
+    if (hasExpressionIntensity && !expressionIntensity) {
+      return invalidPayload(
+        type,
+        "payload.motion.payload.expression_intensity",
+        "valid expression intensity metadata",
+      );
+    }
     return {
       ok: true,
       payload: {
         state: "present",
-        message_type: slot.message_type,
+        message_type: "engine.motion_intent",
         mode: slot.mode,
-        source: slot.source,
-        payload,
+        source: slot.source.trim(),
+        payload: {
+          ...payload,
+          schema_version: SCHEMA_MOTION_INTENT_V4,
+          profile_id: payload.profile_id.trim(),
+          profile_revision: payload.profile_revision,
+          model_id: payload.model_id.trim(),
+          mode: slot.mode,
+          intent_tags: normalizedIntentTags,
+          emotion_label: payload.emotion_label.trim(),
+          motion_resource_id: payload.motion_resource_id.trim(),
+          ...(summary ? { summary } : {}),
+          ...(expressionIntensity ? { expression_intensity: expressionIntensity } : {}),
+        },
       },
     };
   }
   return invalidPayload(type, "payload.motion", "valid tagged motion slot");
+}
+
+function parseMotionResourceSummary(
+  type: string,
+  value: unknown,
+): PayloadParseResult<SegmentMotionResourceSummary> {
+  const summary = asPlainRecord(value);
+  if (!summary) {
+    return invalidPayload(type, "payload.motion.payload.summary", "plain object");
+  }
+  const keys = validateExactKeys(
+    type,
+    "payload.motion.payload.summary",
+    summary,
+    [
+      "axis_count",
+      "active_groups",
+      "skeleton_groups",
+      "skeleton_groups_present",
+      "missing_skeleton_groups",
+      "max_delta_from_neutral",
+      "neutralish_axis_count",
+      "expressive_axis_count",
+      "neutralish_axes",
+      "expressive_axes",
+      "outside_soft_range_axes",
+      "pose_descriptors",
+    ],
+  );
+  if (!keys.ok) return keys;
+
+  const numericFields = [
+    "axis_count",
+    "max_delta_from_neutral",
+    "neutralish_axis_count",
+    "expressive_axis_count",
+  ] as const;
+  for (const field of numericFields) {
+    const fieldValue = summary[field];
+    if (fieldValue !== undefined
+      && (typeof fieldValue !== "number" || !Number.isFinite(fieldValue))) {
+      return invalidPayload(type, `payload.motion.payload.summary.${field}`, "finite number");
+    }
+  }
+  const stringArrayFields = [
+    "active_groups",
+    "skeleton_groups",
+    "skeleton_groups_present",
+    "missing_skeleton_groups",
+    "neutralish_axes",
+    "expressive_axes",
+    "outside_soft_range_axes",
+    "pose_descriptors",
+  ] as const;
+  for (const field of stringArrayFields) {
+    const fieldValue = summary[field];
+    if (
+      fieldValue !== undefined
+      && (!Array.isArray(fieldValue) || !fieldValue.every((item) => typeof item === "string"))
+    ) {
+      return invalidPayload(type, `payload.motion.payload.summary.${field}`, "string[]");
+    }
+  }
+  return {
+    ok: true,
+    payload: summary as SegmentMotionResourceSummary,
+  };
+}
+
+function parseMotionResourceExpressionIntensity(
+  type: string,
+  value: unknown,
+): NonNullable<
+  SegmentMotionResourcePayload["expression_intensity"]
+> | null {
+  const intensity = asPlainRecord(value);
+  if (!intensity) return null;
+  const keys = validateExactKeys(
+    type,
+    "payload.motion.payload.expression_intensity",
+    intensity,
+    ["level", "peak_score", "primary_travel_percent", "secondary_travel_percent"],
+  );
+  if (!keys.ok) return null;
+  const { level, peak_score, primary_travel_percent, secondary_travel_percent } = intensity;
+  if (
+    typeof level !== "number"
+    || !Number.isInteger(level)
+    || level < 0
+    || level > 3
+    || typeof peak_score !== "number"
+    || !Number.isInteger(peak_score)
+    || peak_score < 0
+    || peak_score > 10
+    || typeof primary_travel_percent !== "number"
+    || !Number.isInteger(primary_travel_percent)
+    || primary_travel_percent < 0
+    || primary_travel_percent > 100
+    || typeof secondary_travel_percent !== "number"
+    || !Number.isInteger(secondary_travel_percent)
+    || secondary_travel_percent < 0
+    || secondary_travel_percent > 100
+    || (level === 0 && (primary_travel_percent !== 0 || secondary_travel_percent !== 0))
+    || (level > 0 && (primary_travel_percent === 0 || secondary_travel_percent === 0))
+  ) {
+    return null;
+  }
+  return { level: level as 0 | 1 | 2 | 3, peak_score, primary_travel_percent, secondary_travel_percent };
+}
+
+export function resolvePresentSegmentMotionSlot(
+  type: string,
+  slot: Extract<OutputSegmentMotionSlot, { state: "present" }>,
+  normalize: MotionPayloadNormalizer,
+): PayloadParseResult<{
+  payload: OutputSegmentMotionExecutionPayload;
+  source: string;
+}> {
+  if (slot.message_type === "engine.parameter_plan") {
+    return {
+      ok: true,
+      payload: {
+        payload: { kind: "parameter_plan", plan: slot.payload },
+        source: slot.source,
+      },
+    };
+  }
+
+  const normalized = normalize(slot.payload);
+  if (!normalized.ok) {
+    return invalidPayload(
+      type,
+      "payload.motion.payload",
+      `valid motion resource intent (${normalized.reason})`,
+    );
+  }
+  const normalizedIntent = normalized.payload.kind === "semantic_intent"
+    ? normalized.payload.intent
+    : null;
+  if (
+    !normalizedIntent
+    || normalizedIntent.motion_resource_id !== slot.payload.motion_resource_id
+    || normalizedIntent.profile_id !== slot.payload.profile_id
+    || normalizedIntent.profile_revision !== slot.payload.profile_revision
+    || normalizedIntent.model_id !== slot.payload.model_id
+    || normalizedIntent.mode !== slot.mode
+  ) {
+    return invalidPayload(
+      type,
+      "payload.motion.payload",
+      "preserved motion resource and model/profile identity",
+    );
+  }
+  return {
+    ok: true,
+    payload: {
+      payload: normalized.payload,
+      source: slot.source,
+    },
+  };
 }
 
 function parseSegmentSpeechSlot(

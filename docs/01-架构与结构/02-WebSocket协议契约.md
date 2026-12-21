@@ -15,7 +15,7 @@ python scripts/check_protocol_schema_manifest.py
 - WebSocket 在解析边界校验协议版本、消息类型、信封基本字段和消息专属必填字段。前端要求 `timestamp` 为非空字符串；后端归一化入站消息时会为缺失的 `timestamp` 补当前 UTC 时间。`turn_id` 是否允许为 `null` 由消息类型决定。
 - `system.server_info` 携带 Adapter 的 `product_version`，当前配套版本为 `1.0.0`。桌面端保留旧 Adapter 未发送该字段时的 `unknown` 兼容值。
 - 对启用精确键校验的 payload 和 slot，未知字段会被拒绝；不能将这一行为概括为所有后端 payload 的未知字段一律拒绝。
-- 完整文本/音频段通过 `type: output.segment` 一次提交，Payload 的 `schema_version` 为 `output.segment.v6`。如果同段动作尚未完成，初始动作槽可为 `pending`，随后只允许一次 `output.segment_motion` 终态更新；它补齐动作槽，不重开音频或文本段，也不是 M2 增量事件。
+- 完整文本/音频段通过 `type: output.segment` 一次提交，Payload 的 `schema_version` 为 `output.segment.v7`。如果同段动作尚未完成，初始动作槽可为 `pending`，随后只允许一次 `output.segment_motion` 终态更新；它补齐动作槽，不重开音频或文本段，也不是 M2 增量事件。
 - 文件、模型和缓存媒体通过 Adapter 的本机 HTTP 静态资源服务提供；前端只接受契约允许的绝对 URL。
 - 麦克风 PCM16LE 使用二进制帧传输。历史的 JSON 数组音频路径已经删除。
 
@@ -40,7 +40,7 @@ Adapter 完成连接初始化期间的 canonical settings 回放后发送一次 
 
 ## 原子输出段
 
-`output.segment` 是完整回复的主交付单元，其 Payload Schema 为 `output.segment.v6`。它携带段归属和顺序，以及文本、音频状态、动作意图、speech cues 和需要的展示资料。Adapter 只在逻辑消息已满足可发送条件后提交该段；前端先严格解析全部 slot，再写入 SessionStore 并启动段任务。`motion.state=pending` 表示音频/文本可先播放，Adapter 后续可用同一 `turn_id` 和 `message_id` 发送一次 `output.segment_motion`，补交动作终态。该消息不创建第二个播放段、不重播音频；动作到达时原音频仍播放才可挂入其时间线，已结束段的迟到动作按过期失败结算。
+`output.segment` 是完整回复的主交付单元，其 Payload Schema 为 `output.segment.v7`。它携带段归属和顺序，以及文本、音频状态、已编译动作计划、speech cues 和需要的展示资料。Adapter 只在逻辑消息已满足可发送条件后提交该段；前端先严格解析全部 slot，再写入 SessionStore 并启动段任务。`motion.state=pending` 表示音频/文本可先播放，Adapter 后续可用同一 `turn_id` 和 `message_id` 发送一次 `output.segment_motion`，补交动作终态。该消息不创建第二个播放段、不重播音频；动作到达时原音频仍播放才可挂入其时间线，已结束段的迟到动作按过期失败结算。
 
 协议的可选 `speech` slot 表示前端表演用的 speech cues；当前 Adapter 构造 `output.segment` 时将其设为 `absent`。AstrBot Persona 的 `segments[].speech` 是上游文本/TTS 分段输入，由 Adapter 在后端用于逐段动作绑定，不会因此变成协议 speech cues。两者名称相近但契约和生命周期不同。
 
@@ -66,13 +66,13 @@ Adapter 完成连接初始化期间的 canonical settings 回放后发送一次 
 
 ## 输入阶段预动作
 
-`output.pre_action` 是独立的可选动作消息，不创建正式 Turn、播放段、语音或回执。manifest 增加 `pre_action: olv.pre_action.v1`，需双端配套加载。信封 `turn_id` 是本次输入 ID（或 VAD 子输入 ID），payload 固定包含：
+`output.pre_action` 是独立的可选动作消息，不创建正式 Turn、播放段、语音或回执。manifest 使用 `pre_action: olv.pre_action.v2`，需双端配套加载。信封 `turn_id` 是本次输入 ID（或 VAD 子输入 ID），payload 固定包含：
 
-- `schema_version: "olv.pre_action.v1"` 与本次预动作的 `request_id`；`cancel` 必须复用对应 `ready` 请求的 ID；
-- `action: "ready"` 时，`motion` 为当前合法的 `engine.motion_intent.v4` 单姿态，`expires_at_epoch_ms` 为到期时刻；
+- `schema_version: "olv.pre_action.v2"` 与本次预动作的 `request_id`；`cancel` 必须复用对应 `ready` 请求的 ID；
+- `action: "ready"` 时，`motion` 为 Adapter 使用当前 Profile 编译的 `engine.parameter_plan.v3`，`expires_at_epoch_ms` 为到期时刻；
 - `action: "cancel"` 时，`motion` 与 `expires_at_epoch_ms` 均为 null。
 
-桌面校验握手、当前连接最新输入/子输入、请求去重和到期时间，再交给 ModelEngine 的 `pre_action` 来源入口。动作必须是一个 `motion_steps` step，包含 1–2 个符合当前 Profile 的连续轴值及短标签；完整动作资源和多步动作不在此路径。非法、取消或过期结果只影响预动作，不能终止核心对话。预动作不进入正式语音段的完成回执，正式动作开始后不得被迟到预动作抢占；同一输入被放弃/取消、历史切换、Profile 改变和断线都会清理该动作。
+桌面校验握手、当前连接最新输入/子输入、请求去重、到期时间及参数计划的模型/Profile 身份，再交给 ModelEngine 的 `pre_action` 来源入口执行；桌面不再编译该动作。Adapter 只接受一个动作 step、1–2 个合法语义轴值和短标签，不接受完整动作资源或多步动作。非法、取消或过期结果只影响预动作，不能终止核心对话。预动作不进入正式语音段的完成回执，正式动作开始后不得被迟到预动作抢占；同一输入被放弃/取消、历史切换、Profile 改变和断线都会清理该动作。
 
 ## 失败处理
 
@@ -80,7 +80,7 @@ Adapter 完成连接初始化期间的 canonical settings 回放后发送一次 
 
 `control.synth_finished` 关闭该 Turn 的输出队列，payload 必须包含布尔值 `success`，失败时必须带非空 `reason`。生成失败不会删除已经接受的原子段，也不会立刻把播放 Session 置为失败；这些段仍按原顺序播放。桌面在本地播放收口后发送 `control.playback_finished`，生成失败或本地播放失败时其 `success` 为 false。Adapter 保留生成失败原因，不能被客户端的成功回执覆盖，最终通过 `control.turn_finished` 返回失败。
 
-本次契约要求配套更新 Adapter 与桌面客户端；旧的空 payload 不再是有效的 `synth_finished`。`output.segment.v6` 及其 `pending` 动作终态更新必须按 manifest 配套加载；它与 `olv.incremental_output.v1` 是不同的交付路径。
+本次契约要求配套更新 Adapter 与桌面客户端；旧的空 payload 不再是有效的 `synth_finished`。`output.segment.v7` 及其 `pending` 动作终态更新必须按 manifest 配套加载；它与 `olv.incremental_output.v2` 是不同的交付路径。
 
 ## 独立待机动作
 
@@ -92,14 +92,16 @@ payload 仅包含 `motion`（已有 `engine.motion_intent.v4`）和
 桌面只把它编译为参数混合器的低优先级待机层，不调用正式动作替换入口。
 权重缓慢进入、退出，当前对话、视线及口型优先。必须配套更新 Adapter 和桌面端。
 
-## 素材动作配方
+## 环境与素材动作计划
 
-`output.ambient_recipe` 携带一个已注册配方，不包含动作参数。payload 必须且只能包含 `recipe_id` 和 `expires_at_epoch_ms`；当前配方 ID 为 `calm_companion`、`quiet_thinking`、`gentle_acknowledge`、`tired_waiting` 和 `speech_gap`。
+当前桌面输出使用 `output.ambient_action`，payload schema 为 `ag99.ambient_action.v1`。它携带 Adapter 已编译的 `engine.parameter_plan.v3`；桌面不再接收素材 recipe 后自行组合、读取 `.motion3.json` 曲线或编译语义动作。
 
-- `turn_id=null` 表示环境待机配方。桌面端校验过期时间、去重和环境准入，不创建对话 Session、播放段或完成回执。
-- `turn_id` 非空表示回复段配方。`message_id` 与对应的 `output.segment` 一致。Adapter 先发送配方再发送输出段；桌面端按 `turn_id` 与 `message_id` 去重并提前准备动作，段实际开始后才提交到参数混合器。音频段沿用对应 PlaybackTimeline 时钟，段终态、打断、回合取消和模型/Profile 切换会释放计划。没有音频时按参数计划自身时长运行。
+- `turn_id=null` 表示环境候选。Adapter 提供唯一 `action_id`、绝对过期时间和参数计划；桌面校验计划身份、过期时间及当前音频/输入/会话状态后决定是否准入，不创建对话 Session 或播放回执。
+- `turn_id` 非空表示回复段素材动作。`message_id` 与对应的 `output.segment` 一致；Adapter 先发送动作计划，再发送输出段。桌面按原段身份等待该段 PlaybackTimeline 起播，并在段终态、打断、回合取消或模型/Profile 切换时释放计划。
+- `source` 为 `local` 或 `material_composition`。素材来源附带 `recipe_id`、`fragment_ids` 和 `atom_ids` 供诊断，不携带 `motion_steps` 或 Live2D 原始参数。
+- `system.ambient_action_state` 回传桌面 context 和动作生命周期事实。Adapter 调度器据此安排下一候选，但不维护桌面播放 ledger，也不把状态回传当作动作执行命令。
 
-`expires_at_epoch_ms` 仅用于 `turn_id=null` 的环境配方。回复段配方的有效期由段身份和播放生命周期管理，不能因等待播放队列而过期。素材计划作为参数贡献进入 ModelEngine 和 `ActiveParameterMixer`，不占用 PlaybackTimeline 的动作 sink，不携带 `motion_steps` 或 Live2D 原始参数。
+`expires_at_epoch_ms` 用于拒绝过期候选。回复段动作仍以 `turn_id/message_id` 和段播放生命周期为准；桌面实际准入、参数融合和渐出释放继续由 `AmbientActionDirector` 与 `ActiveParameterMixer` 持有。
 
 ## 代码位置
 

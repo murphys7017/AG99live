@@ -5,7 +5,7 @@ import type {
   DesktopMotionTuningSamplesStatus,
 } from "../../types/desktop.js";
 import type { MotionTuningSampleProtocolPayload } from "../../types/protocol.js";
-import { cloneCompiledSemanticMotion } from "../../model-engine/compiler/compiledSemanticMotionParser.js";
+import { cloneCompiledSemanticMotion } from "../../model-engine/history/compiledSemanticMotionParser.js";
 import { MAX_MOTION_SEQUENCE_STEPS } from "../../model-engine/constants.js";
 import { normalizeMotionStepsV4 } from "../../model-engine/normalize.js";
 import { SCHEMA_MOTION_TUNING_SAMPLE_V2 } from "../../types/protocolSchema.generated.js";

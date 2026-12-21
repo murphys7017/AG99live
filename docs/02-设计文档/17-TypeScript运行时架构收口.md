@@ -4,7 +4,7 @@
 
 TypeScript 是 AG99live 的持续开发实现。当前版本已经把 Live2D 业务调用、播放身份和连接就绪状态收口到明确的组合根与端口边界。C++ 是版本冻结得到彻底确认后再评估编写的实验性高性能方案。
 
-动作素材组合器属于 ModelEngine 侧的纯计划生成模块。`motion_material_catalog.v1` 由 Adapter 扫描并以紧凑只读索引同步到 `ModelSummary`，`materialMotionComposer.ts` 只读取素材索引、`parameter_action_library.v2` 和 `SemanticAxisProfile`，输出现有 `engine.motion_intent.v4` 的 `motion_steps`。组合器不持有 Vue 状态、不直接写入 Cubism 参数，也不创建第二个播放时钟。`AmbientActionDirector` 收口环境候选的准入和渐出释放，`AmbientActionScheduler` 负责低频唤醒、来源选择和冷却，`ActiveParameterMixer` 负责环境计划、思考随动和前景动作的参数级融合。Live2D runtime 以外部动作 ID 关联释放，以内部实例 ID 避免渐出期间的重入冲突，并限制释放重叠实例数量。
+当前动作边界由 Python Adapter 生成音频特征与参数计划。Adapter 的 `MotionPlanService` 编译普通段、OLV、Pre-action、speech-only、Motion Lab 预览和环境动作；`MaterialMotionComposer` 在 Adapter 中读取动作曲线并生成素材计划。Electron 仅校验计划与模型/Profile 身份、绑定 PlaybackTimeline、执行资源和管理桌面生命周期。`AmbientMotionScheduler` 在 Adapter Feature Runtime 内负责环境候选来源与冷却；`AmbientActionDirector` 在桌面收口准入和渐出释放，`ActiveParameterMixer` 负责环境计划、思考随动和前景动作的参数级融合。
 
 ## 组合根与端口
 
@@ -18,7 +18,7 @@ Live2D 运行时能力由 `frontend/src/live2d/runtimePort.ts` 的 `Live2dRuntim
 
 Electron preload 能力由 `frontend/src/desktop-bridge/desktopHostPort.ts` 的 `DesktopHostPort` 统一读取。截图、麦克风、PTT、Spout、窗口操作、Bilibili、设置窗口和桌面桥接模块不再直接读取 `window.ag99desktop`；全局对象只在端口工厂中出现。
 
-语音口型的音频分析仍由前端音频运行时持有，`Live2dRuntimePort` 只接收外部音频信号。这样可以替换 Live2D 实现、测试播放编排，或在 C++ 运行时接入时保持上层调用形状稳定。
+语音口型特征由 Adapter 从缓存 WAV 或 OLV PCM 计算并发送。前端按 Turn/Segment 身份接收特征，在 PlaybackTimeline 时钟上采样；`Live2dRuntimePort` 继续承接桌面播放状态和 Live2D 应用，不包含原始音频分析器。
 
 ## 段身份与终态
 
@@ -44,7 +44,7 @@ Adapter 在 WebSocket 初始化期间先回放 canonical desktop settings，完�
 - `usePetDesktopRuntime.ts` 仍负责多个跨域观察器和桌面桥接回调。可结合实际变更需求评估是否提取观察器模块。
 - SessionStore、Timeline Runtime 和 ModelEngine 之间仍通过跨层回调传递部分状态。可先检查明确的重复写入或隐式状态依赖，再决定是否需要显式 `SegmentRuntimeState` port。
 - Live2D 端口目前是 Window Adapter 适配层；真实模型、音频和设备运行验收仍属于当前运行验证缺口。
-- 素材组合器、`AmbientActionDirector` 准入基线和 `AmbientActionScheduler` 自动来源基线已进入源码；配方表现、回中、重复度、打断行为和调度间隔仍需真实模型验收，具体项目见[当前状态与验收边界](../01-架构与结构/06-当前状态与验收边界.md)。
+- Adapter 素材组合与环境候选调度、桌面 `AmbientActionDirector` 准入和释放均已进入源码；配方表现、回中、重复度、打断行为和调度间隔仍需真实模型验收，具体项目见[当前状态与验收边界](../01-架构与结构/06-当前状态与验收边界.md)。
 
 ## 验证
 

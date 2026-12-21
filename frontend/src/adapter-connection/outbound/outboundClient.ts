@@ -6,6 +6,7 @@ export interface AdapterOutboundClient {
     type: string,
     payload: TPayload,
     turnId?: string | null,
+    messageId?: string,
   ) => boolean;
   sendBinary: (payload: ArrayBuffer) => boolean;
 }
@@ -16,6 +17,7 @@ export interface AdapterOutboundClientDeps {
     type: string,
     payload: TPayload,
     turnId?: string | null,
+    messageId?: string,
   ) => ProtocolEnvelope<TPayload>;
 }
 
@@ -31,6 +33,7 @@ export function createAdapterOutboundClient(
     type: string,
     payload: TPayload,
     turnId?: string | null,
+    messageId?: string,
   ): boolean {
     const socket = deps.getSocket();
     if (!socket || socket.readyState !== WebSocket.OPEN) {
@@ -40,7 +43,7 @@ export function createAdapterOutboundClient(
     try {
       socket.send(
         JSON.stringify(
-          deps.buildEnvelope(type, payload, turnId),
+          deps.buildEnvelope(type, payload, turnId, messageId),
         ),
       );
       return true;

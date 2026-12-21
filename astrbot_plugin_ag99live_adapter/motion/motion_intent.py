@@ -66,6 +66,27 @@ def resolve_selected_semantic_axis_profile(
     )
 
 
+def resolve_selected_voice_following_profile(
+    *,
+    runtime_state: ModelInfoRuntimeContext,
+) -> dict[str, Any] | None:
+    model_info = runtime_state.model_info
+    if not isinstance(model_info, dict):
+        return None
+    selected_model_name = str(model_info.get("selected_model") or "").strip()
+    models = model_info.get("models")
+    if not selected_model_name or not isinstance(models, list):
+        return None
+    for model in models:
+        if (
+            isinstance(model, dict)
+            and str(model.get("name") or "").strip() == selected_model_name
+        ):
+            profile = model.get("voice_following_profile")
+            return profile if isinstance(profile, dict) else None
+    return None
+
+
 def normalize_motion_intent_payload(intent: Any) -> dict[str, Any]:
     if not isinstance(intent, dict):
         raise ValueError("intent_not_object")
@@ -180,6 +201,9 @@ def normalize_motion_intent_v4_payload(intent: Any) -> dict[str, Any]:
         normalized_intent["motion_steps"] = normalized_steps
     if performance_curve_hint is not None:
         normalized_intent["performance_curve_hint"] = performance_curve_hint
+    expression_intensity = intent.get("expression_intensity")
+    if isinstance(expression_intensity, dict):
+        normalized_intent["expression_intensity"] = dict(expression_intensity)
     return normalized_intent
 
 

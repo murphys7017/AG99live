@@ -68,3 +68,32 @@ def test_parse_binary_audio_frame_rejects_reserved_flags(install_fake_astrbot) -
 
     with pytest.raises(BinaryAudioFrameError, match="frame flags: 1"):
         parse_binary_audio_frame(build_frame({}, flags=1))
+
+
+def test_output_audio_frame_requires_incremental_output_v2(install_fake_astrbot) -> None:
+    install_fake_astrbot()
+    from astrbot_plugin_ag99live_adapter.protocol.binary_audio import (
+        BinaryAudioFrameError,
+        build_output_audio_frame,
+    )
+
+    metadata = {
+        "schema_version": "olv.incremental_output.v2",
+        "turn_id": "turn-1",
+        "core_turn_id": "core-1",
+        "persona_result_id": "persona-1",
+        "segment_index": 0,
+        "segment_message_id": "segment-1",
+        "stream_id": "stream-1",
+        "seq": 1,
+        "sample_offset": 0,
+        "encoding": "pcm16le",
+        "sample_rate": 32000,
+        "channels": 1,
+    }
+    frame = build_output_audio_frame(metadata, b"\x01\x00")
+    assert frame
+
+    metadata["schema_version"] = "olv.incremental_output.v1"
+    with pytest.raises(BinaryAudioFrameError, match="output_audio_format_invalid"):
+        build_output_audio_frame(metadata, b"\x01\x00")

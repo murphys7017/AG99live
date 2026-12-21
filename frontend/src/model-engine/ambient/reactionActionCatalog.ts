@@ -138,13 +138,74 @@ export const REACTION_ACTION_CATALOG: readonly ReactionActionTemplate[] = [
   },
 ];
 
-export const IDLE_REACTION_ACTIONS: readonly ReactionActionTemplate[] =
-  REACTION_ACTION_CATALOG.filter((template) =>
-    template.triggers.includes("idle") || template.triggers.includes("waiting"));
-
 export function getReactionActionTemplate(
   actionId: string,
 ): ReactionActionTemplate | null {
   const normalized = actionId.trim();
   return REACTION_ACTION_CATALOG.find((template) => template.id === normalized) ?? null;
+}
+import {
+  SCHEMA_MOTION_INTENT_V4,
+  type MotionAxisValueStep,
+  type NormalizedSemanticMotionIntent,
+} from "../../types/protocol.js";
+import type { SemanticAxisDefinition, SemanticAxisProfile } from "../../types/semantic-axis-profile.js";
+
+
+export function buildReactionMotionIntent(
+  profile: SemanticAxisProfile,
+  template: ReactionActionTemplate,
+  sequence = 0,
+  allowedAxisIds: readonly string[] = template.axisIds,
+): Extract<NormalizedSemanticMotionIntent, { motion_steps: MotionAxisValueStep[] }> | null {
+  const axes = profile.axes
+    .filter((axis) => axis.control_role === "primary"
+      || axis.control_role === "hint" || axis.control_role === "ambient")
+    .filter((axis) => axis.parameter_bindings.length > 0)
+    .filter((axis) => allowedAxisIds.includes(axis.id) && template.axisIds.includes(axis.id))
+    .filter((axis) => template.semanticGroups.includes(axis.semantic_group))
+    .sort((left, right) => left.id.localeCompare(right.id));
+  const selected: SemanticAxisDefinition[] = [];
+  for (let index = 0; index < template.axisCount && axes.length > 0; index += 1) {
+    const axis = axes[(sequence + index) % axes.length];
+    if (!selected.some((item) => item.id === axis.id)) selected.push(axis);
+  }
+  const targetValues: Record<string, number> = {};
+  const neutralValues: Record<string, number> = {};
+  for (const [index, axis] of selected.entries()) {
+    const direction = (sequence + index) % 2 === 0 ? 1 : -1;
+    const target = buildTargetValue(axis, direction, template.intensityScale);
+    if (target === null || target === axis.neutral) continue;
+    targetValues[axis.id] = target;
+    neutralValues[axis.id] = axis.neutral;
+  }
+  if (Object.keys(targetValues).length === 0) return null;
+  return {
+    schema_version: SCHEMA_MOTION_INTENT_V4,
+    profile_id: profile.profile_id,
+    profile_revision: profile.revision,
+    model_id: profile.model_id,
+    mode: "idle",
+    intent_tags: ["ambient", "local", template.id],
+    emotion_label: template.emotionLabel,
+    duration_hint_ms: template.durationMs + (sequence % 3) * 150,
+    motion_steps: [
+      { axis_values: neutralValues, duration_weight: 1 },
+      { axis_values: targetValues, duration_weight: 2 },
+      { axis_values: neutralValues, duration_weight: 1 },
+    ],
+  };
+}
+
+function buildTargetValue(
+  axis: SemanticAxisDefinition,
+  direction: 1 | -1,
+  intensityScale: number,
+): number | null {
+  const lower = Math.max(axis.value_range[0], axis.strong_range[0]);
+  const upper = Math.min(axis.value_range[1], axis.strong_range[1]);
+  const room = direction > 0 ? upper - axis.neutral : axis.neutral - lower;
+  if (!Number.isFinite(room) || room <= 0) return null;
+  const target = axis.neutral + direction * Math.max(1, Math.round(room * intensityScale));
+  return Math.min(upper, Math.max(lower, target));
 }

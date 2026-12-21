@@ -81,12 +81,15 @@ def make_runtime(provider, sent):
     }
     state = SimpleNamespace(
         plugin_context=context,
-        plugin_config={},
+        plugin_config={"pre_action": {"character_core": "理性、好奇、克制。"}},
         independent_motion_enabled=True,
         selected_independent_motion_provider=object(),
         pre_action_enabled=True,
         pre_action_provider_id="pre-action-provider",
         selected_pre_action_provider=provider,
+        supports_text_chat_stream=lambda candidate: callable(
+            getattr(candidate, "text_chat_stream", None)
+        ),
         model_info={
             "selected_model": "m",
             "models": [
@@ -103,7 +106,52 @@ def make_runtime(provider, sent):
         await sent.put(message)
         return True
 
-    return PreActionRuntime(runtime_state=state, send_json=send, build_event=Event)
+    plan = {
+        "schema_version": "engine.parameter_plan.v3",
+        "profile_id": "p",
+        "profile_revision": 1,
+        "model_id": "m",
+        "mode": "expressive",
+        "emotion_label": "curious",
+        "timing": {
+            "duration_ms": 1000,
+            "blend_in_ms": 180,
+            "hold_ms": 570,
+            "blend_out_ms": 250,
+        },
+        "parameters": [
+            {
+                "axis_id": "head_yaw",
+                "parameter_id": "ParamAngleX",
+                "activation_at_ms": 0,
+                "target_value": 20,
+                "neutral_target_value": 0,
+                "weight": 1,
+                "source": "semantic_axis",
+                "dynamics": {
+                    "max_velocity": 100,
+                    "max_acceleration": 300,
+                    "max_speech_offset": 0,
+                    "response": {"kind": "bounded"},
+                },
+            }
+        ],
+    }
+
+    class MotionPlanService:
+        def compile_motion_intent(self, intent, **options):
+            assert intent["schema_version"] == "engine.motion_intent.v4"
+            assert options["source"] == "pre_action"
+            return SimpleNamespace(ok=True, plan=plan, reason="")
+
+    runtime = PreActionRuntime(
+        runtime_state=state,
+        motion_plan_service=MotionPlanService(),
+        send_json=send,
+        resolve_persona_prompt=lambda: asyncio.sleep(0, result=""),
+    )
+    runtime.build_event = Event
+    return runtime
 
 
 def test_pre_action_emits_before_provider_eof_without_prompt_history():
@@ -139,9 +187,9 @@ def test_pre_action_emits_before_provider_eof_without_prompt_history():
         assert message["type"] == "output.pre_action"
         assert message["turn_id"] == "input:test"
         assert message["payload"]["action"] == "ready"
-        assert message["payload"]["motion"]["motion_steps"] == [
-            {"axis_values": {"head_yaw": 65.0}, "duration_weight": 1}
-        ]
+        assert message["payload"]["schema_version"] == "olv.pre_action.v2"
+        assert message["payload"]["motion"]["schema_version"] == "engine.parameter_plan.v3"
+        assert message["payload"]["motion"]["profile_id"] == "p"
         await asyncio.wait_for(closed.wait(), timeout=1)
         await runtime.cancel()
 
@@ -160,6 +208,9 @@ def test_new_capture_keeps_ownership_when_old_asr_returns(tmp_path):
     from astrbot_plugin_ag99live_adapter.runtime.turn_coordinator import TurnCoordinator
     from astrbot_plugin_ag99live_adapter.runtime.turn_identity_map import (
         TurnIdentityMap,
+    )
+    from astrbot_plugin_ag99live_adapter.runtime.interaction_orchestrator import (
+        InteractionOrchestrator,
     )
 
     async def run():
@@ -201,6 +252,7 @@ def test_new_capture_keeps_ownership_when_old_asr_returns(tmp_path):
             session_state=SessionState(),
             turn_identity_map=TurnIdentityMap(),
             runtime_state=runtime.state,
+            motion_plan_service=runtime.motion_plan_service,
             media_service=Media(),
             chat_buffer=ChatBuffer(),
             speaker_name="test",
@@ -210,9 +262,16 @@ def test_new_capture_keeps_ownership_when_old_asr_returns(tmp_path):
             refresh_runtime_settings=lambda: None,
             send_current_model_and_conf=noop,
             send_json=runtime.send_json,
+            resolve_pre_action_persona_prompt=lambda: asyncio.sleep(0, result=""),
             build_platform_event=lambda _message: runtime.build_event(),
             commit_event=lambda _event: None,
             create_vad_engine=lambda: None,
+        )
+        coordinator.attach_interaction_orchestrator(
+            InteractionOrchestrator(
+                conversation_provider=object(),
+                tts_provider=object(),
+            )
         )
 
         def envelope(kind, turn, payload):

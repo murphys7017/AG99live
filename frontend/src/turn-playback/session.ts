@@ -19,7 +19,7 @@
  *     motion 已 absent/completed/failed 三者之一。
  */
 
-import type { NormalizedMotionPayload } from "../types/motion.js";
+import type { OutputSegmentMotionExecutionPayload } from "../types/motion.js";
 import type { OutputSegmentSpeechCue } from "../types/protocol.js";
 import type { DeepReadonly } from "vue";
 import type { IncrementalSegmentState } from "./incrementalSegments.js";
@@ -132,7 +132,7 @@ export interface TurnPlaybackSessionAudio {
  */
 export interface TurnPlaybackSessionMotion {
   pending: boolean;
-  payload: NormalizedMotionPayload | null;
+  payload: OutputSegmentMotionExecutionPayload | null;
   source: string | null;
   receivedAtMs: number | null;
   /** Delay after the audio clock ended before a deferred motion arrived. */
@@ -162,7 +162,7 @@ export type OutputSegmentAudioMaterial =
 
 export type OutputSegmentMotionMaterial =
   | { state: "pending" }
-  | { state: "present"; payload: NormalizedMotionPayload; source: string }
+  | { state: "present"; payload: OutputSegmentMotionExecutionPayload; source: string }
   | { state: "absent" }
   | { state: "failed"; reason: string };
 

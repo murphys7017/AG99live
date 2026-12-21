@@ -1,4 +1,5 @@
 import type { ProtocolEnvelope } from "../../types/protocol.js";
+import { INCREMENTAL_OUTPUT_SCHEMA_VERSION } from "../../types/protocolSchema.generated.js";
 import type { IncrementalIdentity, IncrementalResource, IncrementalStatus } from "../../turn-playback/incrementalSegments.js";
 import type { OutputAudioFrameMetadata } from "./outputAudioFrame.js";
 
@@ -29,7 +30,7 @@ function sequence(value: unknown, field: string): number {
   return value;
 }
 function identity(value: Record<string, unknown>, turnId: unknown): IncrementalIdentity {
-  if (value.schema_version !== "olv.incremental_output.v1") throw new Error("incremental_output_schema_invalid");
+  if (value.schema_version !== INCREMENTAL_OUTPUT_SCHEMA_VERSION) throw new Error("incremental_output_schema_invalid");
   if (value.turn_id !== undefined && value.turn_id !== turnId) throw new Error("incremental_output_turn_mismatch");
   return {
     turnId: incrementalIdentityString(turnId, "turn_id"),

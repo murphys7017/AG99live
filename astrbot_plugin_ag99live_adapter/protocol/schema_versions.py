@@ -23,6 +23,13 @@ MOTION_INTENT_V4_SCHEMA_VERSION: Final[str] = _SCHEMAS["motion_intent"]
 MOTION_TUNING_SAMPLE_SCHEMA_VERSION: Final[str] = _SCHEMAS["motion_tuning_sample"]
 OUTPUT_SEGMENT_SCHEMA_VERSION: Final[str] = _SCHEMAS["output_segment"]
 AUDIO_FEATURES_SCHEMA_VERSION: Final[str] = _SCHEMAS["audio_features"]
+SPEECH_ONLY_MOTION_SCHEMA_VERSION: Final[str] = _SCHEMAS["speech_only_motion"]
+AMBIENT_ACTION_SCHEMA_VERSION: Final[str] = _SCHEMAS["ambient_action"]
+AMBIENT_ACTION_STATE_SCHEMA_VERSION: Final[str] = _SCHEMAS["ambient_action_state"]
+MOTION_RUNTIME_CONTEXT_SCHEMA_VERSION: Final[str] = _SCHEMAS[
+    "motion_runtime_context"
+]
+INCREMENTAL_OUTPUT_SCHEMA_VERSION: Final[str] = _SCHEMAS["incremental_output"]
 PARAMETER_ACTION_LIBRARY_SCHEMA_VERSION: Final[str] = _SCHEMAS[
     "parameter_action_library"
 ]

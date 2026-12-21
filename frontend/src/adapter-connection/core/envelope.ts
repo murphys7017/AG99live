@@ -8,11 +8,12 @@ export function buildMessageEnvelope<TPayload>(
   type: string,
   payload: TPayload,
   turnId: string | null = null,
+  messageId: string = createMessageId(),
 ): ProtocolEnvelope<TPayload> {
   return {
     type,
     version: PROTOCOL_VERSION,
-    message_id: createMessageId(),
+    message_id: messageId,
     timestamp: new Date().toISOString(),
     turn_id: turnId,
     source: SOURCE_FRONTEND,

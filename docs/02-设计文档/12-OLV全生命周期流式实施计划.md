@@ -12,7 +12,7 @@
 
 | 模式 | 当前交付方式 | 判定依据 |
 | --- | --- | --- |
-| M0：普通表达 | 完整 Persona，分段完整音频，v6 后到动作 | `output.segment.v6` / `output.segment_motion` |
+| M0：普通表达 | 完整 Persona，分段完整音频，v7 后到动作 | `output.segment.v7` / `output.segment_motion` |
 | M1：Persona 分段流 | 校验段提前形成，仍投递完整音频段 | Persona segment Hook 与完整段输出 |
 | M2：增量文本/PCM | 可见文本增量、二进制 PCM、独立动作资源流 | writer 准入、实际增量事件、PCM 消费及回执证据 |
 

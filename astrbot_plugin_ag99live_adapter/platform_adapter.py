@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -46,15 +45,26 @@ from .runtime.plugin_runtime import (
 )
 from .runtime.state import RuntimeState
 from .motion.compiler import MotionPlanService
-from .motion.motion_intent import resolve_selected_semantic_axis_profile
+from .motion.material_composer import MaterialMotionComposer
+from .motion.motion_intent import (
+    resolve_selected_semantic_axis_profile,
+    resolve_selected_voice_following_profile,
+)
 from .motion.payload_dispatch import resolve_motion_payload_schema_version
 from .protocol.builder import build_system_motion_tuning_samples_state
+from .protocol.ambient_action import (
+    AMBIENT_ACTION_DISCONNECTED_EVENT,
+    AMBIENT_ACTION_STATE_EVENT,
+)
 from .protocol.constants import (
+    TYPE_SYSTEM_AMBIENT_ACTION_STATE,
     TYPE_SYSTEM_DESKTOP_RUNTIME_SETTINGS,
     TYPE_SYSTEM_DESKTOP_SETTINGS_RESULT,
     TYPE_SYSTEM_DESKTOP_SETTINGS_UPDATE,
     TYPE_SYSTEM_MOTION_PREVIEW,
     TYPE_SYSTEM_MOTION_PREVIEW_RESULT,
+    TYPE_SYSTEM_MOTION_RUNTIME_CONTEXT,
+    TYPE_SYSTEM_SPEECH_ONLY_MOTION_REQUEST,
 )
 from .protocol.binary_frame import FRAME_TYPE_DESKTOP_IMAGE, parse_binary_frame
 from .protocol.parser import build_message_envelope
@@ -75,6 +85,7 @@ from .transport.websocket_server import WebSocketTransport
 from .runtime.turn_coordinator import TurnCoordinator
 from .runtime.passive_behavior import PassiveBehaviorRuntime
 from .features import FeatureRuntimeManager
+from .features.ambient_motion import AmbientMotionScheduler
 from .features.focus_break import FocusBreakRuntime
 from .features.schedule import ScheduleRuntime
 from .features.weather import WeatherRuntime
@@ -296,6 +307,11 @@ class OLVPetPlatformAdapter(Platform):
                 runtime_state=self.runtime_state,
                 require_prompt_axes=False,
             ),
+            get_voice_following_profile_snapshot=lambda: (
+                resolve_selected_voice_following_profile(
+                    runtime_state=self.runtime_state,
+                )
+            ),
             get_settings_snapshot=lambda: get_persisted_desktop_settings(
                 self.platform_id
             ),
@@ -316,10 +332,16 @@ class OLVPetPlatformAdapter(Platform):
         self.avatar_output_port = AstrBotAvatarOutputPort(
             send_json=self.transport.send_json,
         )
+        material_composer = MaterialMotionComposer(
+            runtime_state=self.runtime_state,
+            motion_plan_service=self.motion_plan_service,
+        )
         self.turn_coordinator = TurnCoordinator(
             session_state=self.session_state,
             turn_identity_map=self.turn_identity_map,
             runtime_state=self.runtime_state,
+            motion_plan_service=self.motion_plan_service,
+            material_composer=material_composer,
             media_service=self.media_service,
             chat_buffer=self.chat_buffer,
             speaker_name=self.speaker_name,
@@ -397,7 +419,16 @@ class OLVPetPlatformAdapter(Platform):
             session_state=self.session_state,
             turn_coordinator=self.turn_coordinator,
             is_desktop_connected=lambda: self.transport._ws_client is not None,
-            send_json=self.transport.send_json,
+            scheduler=AmbientMotionScheduler(
+                composer=material_composer,
+                plans=self.motion_plan_service,
+                is_available=lambda: (
+                    self.desktop_state_store.connected
+                    and self.session_state.current_turn_id is None
+                    and not self.turn_coordinator.has_active_speech_input
+                ),
+                send_json=self.transport.send_json,
+            ),
         )
         self.feature_runtime = FeatureRuntimeManager(
             platform_id=self.platform_id,
@@ -907,47 +938,53 @@ class OLVPetPlatformAdapter(Platform):
     async def request_motion_preview(
         self,
         motion: dict[str, Any] | None,
-        semantic_motion: dict[str, Any] | None,
-        compiled_semantic_motion: dict[str, Any] | None = None,
     ) -> str:
         """Return a desktop rejection reason, or an empty string on acceptance."""
+        if self._motion_preview_pending:
+            return "motion_preview_busy"
+        request_id = uuid4().hex
         if (
             isinstance(motion, dict)
             and resolve_motion_payload_schema_version(motion)
             == MOTION_INTENT_V4_SCHEMA_VERSION
         ):
-            if "axis_values" not in motion:
-                return "motion_preview_raw_intent_kind_unsupported"
-            if semantic_motion is not None or compiled_semantic_motion is not None:
-                return "motion_preview_raw_intent_payload_conflict"
-            result = self.motion_plan_service.compile_manual_pose_intent(motion)
-            if not result.ok or result.plan is None:
-                return result.reason or "motion_preview_manual_pose_invalid"
-            if not isinstance(result.semantic_motion, Mapping):
-                return "motion_preview_compiled_semantic_motion_missing"
-            motion = dict(result.plan)
-            semantic_motion = dict(result.semantic_motion)
+            if motion.get("motion_resource_id"):
+                pass
+            elif "axis_values" in motion:
+                result = self.motion_plan_service.compile_manual_pose_intent(motion)
+                if not result.ok or result.plan is None:
+                    return result.reason or "motion_preview_manual_pose_invalid"
+                motion = dict(result.plan)
+            else:
+                result = self.motion_plan_service.compile_motion_intent(
+                    motion,
+                    source="manual_preview",
+                    motion_source="motion_lab",
+                    assistant_text="",
+                    speech_active=False,
+                    sampling_identity={
+                        "turn_id": f"manual-preview:{request_id}",
+                        "message_id": request_id,
+                    },
+                )
+                if not result.ok or result.plan is None:
+                    return result.reason or "motion_preview_compile_failed"
+                motion = dict(result.plan)
         if (
             isinstance(motion, dict)
             and resolve_motion_payload_schema_version(motion)
             == PARAMETER_PLAN_V3_SCHEMA_VERSION
         ):
-            if not isinstance(semantic_motion, dict):
-                return "motion_preview_semantic_motion_missing"
             result = self.motion_plan_service.validate_precompiled_plan(
                 motion,
-                semantic_motion=semantic_motion,
             )
             if not result.ok or result.plan is None:
                 return result.reason or "motion_preview_parameter_plan_invalid"
             motion = dict(result.plan)
-        if self._motion_preview_pending:
-            return "motion_preview_busy"
         try:
             send = self.transport.bind_current_client_sender()
         except RuntimeError:
             return "desktop_client_offline"
-        request_id = uuid4().hex
         future = asyncio.get_running_loop().create_future()
         self._motion_preview_pending[request_id] = future
         payload: dict[str, Any] = {
@@ -955,10 +992,6 @@ class OLVPetPlatformAdapter(Platform):
         }
         if motion is not None:
             payload["motion"] = motion
-        if semantic_motion is not None:
-            payload["semantic_motion"] = semantic_motion
-        if compiled_semantic_motion is not None:
-            payload["compiled_semantic_motion"] = compiled_semantic_motion
         try:
             async with asyncio.timeout(3):
                 if not await send(build_message_envelope(
@@ -977,6 +1010,29 @@ class OLVPetPlatformAdapter(Platform):
 
     async def _handle_frontend_system(self, message: Any) -> None:
         # TurnCoordinator hands over a parsed ProtocolMessage, not the raw dict.
+        if message.type == TYPE_SYSTEM_AMBIENT_ACTION_STATE:
+            await self.feature_runtime.publish_external_event(
+                source_id="desktop",
+                kind=AMBIENT_ACTION_STATE_EVENT,
+                payload=message.payload,
+                ttl_seconds=5,
+                coalesce_key="context" if message.payload["kind"] == "context" else None,
+            )
+            return
+        if message.type == TYPE_SYSTEM_MOTION_RUNTIME_CONTEXT:
+            if not self.motion_plan_service.update_motion_runtime_context(
+                message.payload
+            ):
+                logger.warning(
+                    "Ignoring stale or invalid motion runtime context revision=%s",
+                    message.payload.get("revision"),
+                )
+            return
+        if message.type == TYPE_SYSTEM_SPEECH_ONLY_MOTION_REQUEST:
+            await self.turn_coordinator.output_segments.handle_speech_only_motion_request(
+                message
+            )
+            return
         if message.type == "system.subtitle_state":
             self.subtitle_web.publish(
                 message.payload,
@@ -1076,6 +1132,7 @@ class OLVPetPlatformAdapter(Platform):
         后续所有者清理。全部尝试结束后再把失败汇总交回 transport。
         """
         self.subtitle_web.clear(reset_sequence=True)
+        self.motion_plan_service.clear_motion_runtime_context()
         desktop_screenshot_cadence = getattr(self, "desktop_screenshot_cadence", None)
         if desktop_screenshot_cadence is not None:
             desktop_screenshot_cadence.reset()
@@ -1094,6 +1151,12 @@ class OLVPetPlatformAdapter(Platform):
         cleanup_failures: list[tuple[str, Exception]] = []
         self.desktop_persona_segment_stream_enabled = False
         self.desktop_audio_credit_enabled = False
+        await self.feature_runtime.publish_external_event(
+            source_id="desktop",
+            kind=AMBIENT_ACTION_DISCONNECTED_EVENT,
+            payload={},
+            ttl_seconds=5,
+        )
 
         try:
             self.desktop_settings_broker.fail_pending(reason)

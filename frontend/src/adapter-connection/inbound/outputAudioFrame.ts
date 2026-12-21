@@ -1,5 +1,6 @@
 /** Bounded downlink PCM frame decoder; uplink microphone frames use type 1. */
 import { incrementalIdentityString } from "./incrementalOutputProtocol.js";
+import { INCREMENTAL_OUTPUT_SCHEMA_VERSION } from "../../types/protocolSchema.generated.js";
 import {
   BINARY_FRAME_HEADER_BYTES,
   BINARY_FRAME_MAX_METADATA_BYTES,
@@ -8,7 +9,7 @@ import {
 } from "../runtime/binaryFrame.js";
 
 export interface OutputAudioFrameMetadata {
-  schema_version: "olv.incremental_output.v1";
+  schema_version: typeof INCREMENTAL_OUTPUT_SCHEMA_VERSION;
   turn_id: string;
   core_turn_id: string;
   persona_result_id: string;
@@ -49,7 +50,7 @@ export function parseOutputAudioFrame(buffer: ArrayBuffer): OutputAudioFrame {
     throw new Error("output_audio_frame_header_invalid");
   }
   const value = frame.metadata;
-  if (value.schema_version !== "olv.incremental_output.v1"
+  if (value.schema_version !== INCREMENTAL_OUTPUT_SCHEMA_VERSION
     || value.encoding !== "pcm16le" || value.sample_rate !== 32000
     || value.channels !== 1) {
     throw new Error("output_audio_format_invalid");
@@ -65,7 +66,7 @@ export function parseOutputAudioFrame(buffer: ArrayBuffer): OutputAudioFrame {
   }
   return {
     metadata: {
-      schema_version: "olv.incremental_output.v1",
+      schema_version: INCREMENTAL_OUTPUT_SCHEMA_VERSION,
       turn_id: incrementalIdentityString(value.turn_id, "turn_id"),
       core_turn_id: incrementalIdentityString(value.core_turn_id, "core_turn_id"),
       persona_result_id: incrementalIdentityString(value.persona_result_id, "persona_result_id"),

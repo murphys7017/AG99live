@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { INTERACTION_ROLES } from "../types/semantic-axis-profile";
-import { mapSemanticBindingValue } from "../model-engine/compiler/semanticParameterBinding";
+import { mapSemanticBindingValue } from "../model-engine/runtime/profileParameterBinding";
 import type {
   SemanticAxisDefinition,
   SemanticAxisParameterBinding,

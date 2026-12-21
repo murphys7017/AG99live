@@ -3,8 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import MotionLabActivityPanel from "../components/MotionLabActivityPanel.vue";
 import MotionTuningPanel from "../components/MotionTuningPanel.vue";
 import ReactionActionCatalogPanel from "../components/ReactionActionCatalogPanel.vue";
-import { buildReactionMotionIntent } from "../model-engine/ambient/ambientActionScheduler.js";
-import type { ReactionActionTemplate } from "../model-engine/ambient/reactionActionCatalog.js";
+import {
+  buildReactionMotionIntent,
+  type ReactionActionTemplate,
+} from "../model-engine/ambient/reactionActionCatalog.js";
 import SemanticAxisProfileEditor from "../components/SemanticAxisProfileEditor.vue";
 import SettingsForm from "./SettingsForm.vue";
 import FeaturesPanel from "./FeaturesPanel.vue";
@@ -40,7 +42,6 @@ import {
   type MotionLabRawEvent,
 } from "../types/motionLab.js";
 import type { SemanticAxisProfile } from "../types/semantic-axis-profile";
-import type { CompiledSemanticMotion } from "../types/compiledSemanticMotion";
 import type {
   SemanticMotionIntent,
   SemanticParameterPlan,
@@ -844,11 +845,8 @@ function previewReaction(template: ReactionActionTemplate): void {
   void previewMotion({ motion: { ...intent } });
 }
 
-function previewRecorded(plan: SemanticParameterPlan, motion: CompiledSemanticMotion): void {
-  void previewMotion({
-    motion: { ...plan },
-    semantic_motion: { ...motion },
-  });
+function previewRecorded(plan: SemanticParameterPlan): void {
+  void previewMotion({ motion: { ...plan } });
 }
 
 watch(selectedPlatformId, async (next, previous) => {

@@ -20,6 +20,8 @@ class PendingOutputSegment:
     text: str = ""
     semantic_text: str = ""
     audio_path: str = ""
+    cached_audio_path: str = ""
+    cached_audio_duration_ms: int | None = None
     audio_failure_reason: str = ""
     tts_request_id: str = ""
     tts_status: str = ""

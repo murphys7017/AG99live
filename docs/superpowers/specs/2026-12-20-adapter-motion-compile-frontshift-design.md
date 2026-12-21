@@ -1,7 +1,7 @@
 # TS 前端计算迁移到 Python Adapter 实施规格
 
 - 编写日期：2026-12-16
-- 状态：执行规格，适用于 AG99live 当前 TypeScript 桌面端与 Python Adapter
+- 状态：代码迁移阶段已完成；Python Adapter 负责音频特征、动作编译、素材组合和环境候选调度，前端旧 compiler/composer/scheduler 已删除。TS/Python 行为等价和目标桌面的嘴型、TTS/OLV 验收仍未完成
 - 目标执行者：6.2 SOL
 - 范围：把音频特征分析、动作素材组合和语义动作编译迁入 Python Adapter；桌面端保留 UI、播放时钟、动作执行和 Live2D 渲染
 - 基线：当前 Adapter `protocol/schema_manifest.json`、当前 Electron/TypeScript 调用链
@@ -17,6 +17,45 @@
 迁移完成后，TypeScript 不再包含音频分析算法、素材组合器或参数计划编译器。它仍解析并校验 Adapter 发来的计划，管理真实播放时间线，执行计划、融合参数并调用 Cubism。
 
 本次不以“代码搬到 Python”作为性能结论。它应降低 Electron 渲染进程的计算负担；总 CPU、内存、端到端延迟和嘴型质量必须通过目标电脑上的实测确认。音频分析先使用 CPU DSP，不引入神经网络或 CUDA 推理；只有后续需求明确要求提高音素级口型质量时，才另行评估模型方案。
+
+## 1.1 当前进度快照
+
+审阅基线：2026-12-16，AG99live 源码工作区（含未提交修改）。源码实现状态与桌面实测状态必须分开记录。
+
+| 工作流 | 当前实现 | 验收状态 |
+| --- | --- | --- |
+| 音频特征生产 | Adapter `AudioAnalysisRuntime` 已接入缓存 WAV 与 OLV PCM，输出 `ag99.audio_features.v1`；现在记录首批/总帧数及口型强度范围 | 用户桌面实测中 Live2D 嘴部始终闭合；源码有诊断，根因和修复效果仍待现场确认 |
+| Live2D 消费 | `lipSyncTimelineSink` 按 Turn/Segment 身份采样；`SpeechSignalRuntime`、`ActiveParameterRuntime` 和 `ActiveParameterMixer` 记录采样摘要与实际口型参数贡献 | 端到端代码路径和诊断点已核对；尚无目标桌面的特征帧、最终写入值和观感证据 |
+| TypeScript 音频分析 | 当前 `frontend/src` 未发现 `AnalyserNode`、FFT/RMS 或口型特征推导实现；桌面链路消费 Adapter 特征 | 已从当前生产路径移出；Phase 6 不得重复删除不存在的分析器 |
+| Adapter MotionPlanService | 已支持单姿态、weighted/timed sequence、关系约束、性能预算、语音姿态和素材组合；普通段、OLV、Pre-action、speech-only 与 preview 已调用 | 生产路径唯一由 Python 编译；与旧 TS 实现的完整行为等价尚未通过固定样本或实测建立，不把静态接线当作 parity 证据 |
+| 普通段与延迟动作 | `OutputSegmentCoordinator` 在发布前编译 motion slot；晚到结果保留原段身份并使用已缓存音频时长或从缓存文件读取时长 | 生产编译已接通；迟到、TTS 失败和时序边界仍须在真实输出链验收 |
+| OLV 累计动作 | `IncrementalOutputSession` 在 revision 发送前调用 Adapter compiler；桌面只追加校验后的计划前缀。空且已完成的 motion stream 可单次请求 speech-only plan | Python 生产路径和 fallback 协议已接通；真实流式音频/动作同步仍待验收 |
+| Pre-action | Python `PreActionRuntime` 生成、校验 intent，通过 `MotionPlanService` 编译并发送 `olv.pre_action.v2` 参数计划 | Electron 校验计划与 Profile 身份、有效期后直接交给既有参数执行器；不再本地编译 |
+| 环境与素材动作 | Adapter `AmbientMotionScheduler`、`MaterialMotionComposer` 和 MotionPlanService 负责候选调度、曲线组合及编译；`OutputSegmentCoordinator` 处理回复段素材动作 | 生产链已改用 `output.ambient_action`；桌面 `AmbientActionDirector` 仍负责实时准入、释放和终态反馈 |
+| Idle motion wire | Electron 有 `output.idle_motion` parser/observer；源码内未发现 Adapter 一方 sender | 保持“无生产 sender”的确认结论；不得据消费代码推断已迁移，也不为它新增 sender |
+| Web Motion Lab | 浏览器提交 raw intent/轴编辑值到 Adapter preview API；Adapter 编译或校验保存的 parameter plan 后发送桌面预览 | 生产预览入口已接入 Python；历史 `compiled_semantic_motion` 仅作样例/诊断 DTO，不再作为编译输入 |
+| Electron / bridge 预览 | `previewMotionIntent()` 只允许已由 Adapter 编译的动作资源；`previewRecordedParameterPlan()` 校验身份后重放计划 | Electron 不再编译 raw semantic intent 或历史 compiled semantic DTO |
+| 版本与运行证据 | Python 3.12 compileall、protocol manifest、完整 TypeScript typecheck、Adapter 控制页生产构建和 `git diff --check` 已通过；协议边界烟测接受合法上下文、拒绝旧 revision/未知字段。构建产物提交 raw `engine.motion_intent.v4`，不含旧 `compiled_semantic_motion` 编译输入 | 静态检查不覆盖真实 AstrBot、TTS、OLV、模型参数和嘴型观感 |
+| 随项目提供的模型口型声明 | Mk6 与 DeepSeek 的 `.model3.json` 将 `ParamMouthOpenY` 放在 `LipSync` 组；YaDianNa 的组存在但 `Ids` 为空，尽管模型 CDI/Physics 文件中有 `ParamMouthOpenY` | 已修正 AG99live 源码中的 YaDianNa 声明；部署、重载和桌面观感尚未验收。用户实际测试模型尚未确认 |
+
+### 当前嘴型故障判断
+
+已确认的是“测试时嘴部不动”，尚未确认根因。源码现在记录 Adapter 首批与总特征范围、前端接受/等待/播放采样摘要，以及 Cubism mixer 的口型参数贡献。采样源 ID 带有 Turn/Segment 身份，可用一组日志定位第一处断点；当前仓库仍没有用户桌面的这组运行记录，因此不能判定是 DSP 输出、事件身份、播放采样、模型配置还是参数混合造成。
+
+首批特征等待边界已经修正：Electron 在首批 PCM 预缓冲后最多等待 120 ms；超时只释放音频起播，不把当前特征轨标为 unavailable，后续仍可接收并采样迟到特征。缓存 WAV 由 Adapter 启动后台分析后立即发布输出段，分析完成后继续发送特征。两种路径仍需分别验证，不能把等待超时推断成所有 TTS 都会闭嘴。
+
+源码与 AstrBot 部署目录中的 Mk6、DeepSeek 模型均声明 `ParamMouthOpenY`；YaDianNa 原先的 LipSync `Ids` 为空。Cubism 会据此得到零个 LipSync 参数，即使其 CDI/Physics 文件中有同名参数，桌面音频特征也不会生成嘴部贡献。源码模型声明已补为 `ParamMouthOpenY`，仍需通过部署和实际重载确认用户是否正在使用 YaDianNa，以及模型开合观感是否恢复。
+
+### 嘴型诊断顺序
+
+1. 确认测试客户端与 Adapter 来自当前源码构建，记录实际模型和使用的是完整 WAV 还是 OLV；用一条短 TTS 固定 `turn_id`、`message_id`、`sequence` 和 `stream_id`。
+2. 检查 Adapter 是否对该身份发出 `ready` 特征，首批/总帧数、时间范围、`lip_sync_intensity` 最小值和最大值；日志只记录摘要，不记录 PCM 或完整特征正文。
+3. 检查 Electron 是否接受同身份特征，是否发生 `audio feature batch rejected`、首批等待超时或 unavailable；检查 `speech-audio:<turn_id>:<message_id>:<serial>` 的采样数量、强度范围和实际参数贡献。
+4. 检查实际加载模型的 LipSync 参数 ID、参数范围和 `_lipsync` 状态；确认 mixer 产生 `ParamMouthOpenY` 贡献及其最终写入值是否变化，或被后续模型处理覆盖。
+5. 按首个失败边界修复。随项目提供的 YaDianNa LipSync ID 缺失已经在源码修正；仍不得把此静态修正当作用户现场问题已解决，也不得先盲目放大嘴型系数。
+6. 同一模型分别验收完整 TTS 和 OLV：嘴型确实开合、与音频同步；打断后特征和口型状态清理；无口型参数模型仍能正常播放。
+
+诊断结果应使用同一段身份串起 Adapter、Electron track、播放采样与 Cubism 参数记录。若问题依赖桌面现场信息，保留 Phase 1 为未验收状态，不把未验证假设写成根因；Phase 2 静态迁移可以继续。
 
 ## 2. 迁移边界
 
@@ -39,18 +78,35 @@
 
 - 完整音频在 Adapter 的 `runtime/output_segment_coordinator.py::_flush_segment` 处理。`MediaService.cache_audio_file()` 返回规范化后的缓存文件路径和播放 URL；分析应读取这个实际缓存文件，避免再次解码原始临时文件。
 - OLV PCM 在 `runtime/incremental_output.py::IncrementalOutputSession.append_audio` 进入 Adapter，格式为 32 kHz、单声道、PCM16LE。音频通过现有二进制帧发送，不是 Base64。
-- Electron 当前在 `frontend/src/live2d/lipSyncTimelineSink.ts` 约 30 Hz 从 `AnalyserNode` 取波形和频谱，计算 RMS、语音能量、重音、口型开合/圆唇/展唇。
-- `frontend/src/live2d/WebSDK/src/speechsignalruntime.ts` 继续对这些值做 voiced 滞回、头/身体语音包络、重音包络和姿态相位。只迁走 FFT/RMS 而保留这批音频派生计算，不算完成。
-- `frontend/src/playback-timeline/speechOutputRuntime.ts` 建立音频输出图；`frontend/src/app/conversationPlaybackAudioRuntime.ts` 将音频与 lip-sync 时间线连接。它们拥有桌面播放职责，不是分析服务。
+- Adapter `services/audio_analysis/runtime.py` 与 `dsp.py` 已处理缓存 WAV 和 OLV PCM，并以音频时间戳发送 `output.audio_features`；分析故障只应让该段特征不可用，不应中断音频。
+- Electron `turn-playback/audioFeatureTrack.ts` 按 Turn/Segment、sequence 和 stream 身份接收并采样特征；`lipSyncTimelineSink.ts` 与 `SpeechSignalRuntime` 消费这些特征，参数混合和 Cubism 写入仍留在桌面。
+- 当前源码已没有旧的 `AnalyserNode`、FFT/RMS 口型分析路径。`speechsignalruntime.ts` 当前负责采样 Adapter 特征，不再负责语音信号推导。
+- OLV 的 `pcmTimelinePlayback.ts` 对首批特征等待 120 ms；超时只允许音频继续起播，track 保持 pending/ready 生命周期，后续迟到帧仍可恢复并驱动当前播放段。缓存 WAV 由 Adapter 启动后台分析后立即发布输出段，不再同步等待首批特征。首批等待是否仍影响实际口型，需要纳入现场诊断。
+- `speechOutputRuntime.ts` 建立音频输出图；`conversationPlaybackAudioRuntime.ts` 将音频与 lip-sync 时间线连接。它们拥有桌面播放职责，不是分析服务。
 
 ### 3.2 动作链路
 
-- Semantic compiler 入口是 `frontend/src/model-engine/compiler/compileParameterMotionIntent.ts`，内部先运行 `compileSemanticMotion.ts`，再运行 `compileModelParameterPlan.ts`。
-- Compiler stage 包括意图/Profile 校验、轴解析、强度、模式、关系图、参数绑定、参数轨迹、资源策略、语音姿态、时序、performance schedule 和 performance governor。
-- 素材组合在 `frontend/src/model-engine/composer/materialMotionComposer.ts`、`materialMotionAction.ts`、`materialMotionPlan.ts` 和 `motionMaterialCurve.ts`。
-- Adapter 已在 `live2d/scanner/scan.py`、`motion/material_catalog.py` 和 `runtime/state.py` 生成并持有模型 Profile、动作库和素材目录；但当前下发模型摘要仍包含这些前端组合器所需的数据。
-- 素材组合器还会从 `model_url` 读取已登记的 `.motion3.json`。迁移后 Adapter 应从选中模型目录读取文件，不通过 Electron HTTP 再取一次。
-- 动作计划最终由桌面端执行。`mergeContinuityHandoff` 使用实际在播的参数计划；它属于执行交接，保留在桌面端。
+当前生产编译/组合调用点逐项如下。删除 compiler 前必须逐项断开这些上游调用，并跟踪其下游播放入口：
+
+| TS 定义 | 真实上游调用与下游 | 迁移判断 |
+| --- | --- | --- |
+| `compiler/compileParameterMotionIntent.ts` | `runtime/motionStart.ts::prepareCompilableMotionPayload()`；由普通段、延迟动作、Pre-action、speech-only 和桌面 raw preview 进入 | 统一参数计划编译入口；这些生产来源改由 Adapter 生成计划后，删除此 compiler 调用 |
+| 同上 | `useModelEngine.ts::startIdleMotion()` 在本地 ambient 候选没有预编译计划时调用 | 本地 idle 生产动作；候选与计划生成迁 Adapter，Electron 只保留准入、播放和释放 |
+| 同上 | `runtime/watchStreamedExpression.ts::watchStreamedExpression()` 对每个 OLV 累计 prefix 调用 | OLV 生产 revision；改消费 Adapter 发来的完整 parameter plan revision，再保留只追加前缀和本地 timeline 检查 |
+| 同上 | `composer/materialMotionPlan.ts::compileMaterialMotionPlan()` | 素材动作计划编译；迁到 Adapter material composer + MotionPlanService |
+| `compiler/compileModelParameterPlan.ts` | `compileParameterMotionIntent()` 与 `useModelEngine.ts::previewCompiledSemanticMotion()` | 前者随 compiler 迁移；后者是 Electron 对旧 `compiled_semantic_motion` DTO 的重编译入口，编辑预览改发 raw DTO |
+| `composer/materialMotionComposer.ts::composeMaterialMotion()` | `composer/materialMotionAction.ts::prepareMaterialMotionAction()`；上游是 `ambientActionScheduler.ts::createMaterialCandidate()` 与 `useModelEngine.ts::prepareInteractionMaterialRecipe()` | recipe 到参数动作的生产组合迁 Adapter；历史 sample 的只读展示保留 |
+| `composer/motionMaterialCurve.ts::loadMaterialMotionCurves()` | `composer/materialMotionPlan.ts::compileMaterialMotionPlan()` 读取注册 `.motion3.json` 曲线并生成参数 keyframes | 迁 Adapter；使用其已扫描模型目录，不从 Electron HTTP 回读 |
+| `speechOnlyMotion.ts::buildSpeechOnlyCompilerIntent()` | `useModelEngine.ts::preparePlaybackTimeline()` 和 `onPlaybackTimelineStarted()`；最终进入 `motionStart.ts` | 完整 WAV 的无动作 speech-only 由 Adapter 随段编译；OLV 只保留一次 request/result 身份与本地时间线 admission，不保留 TS intent 构造/compiler |
+| `useModelEngine.ts::previewMotionIntent()` | `app/usePetDesktopRuntime.ts` 的 `system.motion_preview` handler | 保留模型身份复核、播放器准入与执行；raw semantic compiler 从桌面删除 |
+| `useModelEngine.ts::previewCompiledSemanticMotion()` | Web Motion Lab / desktop bridge 的 `preview_compiled_semantic_motion` command | 当前 UI 编辑历史 compiled DTO 后在桌面再次编译；改由 Web 提交 raw 轴/step DTO 给 Adapter，plan 回桌面直接执行 |
+| `useModelEngine.ts::previewRecordedParameterPlan()` | desktop bridge `preview_recorded_parameter_plan` 与 Web Motion Lab 记录动作重播 | 仅历史 plan 的结构/Profile 校验和播放准入，保留；不属于生产编译器 |
+| `compiler/compiledSemanticMotionParser.ts::cloneCompiledSemanticMotion()` | Motion Lab/训练样例存储、runtime snapshot、历史显示和旧样例校验 | 这是被多处历史/诊断路径使用的只读 DTO clone/validation；迁移完成后移到 types/diagnostics 模块，不当作无生产调用代码删除 |
+
+- `compileParameterMotionIntent()` 当前 stage 顺序包括 intent validation、axis resolution、intensity、semantic relation graph、mode/timing、performance governor、performance schedule、speech pose、parameter binding、parameter track graph 和 resource policy。迁移必须按 §6.1 覆盖；只把 `motion_steps` 转换成静态 targets 会改变语音跟随、关键帧和时序语义，不能作为完成。
+- Adapter 已在 `live2d/scanner/scan.py`、`motion/material_catalog.py` 和 `runtime/state.py` 持有 Profile 与 material catalog。迁移不再要求把生产编译输入同步给 TS；Profile Editor/展示仍需的只读摘要，应按真实 UI 读取确定后再精简。
+- `motion_resource_id` 与 parameter plan 是不同执行形态。语义 compiler 迁移必须保留完整 Live2D motion resource 校验/播放路径，不把资源 ID 降格成 parameter plan，也不允许 Electron compiler 接回普通 `motion_steps`。
+- 参数计划最终由桌面端执行。`mergeContinuityHandoff` 使用实际在播计划；PlaybackTimeline、队列、过期拒绝、打断、释放和 Cubism 写入均由 Electron 保留。
 
 ### 3.3 必须保留的运行时输入
 
@@ -121,8 +177,8 @@ DSP 处理任务随现有插件/平台生命周期创建并关闭；需要跨帧
 
 1. `_flush_segment` 调用 `cache_audio_file` 得到 `cached_path` 和 `audio_url`。
 2. 缓存完成后，将 `cached_path` 交给 AudioAnalysisRuntime；按块读取 WAV/PCM，不一次性复制整段到多份内存。
-3. 先提交覆盖起播预缓冲窗口的特征，再发布音频段；后续特征在音频播放期间继续生成。DSP 处理不阻塞共享 Turn 锁。
-4. 起播最多等待 120 ms。超时后音频仍正常发布，lip-sync 轨标记 `unavailable`，本段不再尝试迟到的特征回补。
+3. 启动后台分析后立即发布音频段；后续特征在音频播放期间继续生成并发送。DSP 处理不阻塞共享 Turn 锁。
+4. Adapter 不因首批特征迟到而取消分析流或标记本段不可用；音频正常发布，迟到特征仍可在播放期间回补。
 5. 文件剩余特征以有界批次发送，消息顺序和 `t_ms` 单调递增。
 
 **OLV PCM**
@@ -130,7 +186,7 @@ DSP 处理任务随现有插件/平台生命周期创建并关闭；需要跨帧
 1. 在 `IncrementalOutputSession.append_audio` 收到原始 PCM bytes 后，把不可变块及 `sample_offset` 非阻塞提交给 AudioAnalysisRuntime。
 2. 现有 `output.audio_stream_*` 二进制帧仍按现状发送；不要 Base64 编码 PCM，也不要等待 DSP 分析后才发送音频。
 3. 分析任务不得持有 `_audio_lock`/共享 `_lock`，不得占用/延迟 AudioCredit。用有界队列；满载时丢弃后续分析特征并标记本段 lip-sync 不可用，音频和文本照常完成。
-4. 桌面复用现有 PCM 起播预缓冲：音频达到原有预缓冲条件后，最多再等 120 ms 获取覆盖首帧的特征；超时就正常起播并标记特征不可用，不因此延迟音频流发送。
+4. 桌面复用现有 PCM 起播预缓冲：音频达到原有预缓冲条件后，最多再等 120 ms 获取首批特征；超时就正常起播，但不让特征轨进入永久 unavailable 状态，迟到特征仍可在播放期间接收和采样。
 5. Desktop 只采纳身份匹配、时间戳递增且未过期的 feature batches；迟到批次不重播、不倒退播放时钟。
 
 ### 5.4 音频特征协议
@@ -248,7 +304,7 @@ settings_snapshot, continuity_hint, sampling_identity
 
 - `sampling_identity` 用原有 `turn_id/message_id`；ambient、pre-action、preview 使用各自稳定 action/request id。
 - 常规完整音频时长从 Adapter 已有音频文件元数据获取。OLV 已知时长可用时使用该值；流仍未结束时，按当前已知时长或动作自身有界时长编译，并保留 `segment_start` 锚点，不猜最终音频长度，也不请求桌面 elapsed time。
-- `system.motion_runtime_context` 只携带桌面最近一次实际启动参数计划的紧凑连续性提示。Adapter 用 revision、模型/Profile 身份和接收时间检查新鲜度；它不是 playback ledger，不含音频时间线，也不能触发 playback terminal。
+- `system.motion_runtime_context` 只携带桌面最近一次实际启动参数计划的紧凑连续性提示。Adapter 用递增 revision 拒绝旧更新，并用模型/Profile 身份决定是否可用于本次编译；协议不含时间戳或 TTL。它不是 playback ledger，不含音频时间线，也不能触发 playback terminal。
 - 晚到的 OLV revision 仍按原段起点解释。桌面依据当前 PlaybackTimeline 决定是否可接纳；已超过动作有效窗口时拒绝该 revision 并保留音频流。禁止为每个 revision 新增 Adapter 到 Desktop 的同步查询。
 - 每次编译捕获 settings/Profile/catalog 快照；异步期间若 revision 改变，丢弃旧结果并报告明确 reason。不能把新旧配置拼成一个计划。
 
@@ -275,7 +331,7 @@ Python parameter plan validator 必须与桌面 `parseSemanticParameterPlan` 的
 | 有 Turn 的 `output.ambient_recipe` 下发配方让桌面组合 | `output.ambient_action` 携带原 `turn_id/message_id`，桌面绑定该 Segment playback clock |
 | 无 Turn 的 `output.ambient_recipe` 下发 Provider 配方让桌面组合 | 同一 `output.ambient_action` 使用 `turn_id=null` 和独立 action id，桌面按现有 ambient admission 决策 |
 | 无音频分析轨协议 | 新增 `output.audio_features` / `ag99.audio_features.v1`，支持完整文件与 OLV 的追加帧批次及 unavailable 终态 |
-| 无桌面动作连续性输入契约 | 新增 `system.motion_runtime_context`，只在参数计划启动、替换或清除时发送紧凑连续性提示；不含播放时钟，不查询、不轮询 |
+| 无桌面动作连续性输入契约 | 新增 `system.motion_runtime_context`，在参数计划启动/替换和模型/Profile 变更时发送紧凑连续性提示；Adapter 断连时清理，桌面重连且设置同步后重发最新快照。不含播放时钟，不查询、不轮询 |
 | OLV 无动作时的 speech-only fallback | 新增一次性 `system.speech_only_motion_request/result`，仅在 OLV motion stream 已结束且无 plan 时触发；普通动作编译不使用该请求 |
 | 无 Adapter ambient 调度终态回执 | 新增 `system.ambient_action_state`，只回传 admitted/rejected/completed/failed 事实 |
 
@@ -384,7 +440,7 @@ Python parameter plan validator 必须与桌面 `parseSemanticParameterPlan` 的
 }
 ```
 
-`last_plan_axes` 是桌面最近一次确认启动的参数计划中方向非 neutral 的 axis 到方向映射，只用于 governor 的重复方向衰减；动作播放结束后仍保留为“上一个计划”提示，直到新计划替换或模型/Profile 改变。`revision` 单调递增。消息在参数计划启动/替换和模型/Profile 变更时发送，不随播放终态清空；它不含 playback/run ledger、音频时钟字段，也不请求响应。Adapter 只保留最新 revision。桌面继续独占 PlaybackTimeline、参数释放和实际播放终态。
+`last_plan_axes` 是桌面最近一次确认启动的参数计划中方向非 neutral 的 axis 到方向映射，只用于 governor 的重复方向衰减；动作播放结束后仍保留为“上一个计划”提示，直到新计划替换或模型/Profile 改变。`revision` 在桌面运行时实例内单调递增。消息在参数计划启动/替换和模型/Profile 变更时发送；断连后 Adapter 清理旧上下文，桌面在连接与设置同步完成后重发最新快照。消息不随播放终态清空，不含 playback/run ledger、音频时钟字段，也不请求响应。Adapter 只保留最新 revision，并且只在模型/Profile 身份匹配时应用。桌面继续独占 PlaybackTimeline、参数释放和实际播放终态。
 
 **Motion Lab preview request**
 
@@ -447,6 +503,8 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 
 ### Phase 0：盘点、门槛和契约冻结
 
+**状态：部分完成。**主要调用链和音频协议已在源码中；本地 CPU/延迟基线、真实 TTS 对照、目标桌面资源数据及嘴型观感验收记录尚未完成。
+
 1. 对照 §3 和 §6.2 搜索每个 TS 编译/组合调用点，补齐本规格遗漏的生产入口后再动代码；单独确认 OLV 无动作时 speech-only request 的时序和身份清理。
 2. 录制当前基线：固定 10 段覆盖静音、清晰普通话、快慢语速、轻声、笑声/叹气和不同音色的 TTS 文件；记录完整 TTS 与 OLV 首音延迟 p50/p95、Electron renderer CPU、Adapter CPU/内存、GPU 显存基线和嘴型观感。
 3. 在 Python CPU 上实现当前 DSP 的离线 WAV 与分块 PCM 对照；测持续流 real-time factor、第一批帧时间、队列高水位、输出时间戳偏差及并行运行向量化服务时的显存增量。
@@ -457,63 +515,74 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 
 ### Phase 1：音频特征服务
 
-1. 建立 AudioAnalysisRuntime 与 CPU DSP 实现，先跑固定 WAV 文件和 32 kHz PCM chunk 的可重复边界输入，并对照当前 TS 特征轨。
-2. 依 §5.3 接入 `_flush_segment` 和 `IncrementalOutputSession.append_audio`；确认分析与音频发送并行，取消和有界队列正确。
-3. 实现 `output.audio_features` 的 Adapter 构造、TS parser、按身份存储和 feature status 处理。
-4. Desktop 新增 `SpeechFeatureTrackRuntime`，按现有 PlaybackClock elapsed time 采样特征；同一批次不得创建独立 timer。
-5. 先用真实 TTS 比较 Python 与 TS 基线的嘴型、同步和资源占用，再切完整音频和 OLV；切换后删除浏览器生产分析路径。
+**状态：实现与源码诊断已接入，真实桌面验收未完成。**Adapter 侧记录特征批次/范围，Electron 侧记录按段采样和实际口型参数贡献；不要重复搭建已有 Runtime、协议或消费链。嘴型现场验收与 CPU/延迟基线仍需完成。Phase 2 的静态编译迁移可继续，但不得把 Phase 1 标记为完成。
+
+1. 确认 Adapter 与 Electron 运行版本、实际模型和 `_lipsync` 状态；分别记录完整 WAV 与 OLV 测试。
+2. 为一段真实 TTS 建立有界诊断摘要，沿相同身份记录 Adapter 特征状态/数值范围、Electron 接收与拒绝、播放采样值、模型参数配置和最终 mixer 写入值。
+3. 根据第一个失败边界修复：Adapter 无有效帧、身份/时序错配、特征生产迟到、参数未配置/关闭，或 Cubism 写入被覆盖。120 ms 只允许作为播放起播等待上限，不能把等待超时当作永久不可用；保持分析故障与音频播放解耦。
+4. 在同一模型上重新验收完整 WAV 和 OLV 的嘴型开合与同步，并验证打断清理和无 LipSync 参数模型的正常播放。
+5. 记录 CPU/内存、首帧等待和真实观感结果；没有目标桌面结果前不得标记 Phase 1 完成，也不得删除/替换任何实际仍在生产使用的路径。
 
 **验收：**完整文件和 OLV 都能以音频时间戳驱动嘴型；中断/断连清理正确；分析故障时音频、字幕、Turn 和 playback terminal 均正常；§5.1 延迟、队列和质量门槛通过。
 
 ### Phase 2：MotionPlanService 与输入上下文
 
-1. 将 TS compiler stages 按 §6.1 分层移到 Python；优先建立统一 DTO、Profile context 和结果校验，再逐阶段端口。
-2. 将当前 TS compiler 作为迁移期 oracle，只对固定 JSON fixtures 执行离线差异比对；不要给生产链路加 TS/Adapter 双编译切换开关。
+**状态：Adapter 生产编译路径已接通，旧 TS compiler 已从生产源码删除；行为 parity 未验收。**Python `MotionPlanService` 编译 `motion_steps`、关系约束、性能预算、sequence tracks 和语音姿态，并在各生产边界生成参数计划。旧 TS 的 performance schedule、资源策略和连续性实现不再是运行时回退；没有完整对照证据时不得声称等价替换。
+
+1. **代码迁移完成：**统一 DTO、Profile context、MotionPlanService 和结果校验在 Python Adapter；Electron 只解析、校验和执行。
+2. 行为 parity 仍需用固定输入/输出样本或真实目标模型复核。由于 TS compiler 已从生产树删除，不建立长期 TS/Adapter 双编译运行路径；如需重现历史行为，应使用 Git 历史版本做离线取证。
 3. 覆盖至少这些公共输入输出样本：单轴姿态、多轴关系图、表达强度下限、timed sequence、speech-only、performance curve、有/无连续性提示、非法轴或超限计划。
-4. 实现 settings/Profile/catalog 快照和单向 `system.motion_runtime_context`，以已启动计划事实验证 governor 行为；不要增加 query/result 或音频时钟字段。
+4. **代码已接通：**编译从 Adapter 当前 Profile/settings/catalog 读取快照；单向 `system.motion_runtime_context` 经过严格校验，按 revision 拒绝旧更新，按模型/Profile 身份限制使用，断连清理并在重连同步后重发桌面最新快照。目标模型上的 governor 行为和 TS/Python parity 仍需实测；不要增加 query/result、时间戳/TTL 或音频时钟字段。
 5. Web preview API 调用统一 MotionPlanService；UI 提交 raw intent/轴编辑值，不再生成或提交 `compiled_semantic_motion` 作为生产计划。
 
 **验收：**八类 fixtures 的失败原因、Profile 身份、参数集合、关键帧和时长与现行 TS 在约定容差内；坏 Profile/非法轨迹被拒绝；目标模型的实际预览无明显行为退化。
 
 ### Phase 3：普通输出与延迟动作
 
-1. 在 `OutputSegmentCoordinator._flush_segment` 对 motion intent 编译，输出 v7 parameter plan；仅当动作确认为 absent、音频存在且 voice-following Profile 可用时，才由 Adapter 生成 speech-only plan。明确区分 absent 和 failed/pending。
-2. 将 `DeferredMotionDelivery` 注入同一 MotionPlanService，并保留原段身份、pending/failure/terminal 语义。
-3. Adapter 侧编译异常只写入 motion failed reason；普通文本、音频缓存和 Turn 成功条件按现有契约工作。
-4. 更新 Desktop inbound/session store 接收已编译 plan；移除 `motionStart.ts` 对这两条链的 semantic compilation。
+**状态：普通输出和迟到动作都在 Adapter 编译。**编译使用最终语义文本、可用音频时长和当前 Profile/设置快照；缓存时长不可用时从缓存音频文件读取。输出协议只携带 v3 计划允许的 `diagnostics.warnings`。当前生产段没有可追溯的 `conversation_expression` 或 `speech_cues` 输入，编译器不推断这些值。
 
-**验收：**普通对话动作、无动作对话 speech-only、明确 failed/pending 动作、motion 迟到、打断/断连各走一条真实链路；不会出现 plan Profile mismatch 后仍执行。
+1. 保持编译位于 `OutputSegmentCoordinator` 的输出槽生成边界；普通文本和音频不等待额外的桌面往返。
+2. 延迟结果沿用原 `turn_id/message_id`，使用缓存段文本及缓存音频时长；数据缺失时保留现有延迟语义，不根据猜测补充编译输入。
+3. Adapter 侧编译异常只写入 motion failed reason；普通文本、音频缓存和 Turn 成功条件按现有契约工作。
+
+**代码状态：**普通/迟到输出槽生成 Profile identity 匹配的 v3 参数计划和 warning 诊断。无动作 speech-only、迟到、打断/断连仍需目标环境验收。
 
 ### Phase 4：OLV、Pre-action、Idle 和 Preview
 
-1. 在 `OutputSegmentCoordinator` 的增量动作入口对每个累计 motion prefix 调 MotionPlanService；`IncrementalOutputSession` 仍只负责 stream identity、revision、去重和 wire send，发送 v2 完整 parameter plan revision。revision 失败不得撤销已发音频。
-2. OLV motion stream completed 且从未发布 plan 时，Desktop 只发一次 §7.1 speech-only request；Adapter 校验当前 writer/stream/Profile 后编译并返回 plan。请求超时或晚于本地 timeline 终态时丢弃 fallback，不触发 TS 编译。
-3. Pre-action provider/fallback 通过统一 compiler 生成计划；保留现有 request expiry 和 pre-action cancel 生命周期。
+**状态：生产入口迁移完成。**Adapter 在 OLV motion revision 发送前调用 MotionPlanService，Pre-action 发送 Adapter 编译结果；空且完成的 motion stream 可单次请求 speech-only plan。桌面没有 `output.idle_motion` 的 Adapter 生产者；Web Motion Lab raw intent 由 Adapter 编译，桌面只复核并执行计划。
+
+1. **已接通：**每个累计 motion prefix 由 Adapter 编译为 parameter plan revision；`IncrementalOutputSession` 保持 stream identity、revision、去重和 wire send。
+2. **已接通：**OLV motion stream completed 且从未发布 plan 时，Desktop 只发一次 speech-only request；Adapter 核验 writer/stream/Profile 后编译返回 plan。超时或桌面 Timeline 终态后拒绝结果，不触发 TS 编译。
+3. **已接通：**Pre-action provider/fallback 通过 MotionPlanService 生成计划；保留 request expiry 和取消生命周期。
 4. 对 Phase 0 确认仍有活动 producer 的 `output.idle_motion` 先在 Adapter 编译；没有活动 producer 时记录为删除项，不加新 sender。
-5. Web Motion Lab/tuning UI 提交原始 intent/轴编辑 DTO 给 Adapter；Adapter 编译后通过现有 desktop preview request 执行。
+5. **已接通：**Web Motion Lab/tuning UI 提交原始 intent/轴编辑 DTO 给 Adapter；Adapter 编译后通过现有 desktop preview request 执行。
 6. 对过期/离线 desktop/忙碌 preview 维持明确 rejection，不由 UI 本地偷偷编译绕过。
 
-**验收：**OLV 最终 prefix 只追加且锚点不变；音频发送不等待 motion model/compiler；空 motion stream 的 speech-only request 恰好一次且可取消/过期；pre-action 取消后迟到结果不能启动；preview、tuning 保存的模型/Profile 身份一致。
+**代码状态：**OLV prefix、speech-only fallback、Pre-action 和 preview 均由 Adapter 编译并保留身份约束。真实 Provider、音频时序、取消/迟到和模型效果仍需实机验收。
 
 ### Phase 5：素材组合与环境动作策略
 
-1. 把素材 recipe、allowed axes、seed、catalog 过滤和 parameter atom 选择迁入 `motion/material_composer.py`。
-2. 用 Adapter 模型目录和注册动作路径读 `.motion3.json`；实现/复用曲线 parser，加入有界缓存。
-3. 让现有 Feature Runtime 和 `OutputSegmentCoordinator` 在收到已选 recipe 后调用素材 composer + MotionPlanService，发 `output.ambient_action` 参数计划；recipe 选择仍由当前 AstrBot passive Provider/段落规则负责，不把语义决策复制到桌面。
-4. 将 `AmbientActionScheduler` 的周期、冷却、候选来源/顺序等决策移入现有 Feature Runtime；不得新增 FeatureManager。
+**状态：Adapter 生产路径已完成迁移。**`MaterialMotionComposer`、曲线缓存/读取与 MotionPlanService 接在 Adapter；`AmbientMotionScheduler` 注册在现有 Feature Runtime。桌面保留 Director 准入、释放和反馈，不持有 composer 或策略 scheduler。
+
+1. **已完成：**素材 recipe、allowed axes、seed、catalog 过滤和 parameter atom 选择位于 `motion/material_composer.py`。
+2. **已完成：**Adapter 从登记模型资源读取 `.motion3.json` 曲线并复用有界缓存。
+3. **已完成：**Feature Runtime 与 `OutputSegmentCoordinator` 调用素材 composer + MotionPlanService，发送 `output.ambient_action` 参数计划。
+4. **已完成：**环境候选来源、时机和冷却位于现有 Feature Runtime；没有新增 FeatureManager。
 5. Desktop `AmbientActionDirector` 保留忙闲检查、expiry、重复动作拒绝、混合接纳和渐出；通过 `system.ambient_action_state` 报告必要生命周期事实，Adapter scheduler 不持有 playback ledger。
 
 **验收：**纯本地 ambient、素材 ambient、用户对话开始时释放、模型/Profile 更换、动作过期、desktop 拒绝/完成都正确；Web 面板可控制既有 Adapter feature。
 
 ### Phase 6：删除 TS 计算实现并完成验收
 
-1. 用 `rg` 搜索 `compileParameterMotionIntent`、`compileSemanticMotion`、`compileModelParameterPlan`、`prepareMaterialMotionAction`、`composeMaterialMotion`、`loadMaterialMotionCurves` 和 `AnalyserNode`，确认无生产调用。
-2. 删除 `frontend/src/model-engine/compiler` 中编译实现和 `composer` 生产实现；仅把仍服务 Motion Lab 展示/快照的只读 DTO parser 移到非 compiler 的 types/diagnostics 模块。
-3. 删除 `speechOnlyMotion.ts` 的前端构造与编译逻辑、lip-sync FFT/RMS/vowel 算法、`SpeechSignalRuntime` 中语音信号推导公式和只服务分析的 AnalyserNode 图。保留桌面侧“该段仍活跃、未被其他动作占用”的触发准入和 PlaybackTimeline 生命周期判断。
-4. 更新 architecture/module diagram、当前状态、Adapter README 和协议文档；这些文档不得继续描述 TS compiler 为生产参考实现。
-5. 确认 Adapter 部署只使用 `astrbot_plugin_ag99live_adapter/` 源码，并通过现有部署脚本同步运行目录；不要编辑生成部署副本。
+**状态：源码迁移已完成；运行验收尚未完成。**旧 `AnalyserNode` / TS 口型分析实现此前已经不在 `frontend/src`；剩余 TS compiler/composer/ambient scheduler 已按调用搜索删除。
 
-**完成条件：**生产 TS 没有 motion compiler/composer 或 raw audio analyzer；Python 是唯一计划/特征生产者；TypeScript 只解析、校验、按时钟执行和渲染；全部阶段验收记录完整。
+1. 用 `rg` 搜索 `compileParameterMotionIntent`、`compileSemanticMotion`、`compileModelParameterPlan`、`prepareMaterialMotionAction`、`composeMaterialMotion`、`loadMaterialMotionCurves` 和 `AnalyserNode`，确认无生产调用。
+2. **已完成：**删除 `frontend/src/model-engine/compiler/`、`composer/`、`runtime/speechOnlyMotion.ts` 与旧 ambient scheduler；历史 DTO parser 已移入 `model-engine/history/`。
+3. **已完成：**保留桌面侧 PlaybackTimeline、活动段身份、Director 准入/释放及 parameter mixer；这些不是编译实现。
+4. **已完成：**当前架构、状态、Adapter README 和协议说明已更新为 Python 计划生产边界。
+5. 本轮不部署；运行目录同步仍由用户后续按既有部署流程执行。
+
+**代码完成条件：**生产 TS 没有 motion compiler/composer 或 raw audio analyzer；Python 是唯一语义计划/特征生产者；TypeScript 负责校验、按时钟执行和渲染。该条件已满足。全计划最终验收仍需 TS/Python 行为 parity 证据、目标桌面嘴型诊断以及真实 TTS/OLV/打断场景记录。
 
 ## 9. 失败处理与资源限制
 
@@ -534,13 +603,12 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 
 ## 11. 6.2 SOL 执行清单
 
-1. 先完成 Phase 0 的代码入口核对、当前 TS 基线记录和 Python CPU DSP 对照；列出特征偏差、延迟、CPU/内存占用及并行显存实测值。
-2. 按 Phase 1 实现 AudioAnalysisRuntime、feature 协议、完整文件与 OLV 接入和 TS 按播放时钟采样。
-3. 按 Phase 2 实现单一 MotionPlanService、编译 context 和固定 JSON 对照样本。
-4. 依 Phase 3、4 将普通/延迟/OLV/Pre-action/Idle/Preview 全部切换到 Adapter 编译。
-5. 依 Phase 5 迁移素材组合及 ambient policy，保留桌面实际执行与释放边界。
-6. 最后执行 Phase 6 删除旧 TS 实现；用源码搜索证明没有未迁移入口。
-7. 每阶段报告：修改文件、协议版本变化、定向验证结果、目标桌面实测数据、未完成项。遇到缺少真实 TTS/Live2D/目标电脑证据时明确标为未验收，不用大规模 mock 测试替代。
+1. **定位嘴型闭合根因。**诊断代码已按 Turn/Segment 串联 Adapter 特征、前端采样与 Cubism 贡献；确认 Electron/Adapter 运行版本和实际模型后，分别跑一条完整 TTS 与一条 OLV，记录第一处断点。
+2. 根据现场证据修复已确认的边界；继续保持有界摘要日志，不记录 PCM 或完整特征正文。源码配置修正或构建成功均不代表桌面嘴型验收通过。
+3. 完成 Phase 1 的同步、资源与清理验收；补齐 Phase 0 尚缺的对照基线和生产调用点清单。Phase 2 可以并行实现，但不得以静态检查替代 Phase 1 验收。
+4. **代码阶段已完成：**MotionPlanService、raw preview、普通/延迟/OLV/Pre-action/speech-only、素材组合和 ambient policy 已切换至 Adapter。
+5. **代码阶段已完成：**删除无生产引用的 TS compiler/composer/scheduler，并更新架构与协议说明。
+6. 余下工作为行为 parity 取证和目标机器的 TTS/OLV/嘴型实测；没有真实证据时明确保持未验收，不用 mock 替代。
 
 ## 12. 最终验收矩阵
 

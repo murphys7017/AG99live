@@ -7,6 +7,8 @@ export const INBOUND_MESSAGE_TYPES = {
   SYSTEM_MOTION_LAB_RAW_EVENT_RECORDED: "system.motion_lab_raw_event_recorded",
   SYSTEM_DESKTOP_SETTINGS_QUERY: "system.desktop_settings_query",
   SYSTEM_DESKTOP_SETTINGS_SYNC_COMPLETE: "system.desktop_settings_sync_complete",
+  SYSTEM_SPEECH_ONLY_MOTION_RESULT: "system.speech_only_motion_result",
+  OUTPUT_AMBIENT_ACTION: "output.ambient_action",
   OUTPUT_SEGMENT: "output.segment",
   OUTPUT_AUDIO_FEATURES: "output.audio_features",
   OUTPUT_TRANSCRIPTION: "output.transcription",
@@ -21,6 +23,8 @@ export const INBOUND_MESSAGE_TYPES = {
 } as const;
 
 export const OUTBOUND_MESSAGE_TYPES = {
+  SYSTEM_AMBIENT_ACTION_STATE: "system.ambient_action_state",
+  SYSTEM_MOTION_RUNTIME_CONTEXT: "system.motion_runtime_context",
   SYSTEM_DESKTOP_PRESENCE_RESULT: "system.desktop_presence_result",
   SYSTEM_DESKTOP_OBSERVATION_RESULT: "system.desktop_observation_result",
   CONTROL_AUDIO_CREDIT: "control.audio_credit",
@@ -34,6 +38,7 @@ export const OUTBOUND_MESSAGE_TYPES = {
   SYSTEM_MOTION_TUNING_SAMPLE_DELETE: "system.motion_tuning_sample_delete",
   SYSTEM_MOTION_LAB_RAW_EVENT: "system.motion_lab_raw_event",
   SYSTEM_MOTION_PREVIEW_RESULT: "system.motion_preview_result",
+  SYSTEM_SPEECH_ONLY_MOTION_REQUEST: "system.speech_only_motion_request",
   SYSTEM_DESKTOP_SETTINGS_RESULT: "system.desktop_settings_result",
   SYSTEM_DESKTOP_SETTINGS_UPDATE: "system.desktop_settings_update",
   SYSTEM_DESKTOP_RUNTIME_SETTINGS: "system.desktop_runtime_settings",

@@ -1,24 +1,15 @@
 import type { DesktopMotionPlaybackRecord } from "./desktop.js";
 import { SCHEMA_MOTION_INTENT_V4, SCHEMA_PARAMETER_PLAN_V3 } from "./protocol.js";
 
-export type MotionLabPreview =
-  | {
-      motion: Record<string, unknown>;
-      semantic_motion?: Record<string, unknown>;
-    }
-  | {
-      compiled_semantic_motion: Record<string, unknown>;
-    };
+export interface MotionLabPreview {
+  motion: Record<string, unknown>;
+}
 
 export function readMotionLabPreview(raw: Record<string, unknown>): MotionLabPreview | null {
   const record = asRecord(raw.record);
   const plan = asRecord(record?.plan ?? raw.plan);
-  const semanticMotion = asRecord(record?.semanticMotion ?? raw.semanticMotion);
   if (plan?.schema_version === SCHEMA_PARAMETER_PLAN_V3) {
-    return {
-      motion: plan,
-      ...(semanticMotion ? { semantic_motion: semanticMotion } : {}),
-    };
+    return { motion: plan };
   }
   const intent = asRecord(raw.intent ?? raw.motion);
   return intent?.schema_version === SCHEMA_MOTION_INTENT_V4 ? { motion: intent } : null;

@@ -1,6 +1,8 @@
 import type { OutputAudioFeatureFrame } from "../types/protocol.js";
 
 export interface PlaybackTimelineLipSyncAttachOptions {
+  turnId: string | null;
+  messageId: string;
   audioUrl: string | null;
   getRemainingMs?: () => number | null;
   onSpeechPosture?: () => void;

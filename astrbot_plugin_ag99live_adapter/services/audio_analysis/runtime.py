@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,7 +22,7 @@ MAX_PCM_QUEUE_CHUNKS = 8
 MAX_PCM_QUEUE_DURATION_MS = 500
 PCM_ANALYSIS_CHUNK_FRAMES = 4096
 FEATURE_BATCH_SIZE = 3
-FILE_FIRST_FEATURE_TIMEOUT_SECONDS = 0.12
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -40,6 +42,10 @@ class _AudioAnalysisStream:
     buffered_bytes: int = 0
     submitted_samples: int = 0
     feature_seq: int = 0
+    started_at: float = field(default_factory=time.monotonic)
+    frame_count: int = 0
+    min_lip_sync_intensity: float | None = None
+    max_lip_sync_intensity: float | None = None
     failure_reason: str = ""
     closed: bool = False
 
@@ -149,7 +155,12 @@ class AudioAnalysisRuntime:
         sequence: int,
         cached_path: str | Path,
     ) -> tuple[str, str, AudioStreamIdentity | None]:
-        """Start streaming a cached WAV and wait only for the first feature batch."""
+        """Start streaming a cached WAV without delaying audio publication.
+
+        Feature analysis is an optional side channel. The caller must be able to
+        publish and play the cached audio while the first analysis batch is
+        still being produced.
+        """
         self._require_available()
         path = Path(cached_path)
         try:
@@ -185,20 +196,7 @@ class AudioAnalysisRuntime:
             ),
             name=f"ag99-audio-file-feed-{identity.stream_id[:12]}",
         )
-        try:
-            status = await asyncio.wait_for(
-                asyncio.shield(stream.first_features),
-                timeout=FILE_FIRST_FEATURE_TIMEOUT_SECONDS,
-            )
-        except TimeoutError:
-            stream.failure_reason = "audio_analysis_first_feature_timeout"
-            await self._publish_unavailable(
-                stream,
-                stream.failure_reason,
-            )
-            self.cancel_stream(identity, stream.failure_reason)
-            return "unavailable", "audio_analysis_first_feature_timeout", identity
-        return status, stream.failure_reason, identity
+        return "pending", "", identity
 
     def cancel_stream(self, identity: AudioStreamIdentity, reason: str) -> None:
         key = self._stream_key(identity)
@@ -420,9 +418,53 @@ class AudioAnalysisRuntime:
             if stream.first_features and not stream.first_features.done():
                 stream.first_features.set_result("unavailable")
             return False
+        if frames:
+            intensities = [frame.lip_sync_intensity for frame in frames]
+            batch_min = min(intensities)
+            batch_max = max(intensities)
+            stream.frame_count += len(frames)
+            stream.min_lip_sync_intensity = (
+                batch_min
+                if stream.min_lip_sync_intensity is None
+                else min(stream.min_lip_sync_intensity, batch_min)
+            )
+            stream.max_lip_sync_intensity = (
+                batch_max
+                if stream.max_lip_sync_intensity is None
+                else max(stream.max_lip_sync_intensity, batch_max)
+            )
+        if stream.feature_seq == 0:
+            logger.info(
+                "Audio analysis first feature batch: turn_id=%s message_id=%s "
+                "sequence=%s stream_id=%s frame_count=%s first_t_ms=%s "
+                "lip_sync_min=%s lip_sync_max=%s first_ready_ms=%.1f",
+                stream.identity.turn_id,
+                stream.identity.message_id,
+                stream.identity.sequence,
+                stream.identity.stream_id,
+                len(frames),
+                frames[0].t_ms if frames else None,
+                min(frame.lip_sync_intensity for frame in frames) if frames else None,
+                max(frame.lip_sync_intensity for frame in frames) if frames else None,
+                (time.monotonic() - stream.started_at) * 1000,
+            )
         stream.feature_seq += 1
         if stream.first_features and not stream.first_features.done():
             stream.first_features.set_result("ready")
+        if final:
+            logger.info(
+                "Audio analysis completed: turn_id=%s message_id=%s sequence=%s "
+                "stream_id=%s feature_batches=%s frame_count=%s "
+                "lip_sync_min=%s lip_sync_max=%s",
+                stream.identity.turn_id,
+                stream.identity.message_id,
+                stream.identity.sequence,
+                stream.identity.stream_id,
+                stream.feature_seq,
+                stream.frame_count,
+                stream.min_lip_sync_intensity,
+                stream.max_lip_sync_intensity,
+            )
         return True
 
     async def _publish_unavailable(
@@ -430,6 +472,20 @@ class AudioAnalysisRuntime:
         stream: _AudioAnalysisStream,
         reason: str,
     ) -> None:
+        logger.warning(
+            "Audio analysis unavailable: turn_id=%s message_id=%s sequence=%s "
+            "stream_id=%s reason=%s feature_batches=%s frame_count=%s "
+            "lip_sync_min=%s lip_sync_max=%s",
+            stream.identity.turn_id,
+            stream.identity.message_id,
+            stream.identity.sequence,
+            stream.identity.stream_id,
+            reason[:128],
+            stream.feature_seq,
+            stream.frame_count,
+            stream.min_lip_sync_intensity,
+            stream.max_lip_sync_intensity,
+        )
         if stream.feature_seq > 0 and stream.first_features and not stream.first_features.done():
             stream.first_features.set_result("unavailable")
         envelope = build_output_audio_features(

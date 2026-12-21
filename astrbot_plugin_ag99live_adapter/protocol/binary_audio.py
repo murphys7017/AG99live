@@ -13,6 +13,7 @@ from .binary_frame import (
     parse_binary_frame,
 )
 from .constants import TYPE_INPUT_AUDIO_STREAM_CHUNK
+from .schema_versions import INCREMENTAL_OUTPUT_SCHEMA_VERSION
 
 FRAME_TYPE_AUDIO_CHUNK = FRAME_TYPE_INPUT_AUDIO
 FRAME_TYPE_OUTPUT_AUDIO_CHUNK = FRAME_TYPE_OUTPUT_AUDIO
@@ -40,7 +41,7 @@ def build_output_audio_frame(metadata: dict[str, Any], audio: bytes) -> bytes:
     if metadata["sample_offset"] + len(audio) // 2 > 9_007_199_254_740_991:
         raise BinaryAudioFrameError("output_audio_sample_range_invalid")
     if (
-        metadata.get("schema_version") != "olv.incremental_output.v1"
+        metadata.get("schema_version") != INCREMENTAL_OUTPUT_SCHEMA_VERSION
         or metadata.get("encoding") != "pcm16le"
         or type(metadata.get("sample_rate")) is not int
         or metadata["sample_rate"] != 32000

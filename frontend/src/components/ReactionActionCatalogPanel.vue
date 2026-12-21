@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {
-  IDLE_REACTION_ACTIONS,
   REACTION_ACTION_CATALOG,
   type ReactionActionTemplate,
 } from "../model-engine/ambient/reactionActionCatalog.js";
@@ -8,9 +7,6 @@ import {
 defineProps<{ enablePreview?: boolean; previewDisabled?: boolean }>();
 const emit = defineEmits<{ preview: [template: ReactionActionTemplate] }>();
 
-function isRuntimeScheduled(action: (typeof REACTION_ACTION_CATALOG)[number]): boolean {
-  return IDLE_REACTION_ACTIONS.includes(action);
-}
 </script>
 
 <template>
@@ -24,7 +20,7 @@ function isRuntimeScheduled(action: (typeof REACTION_ACTION_CATALOG)[number]): b
     </div>
     <p class="settings-card__copy">
       这些动作使用语义轴和阶段时序描述，运行时会根据当前模型 Profile 解析成具体参数。
-      鼠标、桌面变化、等待和对话间隙都可以复用同一套动作模板。
+        可在动作实验室中预览已定义的动作模板。
     </p>
     <div class="reaction-catalog__grid">
       <article v-for="action in REACTION_ACTION_CATALOG" :key="action.id" class="reaction-catalog__item">
@@ -40,9 +36,7 @@ function isRuntimeScheduled(action: (typeof REACTION_ACTION_CATALOG)[number]): b
           >播放</button>
           <code v-else>{{ action.id }}</code>
         </div>
-        <span class="reaction-catalog__status" :data-enabled="isRuntimeScheduled(action)">
-          {{ isRuntimeScheduled(action) ? "已接入待机调度" : "设计模板，待接入触发器" }}
-        </span>
+        <span class="reaction-catalog__status">可预览</span>
         <p>{{ action.description }}</p>
         <div class="reaction-catalog__meta">
           <span>{{ action.emotionLabel }}</span>

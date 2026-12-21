@@ -177,7 +177,7 @@ def test_avatar_output_port_preserves_output_segment_v6_envelope() -> None:
             "turn_id": "turn-1",
             "source": "adapter",
             "payload": {
-                "schema_version": "output.segment.v6",
+                "schema_version": "output.segment.v7",
                 "sequence": 0,
                 "text": {"state": "present", "content": "hello"},
                 "audio": {"state": "absent"},

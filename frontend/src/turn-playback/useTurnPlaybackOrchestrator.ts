@@ -1,6 +1,6 @@
 import { watch, type DeepReadonly } from "vue";
 import type { TurnPlaybackSessionPort } from "./sessionStorePort.js";
-import type { NormalizedMotionPayload } from "../types/motion.js";
+import type { OutputSegmentMotionExecutionPayload } from "../types/motion.js";
 import { cloneJson } from "../utils/cloneJson.js";
 import {
   canReleaseAudio,
@@ -17,7 +17,7 @@ const MAX_LATE_MOTION_TAIL_MS = 1800;
 interface TurnPlaybackOrchestratorOptions {
   sessionStore: SessionStore;
   timelineRuntime: Pick<
-    PlaybackTimelineRuntime<NormalizedMotionPayload>,
+    PlaybackTimelineRuntime<OutputSegmentMotionExecutionPayload>,
     | "startSegmentJob"
     | "handoffSpeechMotionTail"
     | "startIncrementalMotion"
@@ -331,6 +331,7 @@ export function useTurnPlaybackOrchestrator(
           audioReleased: segment.audio.released,
           audioStarted: segment.audio.started,
           audioTerminal: segment.audio.terminal,
+          motionPending: segment.motion.pending,
           motionPayloadPresent: segment.motion.payload !== null,
           motionReleased: segment.motion.released,
           motionAbsent: segment.motion.absent,
@@ -357,7 +358,7 @@ export function useTurnPlaybackOrchestrator(
 }
 
 function cloneReleasedMotionPayload(
-  payload: DeepReadonly<NormalizedMotionPayload>,
-): NormalizedMotionPayload {
-  return cloneJson(payload) as unknown as NormalizedMotionPayload;
+  payload: DeepReadonly<OutputSegmentMotionExecutionPayload>,
+): OutputSegmentMotionExecutionPayload {
+  return cloneJson(payload) as unknown as OutputSegmentMotionExecutionPayload;
 }

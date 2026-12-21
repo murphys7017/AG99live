@@ -54,10 +54,6 @@ export interface DesktopRuntimeCommandDeps {
       readonly lastCompileReason: string;
       readonly message: string;
     };
-    previewCompiledSemanticMotion: (
-      semanticMotion: CompiledSemanticMotion,
-      requestId: string,
-    ) => boolean;
     previewRecordedParameterPlan: (
       plan: MotionPlanPayload,
       semanticMotion: CompiledSemanticMotion,
@@ -174,35 +170,10 @@ export function createDesktopRuntimeCommandHandler(
         deps.adapter.setPttKeyBinding(command.binding);
         deps.adapter.persistDesktopSetting("ptt_key_binding", JSON.stringify(command.binding));
         return;
-      case "preview_compiled_semantic_motion": {
-        deps.publishMotionPreviewStatus({
-          requestId: command.requestId,
-          source: "compiled_semantic_motion",
-          status: "requested",
-        });
-        if (!deps.modelEngine.previewCompiledSemanticMotion(
-          command.semanticMotion,
-          command.requestId,
-        )) {
-          deps.publishMotionPreviewStatus({
-            requestId: command.requestId,
-            source: "compiled_semantic_motion",
-            status: "rejected",
-            reason: deps.modelEngine.state.lastCompileReason || deps.modelEngine.state.message,
-          });
-          return;
-        }
-        deps.beginManualPreviewPresentation(
-          command.requestId,
-          command.assistantText ?? "",
-        );
-        deps.snapshotPublisher.publishRuntimeSnapshot();
-        return;
-      }
       case "preview_recorded_parameter_plan": {
         deps.publishMotionPreviewStatus({
           requestId: command.requestId,
-          source: "compiled_semantic_motion",
+          source: "parameter_plan",
           status: "requested",
         });
         if (!deps.modelEngine.previewRecordedParameterPlan(
@@ -212,7 +183,7 @@ export function createDesktopRuntimeCommandHandler(
         )) {
           deps.publishMotionPreviewStatus({
             requestId: command.requestId,
-            source: "compiled_semantic_motion",
+            source: "parameter_plan",
             status: "rejected",
             reason: deps.modelEngine.state.lastCompileReason || deps.modelEngine.state.message,
           });

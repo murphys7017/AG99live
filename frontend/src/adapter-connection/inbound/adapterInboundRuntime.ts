@@ -7,8 +7,7 @@ import { dispatchInboundRuntimeEvent } from "./inboundRuntimeDispatcher.js";
 import { parseIncrementalOutputEvent } from "./incrementalOutputProtocol.js";
 import { createIncrementalOutputRuntime } from "./incrementalOutputRuntime.js";
 import { parsePreAction, type PreActionEvent } from "./preActionProtocol.js";
-import { parseIdleMotion, type IdleMotionEvent } from "./idleMotionProtocol.js";
-import { parseAmbientRecipe, type AmbientRecipeEvent } from "./ambientRecipeProtocol.js";
+import { parseAmbientAction, type AmbientActionEvent } from "./ambientActionProtocol.js";
 import type { PcmTimelineStream } from "../../playback-timeline/pcmTimelinePlayback.js";
 import {
   mapInboundEnvelopeToEvent,
@@ -26,14 +25,26 @@ import {
 import type { useAdapterMotionTuning } from "../motion-tuning/useAdapterMotionTuning.js";
 import type { ModelSyncInstance } from "../model-sync/useModelSync.js";
 import type { TurnPlaybackSessionPort } from "../../turn-playback/sessionStorePort.js";
+import {
+  createSpeechOnlyMotionRequestBroker,
+  type SpeechOnlyMotionProfileIdentity,
+  type SpeechOnlyMotionRequestPayload,
+} from "./speechOnlyMotionProtocol.js";
+import { createMessageId } from "../core/envelope.js";
+import { INBOUND_MESSAGE_TYPES } from "../core/protocolMessageTypes.js";
 
 export interface AdapterInboundRuntimeDeps {
-  onIdleMotion?: (event: IdleMotionEvent) => void;
-  onAmbientRecipe?: (event: AmbientRecipeEvent) => void;
+  onAmbientAction?: (event: AmbientActionEvent) => void;
   onMotionPreview?: (envelope: ProtocolEnvelope<unknown>) => void;
   onPreAction: (event: PreActionEvent) => void;
   state: AdapterConnectionState;
   getSessionStore: () => TurnPlaybackSessionPort;
+  getSpeechOnlyMotionProfileIdentity: () => SpeechOnlyMotionProfileIdentity | null;
+  sendSpeechOnlyMotionRequest: (
+    payload: SpeechOnlyMotionRequestPayload,
+    turnId: string,
+    messageId: string,
+  ) => boolean;
   openPcmForTimelinePlayback(turnId: string, messageId: string): Promise<PcmTimelineStream>;
   displayIncrementalText(text: string, turnId: string, messageId: string, speaking: boolean | null): void;
   recordIncrementalText(text: string, turnId: string): void;
@@ -65,6 +76,11 @@ export interface AdapterInboundRuntimeDeps {
 
 export function createAdapterInboundRuntime(deps: AdapterInboundRuntimeDeps) {
   const reportedProtocolWarnings = new Set<string>();
+  const speechOnlyMotion = createSpeechOnlyMotionRequestBroker({
+    getProfileIdentity: deps.getSpeechOnlyMotionProfileIdentity,
+    createRequestId: createMessageId,
+    send: deps.sendSpeechOnlyMotionRequest,
+  });
   const incremental = createIncrementalOutputRuntime({
     getStore: deps.getSessionStore,
     currentTurnId: () => deps.state.currentTurnId,
@@ -72,6 +88,7 @@ export function createAdapterInboundRuntime(deps: AdapterInboundRuntimeDeps) {
     displayText: (text, turnId, messageId, speaking) => deps.displayIncrementalText(text, turnId, messageId, speaking),
     recordText: (text, turnId) => deps.recordIncrementalText(text, turnId),
     sendAudioCredit: deps.sendAudioCredit,
+    requestSpeechOnlyMotion: speechOnlyMotion.request,
     onAsyncError: deps.onAsyncMessageError,
   });
 
@@ -141,32 +158,24 @@ export function createAdapterInboundRuntime(deps: AdapterInboundRuntimeDeps) {
       }
       return;
     }
-    if (envelope.type === "output.idle_motion") {
+    if (envelope.type === INBOUND_MESSAGE_TYPES.SYSTEM_SPEECH_ONLY_MOTION_RESULT) {
       if (deps.state.serverInfo === null) return;
-      try {
-        const event = parseIdleMotion(envelope, deps.normalizeMotionPayload);
-        if (Date.now() < event.expiresAt) deps.onIdleMotion?.(event);
-      } catch (error) {
-        console.warn("[IdleMotion] optional action rejected.", error);
-      }
+      speechOnlyMotion.receive(envelope);
       return;
     }
-    if (envelope.type === "output.ambient_recipe") {
+    if (envelope.type === "output.ambient_action") {
       if (deps.state.serverInfo === null) return;
       try {
-        const event = parseAmbientRecipe(envelope);
-        if (event.turnId !== null || Date.now() < event.expiresAt) {
-          deps.onAmbientRecipe?.(event);
-        }
+        deps.onAmbientAction?.(parseAmbientAction(envelope));
       } catch (error) {
-        console.warn("[AmbientRecipe] optional selection rejected.", error);
+        console.warn("[AmbientAction] optional plan rejected.", error);
       }
       return;
     }
     if (envelope.type === "output.pre_action") {
       if (deps.state.serverInfo === null) return;
       try {
-        deps.onPreAction(parsePreAction(envelope, deps.normalizeMotionPayload));
+        deps.onPreAction(parsePreAction(envelope));
       } catch (error) {
         console.warn("[PreAction] optional reaction rejected.", error);
       }
@@ -247,7 +256,10 @@ export function createAdapterInboundRuntime(deps: AdapterInboundRuntimeDeps) {
       stopMicrophoneCapture: (reason) => deps.stopMicrophoneCapture(reason),
       notifyTurnLifecycle: (event) => {
         if (event.phase === "started") incremental.beginTurn(event.turnId);
-        if (event.phase === "terminal") incremental.cancelTurn(event.turnId);
+        if (event.phase === "terminal") {
+          incremental.cancelTurn(event.turnId);
+          speechOnlyMotion.cancelTurn(event.turnId);
+        }
         deps.notifyTurnLifecycle(event);
       },
       reportedProtocolWarnings,
@@ -272,7 +284,10 @@ export function createAdapterInboundRuntime(deps: AdapterInboundRuntimeDeps) {
   }
 
   return {
-    resetIncremental: incremental.reset,
+    resetIncremental: () => {
+      incremental.reset();
+      speechOnlyMotion.reset();
+    },
     tryHandlePriorityInterrupt,
     handleSocketMessage,
     dispatchInboundEvent,

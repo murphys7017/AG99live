@@ -31,6 +31,58 @@ def _install_message_component_stubs(monkeypatch):
     return Plain
 
 
+def _motion_plan_service(axis_count: int = 1):
+    from astrbot_plugin_ag99live_adapter.motion.compiler import MotionPlanService
+
+    axes = []
+    for index in range(axis_count):
+        axis_id = "head_yaw" if index == 0 else f"axis_{index}"
+        parameter_id = "ParamAngleX" if index == 0 else f"ParamTest{index}"
+        axes.append(
+            {
+                "id": axis_id,
+                "control_role": "primary",
+                "semantic_group": "head",
+                "neutral": 0,
+                "value_range": [-100, 100],
+                "soft_range": [-5, 5],
+                "strong_range": [-80, 80],
+                "dynamics": {
+                    "max_velocity": 100,
+                    "max_acceleration": 300,
+                    "max_speech_offset_ratio": 0.1,
+                },
+                "parameter_bindings": [
+                    {
+                        "parameter_id": parameter_id,
+                        "input_range": [-100, 100],
+                        "output_range": [-30, 30],
+                        "default_weight": 1,
+                        "invert": False,
+                    }
+                ],
+            }
+        )
+    profile = {
+        "schema_version": "ag99.semantic_axis_profile.v3",
+        "profile_id": "profile-1",
+        "model_id": "model-1",
+        "source_hash": "test-profile",
+        "revision": 1,
+        "axes": axes,
+        "relation_graph": {
+            "schema_version": "ag99.semantic_axis_relation_graph.v1",
+            "edges": [],
+        },
+    }
+    return MotionPlanService(
+        get_profile_snapshot=lambda: profile,
+        get_settings_snapshot=lambda: {
+            "motion_engine_intensity_scale": {"value": "1.0"}
+        },
+    )
+
+
 @pytest.mark.parametrize("motion_reason", ["independent_segment_work_missing", "motion_timeout"])
 def test_failed_persona_motion_delivers_audio_and_plain_echo(
     install_fake_astrbot, monkeypatch, motion_reason,
@@ -56,6 +108,7 @@ def test_failed_persona_motion_delivers_audio_and_plain_echo(
 
     coordinator = module.OutputSegmentCoordinator(
         runtime_state=types.SimpleNamespace(),
+        motion_plan_service=_motion_plan_service(),
         media_service=types.SimpleNamespace(
             cache_audio_file=lambda path: (path, "http://example.test/audio.wav")
         ),
@@ -186,6 +239,9 @@ def test_finalized_segments_flush_in_logical_message_order(
 ) -> None:
     install_fake_astrbot()
     Plain = _install_message_component_stubs(monkeypatch)
+    importlib.reload(importlib.import_module(
+        "astrbot_plugin_ag99live_adapter.runtime.message_utils"
+    ))
     module = importlib.import_module(
         "astrbot_plugin_ag99live_adapter.runtime.output_segment_coordinator"
     )
@@ -269,6 +325,7 @@ def test_finalized_segments_flush_in_logical_message_order(
 
     coordinator = module.OutputSegmentCoordinator(
         runtime_state=types.SimpleNamespace(),
+        motion_plan_service=_motion_plan_service(),
         media_service=MediaService(),
         chat_buffer=ChatBuffer(),
         speaker_name="assistant",
@@ -367,29 +424,16 @@ def test_finalized_segments_flush_in_logical_message_order(
         for envelope in emitted
         if envelope["type"] in {"output.ambient_recipe", "output.segment"}
     ]
-    expected_recipe_segment_ids = (
-        ("segment-0", "segment-1", "segment-2", "segment-3")
-        if segmented_motion
-        else ("segment-3",)
-    )
-    if segmented_motion:
-        expected_deliveries = [
-            ("segment-0", "output.segment", 0),
-            ("segment-1", "output.ambient_recipe", None),
-            ("segment-1", "output.segment", 1),
-            ("segment-2", "output.ambient_recipe", None),
-            ("segment-2", "output.segment", 2),
-            ("segment-3", "output.ambient_recipe", None),
-            ("segment-3", "output.segment", 3),
-        ]
-    else:
-        expected_deliveries = [
-            ("segment-0", "output.segment", 0),
-            ("segment-1", "output.segment", 1),
-            ("segment-2", "output.segment", 2),
-            ("segment-3", "output.ambient_recipe", None),
-            ("segment-3", "output.segment", 3),
-        ]
+    expected_recipe_segment_ids = ("segment-1", "segment-2", "segment-3")
+    expected_deliveries = [
+        ("segment-0", "output.segment", 0),
+        ("segment-1", "output.ambient_recipe", None),
+        ("segment-1", "output.segment", 1),
+        ("segment-2", "output.ambient_recipe", None),
+        ("segment-2", "output.segment", 2),
+        ("segment-3", "output.ambient_recipe", None),
+        ("segment-3", "output.segment", 3),
+    ]
     assert delivered_messages == expected_deliveries
     assert emitted[-1]["type"] == "control.synth_finished"
     assert emitted[-1]["turn_id"] == "turn-1"
@@ -408,13 +452,16 @@ def test_finalized_segments_flush_in_logical_message_order(
         for envelope in recipe_events
     )
     assert segment_events[0]["payload"]["motion"] == {"state": "absent"}
-    assert segment_events[1]["payload"]["motion"]["payload"]["intent_tags"] == [
-        "segment_1"
-    ]
+    first_motion = segment_events[1]["payload"]["motion"]
+    assert first_motion["message_type"] == "engine.parameter_plan"
+    assert first_motion["payload"]["schema_version"] == "engine.parameter_plan.v3"
+    assert first_motion["payload"]["profile_id"] == "profile-1"
+    assert first_motion["payload"]["profile_revision"] == 1
     if segmented_motion:
-        assert segment_events[2]["payload"]["motion"]["payload"]["intent_tags"] == [
-            "segment_2"
-        ]
+        second_motion = segment_events[2]["payload"]["motion"]
+        assert second_motion["message_type"] == "engine.parameter_plan"
+        assert second_motion["payload"]["schema_version"] == "engine.parameter_plan.v3"
+        assert second_motion["payload"]["profile_id"] == "profile-1"
     else:
         assert segment_events[2]["payload"]["motion"] == {"state": "absent"}
     assert segment_events[3]["payload"]["motion"] == {"state": "absent"}
@@ -423,3 +470,87 @@ def test_finalized_segments_flush_in_logical_message_order(
     coordinator.clear_turn("turn-1")
 
     assert coordinator._flushed_segment_keys == {"turn-2|segment-1"}
+
+
+def test_motion_slot_serializes_compiled_plan_identity_and_performance_warning(
+    install_fake_astrbot,
+) -> None:
+    install_fake_astrbot()
+    from astrbot_plugin_ag99live_adapter.runtime.output_segment import (
+        PendingOutputSegment,
+    )
+    from astrbot_plugin_ag99live_adapter.runtime.output_segment_coordinator import (
+        OutputSegmentCoordinator,
+    )
+
+    async def send_json(_envelope):
+        return True
+
+    async def finish_turn(**_kwargs):
+        return None
+
+    coordinator = OutputSegmentCoordinator(
+        runtime_state=types.SimpleNamespace(),
+        motion_plan_service=_motion_plan_service(axis_count=9),
+        media_service=types.SimpleNamespace(),
+        chat_buffer=types.SimpleNamespace(add=lambda *_args: None),
+        speaker_name="assistant",
+        send_json=send_json,
+        performance_curves=types.SimpleNamespace(
+            owns_request=lambda **_kwargs: False,
+            attach_ready_hint=lambda *, motion_payload, **_kwargs: motion_payload,
+            commit_output_side_effects=lambda *_args: None,
+        ),
+        observations=types.SimpleNamespace(
+            record_motion_slot=lambda *_args, **_kwargs: None,
+            record_motion_lab_raw_event=lambda **_kwargs: None,
+            motion_lab_chat_context=lambda: [],
+        ),
+        is_turn_terminal=lambda _turn_id: False,
+        finish_turn=finish_turn,
+        mark_turn_timing=lambda *_args: None,
+    )
+    payload = {
+        "schema_version": "engine.motion_intent.v4",
+        "model_id": "model-1",
+        "profile_id": "profile-1",
+        "profile_revision": 1,
+        "mode": "expressive",
+        "emotion_label": "curious",
+        "intent_tags": ["conversation"],
+        "motion_steps": [
+            {
+                "axis_values": {
+                    "head_yaw": 30,
+                    **{f"axis_{index}": 30 + index for index in range(1, 9)},
+                },
+                "duration_weight": 1,
+            }
+        ],
+    }
+    segment = PendingOutputSegment(
+        turn_id="turn-1",
+        message_id="message-1",
+        semantic_text="A short reply.",
+    )
+    segment.merge_motion(payload=payload, mode="preview", source="provider")
+
+    source_slot = coordinator.build_motion_slot(segment)
+    slot = coordinator.compile_motion_slot(
+        segment,
+        source_slot,
+        {"state": "absent"},
+    )
+
+    assert slot["state"] == "present"
+    assert slot["message_type"] == "engine.parameter_plan"
+    assert slot["payload"]["schema_version"] == "engine.parameter_plan.v3"
+    assert (
+        slot["payload"]["model_id"],
+        slot["payload"]["profile_id"],
+        slot["payload"]["profile_revision"],
+    ) == ("model-1", "profile-1", 1)
+    assert len(slot["payload"]["parameters"]) == 8
+    assert slot["payload"]["diagnostics"]["warnings"] == [
+        "performance_budget_axes_truncated:1"
+    ]

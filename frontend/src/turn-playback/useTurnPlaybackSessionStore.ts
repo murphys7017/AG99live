@@ -459,6 +459,28 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
         streamId: payload.stream_id,
         featureSeq: payload.feature_seq,
       });
+    } else if (payload.feature_seq === 0 || payload.status !== "ready") {
+      const intensityRange = payload.frames.reduce(
+        (range, frame) => ({
+          min: Math.min(range.min, frame.lip_sync_intensity),
+          max: Math.max(range.max, frame.lip_sync_intensity),
+        }),
+        { min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY },
+      );
+      console.info("[TurnPlaybackSessionStore] audio feature batch accepted.", {
+        turnId,
+        messageId,
+        sequence: payload.sequence,
+        streamId: payload.stream_id,
+        featureSeq: payload.feature_seq,
+        status: payload.status,
+        reason: payload.status === "ready" ? undefined : payload.reason,
+        frameCount: payload.frames.length,
+        firstFrameMs: payload.frames[0]?.t_ms ?? null,
+        lastFrameMs: payload.frames[payload.frames.length - 1]?.t_ms ?? null,
+        lipSyncMin: Number.isFinite(intensityRange.min) ? intensityRange.min : null,
+        lipSyncMax: Number.isFinite(intensityRange.max) ? intensityRange.max : null,
+      });
     }
   }
 
@@ -476,11 +498,18 @@ export function useTurnPlaybackSessionStore(options?: { normalizeMotionPayload?:
     messageId: string,
     timeoutMs: number,
   ): Promise<boolean> {
-    return (await audioFeatureTracks.waitForInitial(
+    const status = await audioFeatureTracks.waitForInitial(
       turnId,
       messageId,
       timeoutMs,
-    )) === "ready";
+    );
+    console.info("[TurnPlaybackSessionStore] initial audio feature wait settled.", {
+      turnId,
+      messageId,
+      status,
+      timeoutMs,
+    });
+    return status === "ready";
   }
 
   // ── text ────────────────────────────────────────────────────────

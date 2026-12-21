@@ -52,6 +52,7 @@ from ..protocol.constants import (
 )
 from ..protocol.parser import build_message_envelope
 from ..features.contracts import FEATURE_PROMPT_MESSAGES_EXTRA_KEY
+from ..motion.material_composer import MaterialMotionComposer
 from ..providers.contracts import (
     AvatarOutputPort,
     ControlEvent,
@@ -107,6 +108,8 @@ class TurnCoordinator:
         session_state,
         turn_identity_map,
         runtime_state,
+        motion_plan_service,
+        material_composer: MaterialMotionComposer,
         media_service,
         chat_buffer,
         speaker_name: str,
@@ -125,6 +128,7 @@ class TurnCoordinator:
         self.session_state = session_state
         self.turn_identity_map = turn_identity_map
         self.runtime_state = runtime_state
+        self.motion_plan_service = motion_plan_service
         self.media_service = media_service
         self.chat_buffer = chat_buffer
         self.speaker_name = speaker_name
@@ -143,6 +147,7 @@ class TurnCoordinator:
         self._pre_action_input_id: str | None = None
         self.pre_action = PreActionRuntime(
             runtime_state=self.runtime_state,
+            motion_plan_service=self.motion_plan_service,
             send_json=self._send_json,
             resolve_persona_prompt=resolve_pre_action_persona_prompt,
         )
@@ -192,6 +197,8 @@ class TurnCoordinator:
         )
         self.output_segments = OutputSegmentCoordinator(
             runtime_state=self.runtime_state,
+            motion_plan_service=self.motion_plan_service,
+            material_composer=material_composer,
             media_service=self.media_service,
             chat_buffer=self.chat_buffer,
             speaker_name=self.speaker_name,

@@ -79,7 +79,7 @@ AG99live 将动作结果归一化为 `engine.motion_intent.v4`。已发布的 Qw
 }
 ```
 
-这是动作流仍打开时的记录层快照，不是新的 WebSocket payload，也不要求现在扩展 `output.segment.v6`。实际存储为追加式生命周期快照，不保证每行都是闭合样本；同一逻辑样本通过 `sample_id` 关联。Motion payload 要保留其实际执行形态；语义参数意图与已校验模型动作资源不可互相伪装，`payload_kind` 用于区分它们。
+这是动作流仍打开时的记录层快照，不是新的 WebSocket payload，也不要求现在扩展 `output.segment.v7`。实际存储为追加式生命周期快照，不保证每行都是闭合样本；同一逻辑样本通过 `sample_id` 关联。Motion payload 要保留其实际执行形态；语义参数意图与已校验模型动作资源不可互相伪装，`payload_kind` 用于区分它们。
 
 ## 字段映射
 
@@ -90,7 +90,7 @@ AG99live 将动作结果归一化为 `engine.motion_intent.v4`。已发布的 Qw
 | `identity.persona_result_id` | Persona result hook / Adapter 内部关联 | 每个增量事件公共身份 | v6 payload 本身不携带此字段。 |
 | `identity.segment_index/count` | Persona `segments[]` 索引和总数 | 增量身份给出索引；总数可能未知 | 不用播放 `sequence` 替代 Persona 段索引。 |
 | `identity.segment_message_id` | v6 envelope `message_id` | `segment_message_id` | 标识桌面侧逻辑播放段。 |
-| `identity.sequence` | `output.segment.v6.payload.sequence` | 不适用 | 仅作普通输出段的 Turn 内播放顺序。 |
+| `identity.sequence` | `output.segment.v7.payload.sequence` | 不适用 | 仅作普通输出段的 Turn 内播放顺序。 |
 | `delivery.mode` | Adapter 生成路径的 M0/M1 来源 | OLV writer 的 M2 来源 | 必须在 Adapter 内部采集；不能从 v6 schema 推断 M0/M1。 |
 | `input.user_text` | 当前输入事件的规范化文本 | 当前输入事件的规范化文本 | 只有实际提供给动作生成调用的数据才可填入。 |
 | `input.recent_context` | 动作生成调用实际使用的上下文 | 动作生成调用实际使用的上下文 | 记录真实传入值；不可根据最终聊天历史反推。 |
@@ -113,11 +113,11 @@ AG99live 将动作结果归一化为 `engine.motion_intent.v4`。已发布的 Qw
 
 | 模式 | 定义 | 当前交付 | 归一化要求 |
 | --- | --- | --- | --- |
-| `M0_nonstreaming` | 完整 Persona 结果后处理 | 完整 `output.segment.v6`；motion 可为 pending，之后由 `output.segment_motion` 补齐 | 以 `(turn_id, message_id)` 汇合 v6 与后到动作，保留 Persona 段身份的 Adapter 内部来源。 |
+| `M0_nonstreaming` | 完整 Persona 结果后处理 | 完整 `output.segment.v7`；motion 可为 pending，之后由 `output.segment_motion` 补齐 | 以 `(turn_id, message_id)` 汇合 v7 与后到动作，保留 Persona 段身份的 Adapter 内部来源。 |
 | `M1_persona_segment_stream` | Persona 段逐步形成，但每段仍走完整音频交付 | Persona segment hook + 完整输出段 | 虽然生成分段推进，桌面交付仍是 v6；记录时必须保留 M1 来源。 |
-| `M2_olv_incremental` | 文本、PCM、动作各自增量交付 | `olv.incremental_output.v1` 的 text/audio/motion streams | 按 `(turn_id, core_turn_id, persona_result_id, segment_index, segment_message_id)` 关联样本；当前 Motion Lab 记录 Provider 候选和 Provider 终态，不采集各资源 wire `seq` 或 OLV motion 终态。 |
+| `M2_olv_incremental` | 文本、PCM、动作各自增量交付 | `olv.incremental_output.v2` 的 text/audio/motion streams；motion update 为 Adapter 编译的累计参数计划 | 按 `(turn_id, core_turn_id, persona_result_id, segment_index, segment_message_id)` 关联样本；当前 Motion Lab 记录 Provider 候选和 Provider 终态，不采集各资源 wire `seq` 或 OLV motion 终态。 |
 
-M0/M1 都使用 `output.segment.v6`，该 schema 没有 `delivery.mode`、`persona_result_id` 或 `persona_segment_index`。因此，只在桌面收到 v6 后记录，无法可靠地区分 M0/M1 或恢复完整 Persona 段身份。若要保留这些字段，记录点必须读取 Adapter 生成/绑定段时的内部事实，再与输出 envelope 身份关联；是否需要新增 wire 字段另行评估。
+M0/M1 都使用 `output.segment.v7`，该 schema 没有 `delivery.mode`、`persona_result_id` 或 `persona_segment_index`。因此，只在桌面收到 v7 后记录，无法可靠地区分 M0/M1 或恢复完整 Persona 段身份。若要保留这些字段，记录点必须读取 Adapter 生成/绑定段时的内部事实，再与输出 envelope 身份关联；是否需要新增 wire 字段另行评估。
 
 M2 的 text/audio/motion 是独立资源流。text delta 的到达顺序不能替代 Persona 段语义。独立动作请求会在 `persona_segment_intent_ready` 启动；此时 Provider 实际收到当前用户文本、历史上下文、`actions/tendency`，而 `segment.speech` 仍为空。该请求快照会记录完整实际 prompt，并将 `persona_segment.speech_state` 标为 `not_yet_ready`。稍后的 `persona_segment_ready` 快照记录完整段文本与意图，二者共用 `sample_id`，但完成快照不回填为模型输入。若某条路径在段文本就绪后才启动动作请求，则请求快照记录实际非空 speech。样本不应把最终全文伪装成动作生成时已知的前缀，也不应把每个 PCM 帧当作一条动作样本。
 

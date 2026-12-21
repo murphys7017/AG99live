@@ -9,7 +9,7 @@ export interface DirectParameterPlanTerminalEvent {
   status: DirectParameterPlanTerminalStatus;
   reason?: string;
   presentation?: {
-    streamedSteps?: import("./protocol").MotionAxisValueStep[];
+    streamedUntilMs?: number;
     revisions?: Array<{ fromMs: number; receivedAtMs: number; scheduledTargets: number; expiredTargets: number }>;
     firstGuidedChangeMs: number | null;
     lastGuidedChangeMs: number | null;

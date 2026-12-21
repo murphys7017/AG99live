@@ -4,16 +4,14 @@ import {
   type StartPayloadContext,
 } from "./runtime/motionRuntimeScheduler.js";
 import {
-  buildSpeechOnlyMotionRequest,
-  type SpeechOnlyMotionRequest,
-} from "./runtime/speechOnlyMotion.js";
-import type {
   InboundPayloadContext,
   MotionPlaybackClockReader,
 } from "./contracts.js";
-import type { NormalizedMotionPayload } from "../types/motion.js";
 import type {
-  ModelSummary,
+  NormalizedMotionPayload,
+  OutputSegmentMotionExecutionPayload,
+} from "../types/motion.js";
+import type {
   MotionPlanPayload,
   OutputSegmentSpeechCue,
 } from "../types/protocol.js";
@@ -23,8 +21,6 @@ import type {
   CompileDiagnostics,
   CompiledSemanticMotion,
 } from "../types/compiledSemanticMotion.js";
-import { compileModelParameterPlan } from "./compiler/compileModelParameterPlan.js";
-import { compileParameterMotionIntent } from "./compiler/compileParameterMotionIntent.js";
 import { parseSemanticParameterPlan } from "./planParser.js";
 import type {
   ModelEngineDependencies,
@@ -41,65 +37,29 @@ import type {
 } from "./runtime/playbackClock.js";
 import { normalizeTurnId } from "./normalize.js";
 import {
-  prepareSemanticMotionPayload,
-  prepareSpeechOnlyMotionRequest,
+  startParameterPlanPayload,
   startNormalizedMotionPayload,
-  startSpeechOnlyMotionRequest,
-  type PreparedSemanticMotionPayload,
 } from "./runtime/motionStart.js";
 import { buildThinkingSwayInput } from "./runtime/interactionSway.js";
-import {
-  prepareMaterialMotionAction,
-} from "./composer/materialMotionAction.js";
-import type {
-  MaterialCompositionRecipeId,
-} from "./composer/materialMotionComposer.js";
-import {
-  createContinuityEnvelope,
-  mergeContinuityHandoff,
-  type ContinuityEnvelope,
-} from "./compiler/performanceGovernor.js";
-import { MAX_IDLE_MOTION_STEPS } from "./constants.js";
-
-function buildSpeechCueKey(cues: readonly OutputSegmentSpeechCue[]): string {
-  return cues
-    .map((cue) => `${cue.kind}:${cue.phrase_index}:${cue.position}`)
-    .join("|");
-}
-
-const MAX_PREPARED_SEMANTIC_MOTIONS = 64;
-const PREPARED_SEMANTIC_MOTION_TTL_MS = 30_000;
+import type { AmbientActionCandidate, AmbientMaterialMetadata } from "../types/ambientAction.js";
+import { mergeContinuityHandoff } from "./runtime/continuityHandoff.js";
 const MAX_PENDING_INTERACTION_MATERIALS = 256;
-const MAX_STARTED_INTERACTION_MATERIALS = 512;
+const MAX_RETIRED_INTERACTION_MATERIALS = 512;
 
 export interface IdleMotionStartResult {
   durationMs: number;
 }
 
-type PreparedMaterialMotionAction = Awaited<
-  ReturnType<typeof prepareMaterialMotionAction>
->;
-type ReadyMaterialMotionAction = Extract<
-  PreparedMaterialMotionAction,
-  { ok: true }
->;
-
 interface InteractionMaterialWork {
   turnId: string;
   messageId: string;
-  recipeId: MaterialCompositionRecipeId;
-  actionId: string;
-  modelIdentity: string;
-  prepared: ReadyMaterialMotionAction | null;
+  candidate: AmbientActionCandidate & { metadata: AmbientMaterialMetadata };
 }
 
 interface ActiveInteractionMaterialPlan {
   scopeKey: string;
   actionId: string;
   turnId: string;
-  messageId: string;
-  recipeId: MaterialCompositionRecipeId;
-  prepared: ReadyMaterialMotionAction;
 }
 
 interface ActiveInteractionMaterialSegment {
@@ -107,16 +67,6 @@ interface ActiveInteractionMaterialSegment {
   turnId: string;
   messageId: string;
   playbackClockReader: MotionPlaybackClockReader | null;
-}
-
-interface PreparedSemanticMotionEntry {
-  payload: NormalizedMotionPayload | null;
-  durationMs: number;
-  originMs: number;
-  assistantText: string;
-  speechCueKey: string;
-  prepared: PreparedSemanticMotionPayload;
-  expiresAtMs: number;
 }
 
 export function useModelEngine(dependencies: ModelEngineDependencies) {
@@ -135,117 +85,12 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
   const activePreActionRequests = new Map<string, string>();
   let activePlaybackPlan: MotionPlanPayload | null = null;
   let activePlaybackPlanRunId: string | null = null;
-  let continuityEnvelope: ContinuityEnvelope | null = null;
   let thinkingSwayTurnId: string | null = null;
   let lastThinkingTurnId: string | null = null;
-  const preparedSemanticMotions = new Map<string, PreparedSemanticMotionEntry>();
-  const preparedMotionExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const interactionMaterialWorkByScope = new Map<string, InteractionMaterialWork>();
-  const startedInteractionMaterialScopes = new Set<string>();
+  const retiredInteractionMaterialScopes = new Set<string>();
   let activeInteractionMaterialPlan: ActiveInteractionMaterialPlan | null = null;
   let activeInteractionMaterialSegment: ActiveInteractionMaterialSegment | null = null;
-
-  function buildSegmentKey(turnId: string | null, messageId: string): string {
-    const normalizedTurnId = normalizeTurnId(turnId);
-    const normalizedMessageId = messageId.trim();
-    if (!normalizedTurnId || !normalizedMessageId) {
-      throw new Error("Prepared motion requires turnId and messageId.");
-    }
-    return `${normalizedTurnId.length}:${normalizedTurnId}:${normalizedMessageId}`;
-  }
-
-  function discardPreparedSemanticMotion(key: string): void {
-    const expiryTimer = preparedMotionExpiryTimers.get(key);
-    if (expiryTimer !== undefined) {
-      clearTimeout(expiryTimer);
-      preparedMotionExpiryTimers.delete(key);
-    }
-    preparedSemanticMotions.delete(key);
-  }
-
-  function prunePreparedSemanticMotions(): void {
-    const now = performance.now();
-    for (const [key, entry] of preparedSemanticMotions) {
-      if (entry.expiresAtMs <= now) {
-        discardPreparedSemanticMotion(key);
-      }
-    }
-  }
-
-  function schedulePreparedSemanticMotionExpiry(
-    key: string,
-    entry: PreparedSemanticMotionEntry,
-  ): void {
-    const previousTimer = preparedMotionExpiryTimers.get(key);
-    if (previousTimer !== undefined) {
-      clearTimeout(previousTimer);
-    }
-    const delayMs = Math.max(
-      0,
-      Math.ceil(entry.expiresAtMs - performance.now()),
-    );
-    const expiryTimer = setTimeout(() => {
-      if (preparedMotionExpiryTimers.get(key) !== expiryTimer) {
-        return;
-      }
-      preparedMotionExpiryTimers.delete(key);
-      const current = preparedSemanticMotions.get(key);
-      if (current !== entry) {
-        return;
-      }
-      if (performance.now() < entry.expiresAtMs) {
-        schedulePreparedSemanticMotionExpiry(key, entry);
-        return;
-      }
-      preparedSemanticMotions.delete(key);
-      console.debug("[ModelEngine] prepared motion cache entry expired.", { key });
-    }, delayMs);
-    preparedMotionExpiryTimers.set(key, expiryTimer);
-  }
-
-  function getPreparedSemanticMotion(key: string): PreparedSemanticMotionEntry | undefined {
-    const entry = preparedSemanticMotions.get(key);
-    if (!entry) {
-      return undefined;
-    }
-    if (entry.expiresAtMs <= performance.now()) {
-      discardPreparedSemanticMotion(key);
-      return undefined;
-    }
-    return entry;
-  }
-
-  function rememberPreparedSemanticMotion(
-    key: string,
-    entry: Omit<PreparedSemanticMotionEntry, "expiresAtMs">,
-  ): void {
-    discardPreparedSemanticMotion(key);
-    prunePreparedSemanticMotions();
-    while (preparedSemanticMotions.size >= MAX_PREPARED_SEMANTIC_MOTIONS) {
-      const oldestKey = preparedSemanticMotions.keys().next().value;
-      if (typeof oldestKey !== "string") {
-        break;
-      }
-      discardPreparedSemanticMotion(oldestKey);
-      console.debug("[ModelEngine] prepared motion cache entry evicted.", {
-        key: oldestKey,
-        capacity: MAX_PREPARED_SEMANTIC_MOTIONS,
-      });
-    }
-    const preparedEntry: PreparedSemanticMotionEntry = {
-      ...entry,
-      expiresAtMs: performance.now() + PREPARED_SEMANTIC_MOTION_TTL_MS,
-    };
-    preparedSemanticMotions.set(key, preparedEntry);
-    schedulePreparedSemanticMotionExpiry(key, preparedEntry);
-  }
-
-  function clearPreparedSemanticMotions(): void {
-    for (const key of preparedSemanticMotions.keys()) {
-      discardPreparedSemanticMotion(key);
-    }
-    preparedMotionExpiryTimers.clear();
-  }
 
   function setState(
     status: ModelEngineStatus,
@@ -268,35 +113,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     text: string,
   ): void {
     dependencies.pushHistory?.(role, text);
-  }
-
-  function rejectDeferredMotionWindow(): false {
-    const reason = "late_motion_audio_window_unavailable";
-    state.lastCompileReason = reason;
-    setState("failed", `动作启动失败：${reason}`, null);
-    pushHistory("error", `动作启动失败：${reason}`);
-    return false;
-  }
-
-  function withPlaybackClockOrigin(context: StartPayloadContext, originMs: number): StartPayloadContext {
-    const clock = context.playbackClock;
-    const reader = context.playbackClockReader;
-    return {
-      ...context,
-      playbackClock: clock ? {
-        ...clock,
-        currentTimeMs: Math.max(0, clock.currentTimeMs - originMs),
-        durationMs: clock.durationMs === null ? null : Math.max(0, clock.durationMs - originMs),
-      } : null,
-      playbackClockReader: reader ? {
-        getElapsedMs() {
-          const elapsedMs = reader.getElapsedMs();
-          return elapsedMs !== null && Number.isFinite(elapsedMs)
-            ? Math.max(0, elapsedMs - originMs)
-            : null;
-        },
-      } : null,
-    };
   }
 
   const motionStartDependencies: MotionStartDependencies = {
@@ -322,7 +138,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
       return dependencies.playMotionResource(motion, model, options);
     },
     getPlayerMessage: dependencies.getPlayerMessage,
-    getContinuityEnvelope: () => continuityEnvelope,
     onPlanStarted: (event) => {
       // A resource may take the foreground while a parameter plan is still
       // fading. Retain that plan for the next parameter handoff until its own
@@ -331,16 +146,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
         activePlaybackPlan = event.plan;
         activePlaybackPlanRunId = event.runId;
       }
-      continuityEnvelope = event.executionKind === "parameter_plan"
-        ? createContinuityEnvelope({
-            runId: event.runId,
-            origin: event.playbackOrigin,
-            turnId: normalizeTurnId(event.turnId),
-            messageId: event.messageId,
-            semanticMotion: event.semanticMotion,
-            plan: event.plan,
-          })
-        : null;
       if (event.playbackOrigin === "conversation") {
         handoffPreAction(event.turnId);
       }
@@ -387,7 +192,10 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
       console.info("[ModelEngine] pending motion status.", { message });
       setState("pending", message, null);
     },
-    onStartPayload: (payload: NormalizedMotionPayload, context: StartPayloadContext) => {
+    onStartPayload: (
+      payload: OutputSegmentMotionExecutionPayload,
+      context: StartPayloadContext,
+    ) => {
       console.info("[ModelEngine] scheduler requested motion start.", {
         kind: payload.kind,
         turnId: context.turnId,
@@ -397,66 +205,19 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
         lateByMs: context.lateByMs ?? null,
         timeline: context.playbackClock,
       });
-      const key = buildSegmentKey(context.turnId, context.messageId);
-      const cached = getPreparedSemanticMotion(key);
-      let prepared = payload.kind === "semantic_intent"
-        && cached?.payload === payload
-        && cached.assistantText === context.assistantText
-        && cached.speechCueKey === buildSpeechCueKey(context.speechCues)
-        ? cached.prepared
-        : null;
-      discardPreparedSemanticMotion(key);
-      let startContext = prepared && cached
-        ? withPlaybackClockOrigin(context, cached.originMs)
-        : context;
-      if (!prepared && context.playbackClock?.source === "audio") {
-        const clock = context.playbackClock;
-        const reader = context.playbackClockReader;
-        const originMs = reader?.getElapsedMs();
-        if (
-          (clock.phase !== "playing" && clock.phase !== "paused")
-          || !reader
-          || originMs === null || originMs === undefined
-          || !Number.isFinite(originMs) || originMs < 0
-          || (clock.durationMs !== null
-            && (!Number.isFinite(clock.durationMs) || clock.durationMs <= originMs))
-        ) {
-          return rejectDeferredMotionWindow();
-        }
-        // A deferred payload missed duration-ready preparation. Prepare it now,
-        // with both the plan and its clock measured from this same audio sample.
-        // Keep the original reader so pauses, cancellation and drain still belong
-        // to the existing segment; do not create a second playback clock.
-        startContext = withPlaybackClockOrigin(context, originMs);
-        console.info("[ModelEngine] preparing deferred motion on active audio.", {
-          turnId: context.turnId,
-          messageId: context.messageId,
-          audioOriginMs: originMs,
-          remainingAudioMs: startContext.playbackClock?.durationMs,
-        });
-        prepared = prepareSemanticMotionPayload(
-          payload,
-          startContext,
+      if (payload.kind === "parameter_plan") {
+        return startParameterPlanPayload(
+          payload.plan,
+          context,
           motionStartDependencies,
           runtimeStateController,
         );
-        if (!prepared) return false;
-        // The device clock advances even while synchronous compilation blocks
-        // the renderer. Do not start a now-expired plan or a retired timeline.
-        const preparedAtMs = reader.getElapsedMs();
-        if (
-          preparedAtMs === null || !Number.isFinite(preparedAtMs)
-          || (clock.durationMs !== null && preparedAtMs >= clock.durationMs)
-        ) {
-          return rejectDeferredMotionWindow();
-        }
       }
       return startNormalizedMotionPayload(
         payload,
-        startContext,
+        context,
         motionStartDependencies,
         runtimeStateController,
-        prepared,
       );
     },
     onStartFailed: (context: StartPayloadContext) => {
@@ -481,8 +242,8 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     },
   });
 
-  function ingestNormalizedPayload(
-    payload: NormalizedMotionPayload,
+  function ingestOutputSegmentMotion(
+    payload: OutputSegmentMotionExecutionPayload,
     context: InboundPayloadContext,
   ): boolean {
     const accepted = runtimeScheduler.queueInboundPayload(payload, context);
@@ -497,72 +258,25 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
   }
 
   function startIdleMotion(
-    payload: NormalizedMotionPayload,
-    expiresAt: number,
-    options: {
-      motionSource?: string | null;
-      actionId?: string | null;
-      actionSource?: string | null;
-      parameterPlan?: MotionPlanPayload;
-      onTerminal?: IdleParameterPlanTerminalCallback;
-    } = {},
+    candidate: AmbientActionCandidate,
+    onTerminal: IdleParameterPlanTerminalCallback,
   ): IdleMotionStartResult | null {
     if (activePlaybackRun || thinkingSwayTurnId || state.pendingCount > 0
-      || Date.now() >= expiresAt || payload.kind !== "semantic_intent") return null;
-    if (!payload.intent.motion_steps
-      || payload.intent.motion_steps.length < 1
-      || payload.intent.motion_steps.length > MAX_IDLE_MOTION_STEPS
-      || payload.intent.motion_resource_id
-      || payload.intent.expression_resource_id) return null;
-    const model = dependencies.getSelectedModel();
-    if (!model) return null;
-    const actionId = options.actionId?.trim()
-      || `ambient:${Date.now()}:${Math.random().toString(36).slice(2)}`;
-    if (options.parameterPlan) {
-      const parsed = parseSemanticParameterPlan(options.parameterPlan);
-      const profile = model.semantic_axis_profile;
-      if (
-        !parsed.ok
-        || !profile
-        || parsed.value.mode !== "idle"
-        || parsed.value.model_id !== profile.model_id
-        || parsed.value.profile_id !== profile.profile_id
-        || parsed.value.profile_revision !== profile.revision
-        || Date.now() >= expiresAt
-      ) {
-        return null;
-      }
-      if (!dependencies.startIdlePlan?.(
-        parsed.value,
-        actionId,
-        options.actionSource ?? undefined,
-        options.onTerminal,
-      )) {
-        return null;
-      }
-      return { durationMs: parsed.value.timing.duration_ms };
-    }
-    const result = compileParameterMotionIntent(payload.intent, {
-      model, source: "idle_motion",
-      motionSource: options.motionSource ?? "neurobrain_passive_stream",
-      speechActive: false,
-      settings: dependencies.getSettings(),
-      samplingIdentity: {
-        turnId: "ambient",
-        messageId: actionId,
-      },
-    });
-    if (!result.ok || !result.plan || Date.now() >= expiresAt) return null;
-    // Idle playback owns no Turn, public engine state, history or timeline.
-    if (!dependencies.startIdlePlan?.(
-      result.plan,
-      actionId,
-      options.actionSource ?? undefined,
-      options.onTerminal,
-    )) {
+      || Date.now() >= candidate.expiresAt || !matchesSelectedProfile(candidate.parameterPlan)) {
       return null;
     }
-    return { durationMs: result.plan.timing.duration_ms };
+    if (!dependencies.startIdlePlan?.(
+      candidate.parameterPlan, candidate.id, candidate.source, onTerminal,
+    )) return null;
+    return { durationMs: candidate.parameterPlan.timing.duration_ms };
+  }
+
+  function matchesSelectedProfile(plan: MotionPlanPayload): boolean {
+    const profile = dependencies.getSelectedModel()?.semantic_axis_profile;
+    return Boolean(profile
+      && profile.model_id === plan.model_id
+      && profile.profile_id === plan.profile_id
+      && profile.revision === plan.profile_revision);
   }
 
   function releaseIdleMotion(actionId?: string, reason?: string): void {
@@ -570,23 +284,32 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
   }
 
   function startPreAction(
-    payload: NormalizedMotionPayload,
+    payload: MotionPlanPayload,
     turnId: string,
     requestId: string,
+    expiresAt: number,
   ): boolean {
     if (
       preActionBlockedTurns.has(turnId)
       || preActionBlockedRequests.has(buildPreActionRequestKey(turnId, requestId))
       || activePlaybackRun?.origin === "manual_preview"
-      || payload.kind !== "semantic_intent"
+      || !Number.isFinite(expiresAt)
+      || Date.now() >= expiresAt
     ) return false;
 
-    const prepared = prepareSemanticMotionPayload(payload, {
-      turnId, messageId: requestId, playbackTurnId: null, playbackOrigin: "pre_action",
-      assistantText: "", speechCues: [], startReason: "input_pre_action", queuedDelayMs: 0,
-      playbackClock: null, playbackClockReader: null,
-    }, motionStartDependencies, runtimeStateController);
-    if (!prepared || prepared.kind !== "parameter_plan") {
+    const parsed = parseSemanticParameterPlan(payload);
+    if (!parsed.ok) {
+      state.lastCompileReason = `pre_action_plan_invalid:${parsed.reason}`;
+      return false;
+    }
+    const profile = dependencies.getSelectedModel()?.semantic_axis_profile;
+    if (
+      !profile
+      || parsed.value.model_id !== profile.model_id
+      || parsed.value.profile_id !== profile.profile_id
+      || parsed.value.profile_revision !== profile.revision
+    ) {
+      state.lastCompileReason = "pre_action_parameter_plan_profile_identity_mismatch";
       return false;
     }
     const previousRequestId = activePreActionRequests.get(turnId);
@@ -594,7 +317,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
       return false;
     }
     const started = dependencies.startIdlePlan?.(
-      prepared.plan,
+      parsed.value,
       requestId,
       "pre_action",
     ) ?? false;
@@ -611,7 +334,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
       console.info("[ModelEngine] pre-action candidate admitted to parameter mixer.", {
         turnId,
         requestId,
-        durationMs: prepared.plan.timing.duration_ms,
+        durationMs: parsed.value.timing.duration_ms,
       });
     }
     return started;
@@ -654,16 +377,22 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     });
   }
 
-  function acceptMaterialRecipe(
-    recipeId: MaterialCompositionRecipeId,
+  function acceptInteractionMaterialAction(
+    candidate: InteractionMaterialWork["candidate"],
     turnId: string,
     messageId: string,
   ): void {
-    prepareInteractionMaterialRecipe({
-      recipeId,
-      turnId,
-      messageId,
-    });
+    const scopeKey = buildInteractionMaterialScopeKey(turnId, messageId);
+    if (retiredInteractionMaterialScopes.has(scopeKey)
+      || interactionMaterialWorkByScope.has(scopeKey)
+      || interactionMaterialWorkByScope.size >= MAX_PENDING_INTERACTION_MATERIALS
+      || Date.now() >= candidate.expiresAt
+      || !matchesSelectedProfile(candidate.parameterPlan)) return;
+    const work = { turnId, messageId, candidate };
+    interactionMaterialWorkByScope.set(scopeKey, work);
+    if (activeInteractionMaterialSegment?.scopeKey === scopeKey) {
+      startPreparedInteractionMaterial(scopeKey, work);
+    }
   }
 
   function cancelMaterialRecipes(turnId?: string, reason = "interaction_material_turn_cancelled"): void {
@@ -692,13 +421,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
       return;
     }
     const scopeKey = buildInteractionMaterialScopeKey(normalizedTurnId, normalizedMessageId);
-    if (
-      !interactionMaterialWorkByScope.has(scopeKey)
-      && activeInteractionMaterialPlan?.scopeKey !== scopeKey
-      && activeInteractionMaterialSegment?.scopeKey !== scopeKey
-    ) {
-      return;
-    }
     cancelInteractionMaterialScopeByKey(scopeKey, reason);
   }
 
@@ -730,7 +452,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
 
     if (activeInteractionMaterialSegment) {
       const previousScopeKey = activeInteractionMaterialSegment.scopeKey;
-      interactionMaterialWorkByScope.delete(previousScopeKey);
+      retireInteractionMaterialScope(previousScopeKey);
       releaseActiveInteractionMaterialPlan("material_segment_handoff");
     }
     activeInteractionMaterialSegment = {
@@ -760,7 +482,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
       normalizedTurnId,
       normalizedMessageId,
     );
-    interactionMaterialWorkByScope.delete(scopeKey);
+    retireInteractionMaterialScope(scopeKey);
     if (activeInteractionMaterialSegment?.scopeKey === scopeKey) {
       activeInteractionMaterialSegment = null;
     }
@@ -773,268 +495,68 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     }
   }
 
-  function prepareInteractionMaterialRecipe(options: {
-    recipeId: MaterialCompositionRecipeId;
-    turnId: string;
-    messageId: string;
-  }): void {
-    const normalizedTurnId = normalizeTurnId(options.turnId);
-    const normalizedMessageId = options.messageId.trim();
-    if (!normalizedTurnId || !normalizedMessageId) {
-      return;
-    }
-
-    const scopeKey = buildInteractionMaterialScopeKey(
-      normalizedTurnId,
-      normalizedMessageId,
-    );
-    if (
-      interactionMaterialWorkByScope.has(scopeKey)
-      || activeInteractionMaterialPlan?.scopeKey === scopeKey
-      || startedInteractionMaterialScopes.has(scopeKey)
-    ) {
-      return;
-    }
-    if (interactionMaterialWorkByScope.size >= MAX_PENDING_INTERACTION_MATERIALS) {
-      console.warn("[ModelEngine] interaction material queue is full.", {
-        turnId: normalizedTurnId,
-        messageId: normalizedMessageId,
-      });
-      return;
-    }
-    const model = dependencies.getSelectedModel();
-    const profile = model?.semantic_axis_profile;
-    const actionId = buildInteractionMaterialActionId(
-      normalizedTurnId,
-      normalizedMessageId,
-    );
-    if (!model || !profile) {
-      interactionMaterialWorkByScope.delete(scopeKey);
-      reportInteractionMaterialLifecycle({
-        phase: "failed",
-        actionId,
-        turnId: normalizedTurnId,
-        messageId: normalizedMessageId,
-        recipeId: options.recipeId,
-        reason: "material_recipe_model_or_profile_unavailable",
-      });
-      return;
-    }
-    const modelIdentity = getInteractionMaterialModelIdentity(model);
-    const work: InteractionMaterialWork = {
-      turnId: normalizedTurnId,
-      messageId: normalizedMessageId,
-      recipeId: options.recipeId,
-      actionId,
-      modelIdentity,
-      prepared: null,
+  function startPreparedInteractionMaterial(scopeKey: string, work: InteractionMaterialWork): void {
+    const segment = activeInteractionMaterialSegment;
+    if (segment?.scopeKey !== scopeKey || interactionMaterialWorkByScope.get(scopeKey) !== work) return;
+    retireInteractionMaterialScope(scopeKey);
+    const { turnId, messageId, candidate } = work;
+    const plan = candidate.parameterPlan;
+    const lifecycle = {
+      actionId: candidate.id,
+      turnId,
+      messageId,
+      ...candidate.metadata,
+      plan,
     };
-    interactionMaterialWorkByScope.set(scopeKey, work);
-    const allowedAxisIds = profile.axes
-      .filter((axis) =>
-        (axis.control_role === "primary" || axis.control_role === "hint")
-        && axis.parameter_bindings.length > 0)
-      .map((axis) => axis.id);
-
-    void prepareMaterialMotionAction({
-      model,
-      recipeId: options.recipeId,
-      seed: `interaction-material:${model.name}:${normalizedTurnId}:${normalizedMessageId}`,
-      allowedAxisIds,
-      settings: dependencies.getSettings(),
-      actionId,
-      pacing: "interaction",
-    }).then((result) => {
-      if (interactionMaterialWorkByScope.get(scopeKey) !== work) {
-        return;
-      }
-      if (getInteractionMaterialModelIdentity(dependencies.getSelectedModel()) !== modelIdentity) {
-        interactionMaterialWorkByScope.delete(scopeKey);
-        reportInteractionMaterialLifecycle({
-          phase: "failed",
-          actionId,
-          turnId: normalizedTurnId,
-          messageId: normalizedMessageId,
-          recipeId: options.recipeId,
-          reason: "material_recipe_model_changed_during_preparation",
-        });
-        return;
-      }
-      if (!result.ok) {
-        interactionMaterialWorkByScope.delete(scopeKey);
-        console.debug("[ModelEngine] interaction material recipe unavailable.", {
-          recipeId: options.recipeId,
-          turnId: normalizedTurnId,
-          messageId: normalizedMessageId,
-          reason: result.reason,
-        });
-        reportInteractionMaterialLifecycle({
-          phase: "failed",
-          actionId,
-          turnId: normalizedTurnId,
-          messageId: normalizedMessageId,
-          recipeId: options.recipeId,
-          reason: result.reason,
-        });
-        return;
-      }
-      work.prepared = result;
-      const activeSegment = activeInteractionMaterialSegment;
-      if (activeSegment?.scopeKey === scopeKey) {
-        startPreparedInteractionMaterial(scopeKey, work);
-      }
-    }).catch((error: unknown) => {
-      if (interactionMaterialWorkByScope.get(scopeKey) === work) {
-        interactionMaterialWorkByScope.delete(scopeKey);
-        reportInteractionMaterialLifecycle({
-          phase: "failed",
-          actionId,
-          turnId: normalizedTurnId,
-          messageId: normalizedMessageId,
-          recipeId: options.recipeId,
-          reason: error instanceof Error ? error.message : String(error),
-        });
-      }
-      console.warn("[ModelEngine] interaction material recipe preparation failed.", {
-        recipeId: options.recipeId,
-        turnId: normalizedTurnId,
-        messageId: normalizedMessageId,
-        error,
-      });
-    });
-  }
-
-  function startPreparedInteractionMaterial(
-    scopeKey: string,
-    work: InteractionMaterialWork,
-  ): void {
-    if (
-      interactionMaterialWorkByScope.get(scopeKey) !== work
-      || activeInteractionMaterialSegment?.scopeKey !== scopeKey
-      || !work.prepared
-    ) {
-      return;
-    }
-    const activeSegment = activeInteractionMaterialSegment;
-    if (!activeSegment) {
-      return;
-    }
-    const playbackClockReader = activeSegment.playbackClockReader;
-    const elapsedMs = playbackClockReader?.getElapsedMs();
-    if (
-      typeof elapsedMs === "number"
-      && Number.isFinite(elapsedMs)
-      && elapsedMs >= work.prepared.parameterPlan.timing.duration_ms
-    ) {
-      interactionMaterialWorkByScope.delete(scopeKey);
+    const reader = segment.playbackClockReader;
+    const elapsedMs = reader?.getElapsedMs();
+    if (!reader || elapsedMs == null || !Number.isFinite(elapsedMs)
+      || elapsedMs >= plan.timing.duration_ms || Date.now() >= candidate.expiresAt
+      || !matchesSelectedProfile(plan)) {
       reportInteractionMaterialLifecycle({
+        ...lifecycle,
         phase: "failed",
-        actionId: work.actionId,
-        turnId: work.turnId,
-        messageId: work.messageId,
-        recipeId: work.recipeId,
-        reason: "material_recipe_preparation_missed_segment_window",
-        fragmentIds: work.prepared.fragmentIds,
-        atomIds: work.prepared.atomIds,
-        intent: work.prepared.intent,
-        plan: work.prepared.parameterPlan,
+        reason: "material_action_segment_window_unavailable",
       });
       return;
     }
-
-    startedInteractionMaterialScopes.delete(scopeKey);
-    startedInteractionMaterialScopes.add(scopeKey);
-    while (startedInteractionMaterialScopes.size > MAX_STARTED_INTERACTION_MATERIALS) {
-      const oldestScopeKey = startedInteractionMaterialScopes.values().next().value;
-      if (typeof oldestScopeKey !== "string") {
-        break;
-      }
-      startedInteractionMaterialScopes.delete(oldestScopeKey);
-    }
-    interactionMaterialWorkByScope.delete(scopeKey);
-    const activePlan: ActiveInteractionMaterialPlan = {
-      scopeKey,
-      actionId: work.actionId,
-      turnId: work.turnId,
-      messageId: work.messageId,
-      recipeId: work.recipeId,
-      prepared: work.prepared,
-    };
     let registered = false;
     let pendingTerminal: IdleParameterPlanTerminalEvent | null = null;
     const finish = (event: IdleParameterPlanTerminalEvent): void => {
-      if (activeInteractionMaterialPlan?.actionId === event.actionId) {
+      if (activeInteractionMaterialPlan?.actionId === candidate.id) {
         activeInteractionMaterialPlan = null;
       }
-      const phase = event.status === "completed"
-        ? "completed"
-        : event.status === "stopped"
-          ? "stopped"
-          : "failed";
       reportInteractionMaterialLifecycle({
-        phase,
-        actionId: activePlan.actionId,
-        turnId: activePlan.turnId,
-        messageId: activePlan.messageId,
-        recipeId: activePlan.recipeId,
-        ...(event.reason ? { reason: event.reason } : {}),
-        fragmentIds: activePlan.prepared.fragmentIds,
-        atomIds: activePlan.prepared.atomIds,
-        intent: activePlan.prepared.intent,
-        plan: activePlan.prepared.parameterPlan,
+        ...lifecycle,
+        phase: event.status === "completed" ? "completed"
+          : event.status === "stopped" ? "stopped" : "failed",
+        reason: event.reason,
       });
     };
     const started = dependencies.startIdlePlan?.(
-      work.prepared.parameterPlan,
-      work.actionId,
-      "material_composition",
+      plan, candidate.id, candidate.source,
       (event) => {
-        if (!registered) {
-          pendingTerminal = event;
-          return;
-        }
-        finish(event);
+        if (registered) finish(event);
+        else pendingTerminal = event;
       },
-      playbackClockReader ?? undefined,
-    ) ?? false;
+      reader,
+    );
     if (!started) {
-      reportInteractionMaterialLifecycle({
-        phase: "failed",
-        actionId: work.actionId,
-        turnId: work.turnId,
-        messageId: work.messageId,
-        recipeId: work.recipeId,
-        reason: "material_recipe_not_admitted",
-        fragmentIds: work.prepared.fragmentIds,
-        atomIds: work.prepared.atomIds,
-        intent: work.prepared.intent,
-        plan: work.prepared.parameterPlan,
-      });
+      reportInteractionMaterialLifecycle({ ...lifecycle, phase: "failed", reason: "material_action_not_admitted" });
       return;
     }
-    activeInteractionMaterialPlan = activePlan;
+    activeInteractionMaterialPlan = { scopeKey, actionId: candidate.id, turnId };
     registered = true;
-    console.info("[ModelEngine] interaction material recipe admitted to parameter mixer.", {
-      recipeId: work.recipeId,
-      turnId: work.turnId,
-      messageId: work.messageId,
-      fragmentIds: work.prepared.fragmentIds,
-      atomIds: work.prepared.atomIds,
-      elapsedMs: elapsedMs ?? 0,
-    });
-    reportInteractionMaterialLifecycle({
-      phase: "started",
-      actionId: work.actionId,
-      turnId: work.turnId,
-      messageId: work.messageId,
-      recipeId: work.recipeId,
-      fragmentIds: work.prepared.fragmentIds,
-      atomIds: work.prepared.atomIds,
-      intent: work.prepared.intent,
-      plan: work.prepared.parameterPlan,
-    });
-    if (pendingTerminal) {
-      finish(pendingTerminal);
+    reportInteractionMaterialLifecycle({ ...lifecycle, phase: "started" });
+    if (pendingTerminal) finish(pendingTerminal);
+  }
+
+  function retireInteractionMaterialScope(scopeKey: string): void {
+    interactionMaterialWorkByScope.delete(scopeKey);
+    retiredInteractionMaterialScopes.add(scopeKey);
+    if (retiredInteractionMaterialScopes.size > MAX_RETIRED_INTERACTION_MATERIALS) {
+      const oldest = retiredInteractionMaterialScopes.values().next().value;
+      if (oldest !== undefined) retiredInteractionMaterialScopes.delete(oldest);
     }
   }
 
@@ -1048,7 +570,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
   }
 
   function cancelInteractionMaterialScopeByKey(scopeKey: string, reason: string): void {
-    interactionMaterialWorkByScope.delete(scopeKey);
+    retireInteractionMaterialScope(scopeKey);
     if (activeInteractionMaterialPlan?.scopeKey === scopeKey) {
       releaseActiveInteractionMaterialPlan(reason);
     }
@@ -1064,13 +586,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     return `${turnId.length}:${turnId}:${messageId.length}:${messageId}`;
   }
 
-  function buildInteractionMaterialActionId(
-    turnId: string,
-    messageId: string,
-  ): string {
-    return `material:conversation:${buildInteractionMaterialScopeKey(turnId, messageId)}`;
-  }
-
   function reportInteractionMaterialLifecycle(
     event: InteractionMaterialLifecycleEvent,
   ): void {
@@ -1083,17 +598,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
         error,
       });
     }
-  }
-
-  function getInteractionMaterialModelIdentity(model: ModelSummary | null): string {
-    const profile = model?.semantic_axis_profile;
-    return [
-      model?.model_path ?? "",
-      profile?.profile_id ?? "",
-      profile?.revision ?? 0,
-      profile?.source_hash ?? "",
-      model?.motion_material_catalog?.source_hash ?? "",
-    ].join(":");
   }
 
   function blockPreAction(turnId: string | null): void {
@@ -1115,9 +619,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
 
   function handlePlaybackTimelineStarted(
     playbackClock: MotionPlaybackClockContext,
-    playbackClockReader: MotionPlaybackClockReader,
-    assistantText: string,
-    speechCues: readonly OutputSegmentSpeechCue[],
   ): boolean {
     console.info("[ModelEngine] playback timeline start forwarded to motion runtime.", {
       turnId: playbackClock.turnId,
@@ -1128,79 +629,11 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
       currentTimeMs: playbackClock.currentTimeMs,
       durationMs: playbackClock.durationMs,
     });
-    const queuedMotionStarted =
-      runtimeScheduler.handlePlaybackTimelineStarted(playbackClock);
-    if (queuedMotionStarted) {
-      return true;
-    }
-
-    const normalizedMessageId =
-      typeof playbackClock.messageId === "string"
-        ? playbackClock.messageId.trim()
-        : "";
-    if (!normalizedMessageId) {
-      return false;
-    }
-    if (
-      playbackClock.source !== "audio"
-      || playbackClock.phase === "terminal"
-    ) {
-      return false;
-    }
-    if (!dependencies.canStartSpeechOnlyMotion(playbackClock.turnId, normalizedMessageId)) {
-      return false;
-    }
-    const speechOnlyRequest = buildSpeechOnlyMotionRequest(
-      dependencies.getSelectedModel(),
-    );
-    if (!speechOnlyRequest) {
-      return false;
-    }
-
-    const key = buildSegmentKey(playbackClock.turnId, normalizedMessageId);
-    const cached = getPreparedSemanticMotion(key);
-    const prepared = cached?.payload === null && cached.assistantText === assistantText
-      && cached.speechCueKey === buildSpeechCueKey(speechCues)
-      ? cached.prepared
-      : null;
-    discardPreparedSemanticMotion(key);
-    const started = startSpeechOnlyMotionRequest(
-      speechOnlyRequest,
-      withPlaybackClockOrigin({
-        messageId: normalizedMessageId,
-        turnId: playbackClock.turnId,
-        assistantText,
-        speechCues,
-        playbackTurnId: playbackClock.turnId,
-        playbackOrigin: "conversation",
-        startReason: "speech_only",
-        motionSource: "speech_only",
-        queuedDelayMs: 0,
-        playbackClock,
-        playbackClockReader,
-      }, cached?.originMs ?? 0),
-      motionStartDependencies,
-      runtimeStateController,
-      prepared,
-    );
-    if (!started) {
-      const turnId = normalizeTurnId(playbackClock.turnId);
-      if (!turnId) {
-        throw new Error("Speech-only motion rejection requires a turnId.");
-      }
-      dependencies.onMotionRejected({
-        turnId,
-        messageId: normalizedMessageId,
-        reason: state.lastCompileReason || "speech_only_motion_start_failed",
-      });
-    }
-    return started;
+    return runtimeScheduler.handlePlaybackTimelineStarted(playbackClock);
   }
 
   function preparePlaybackTimeline(
     playbackClock: MotionPlaybackClockContext,
-    assistantText: string,
-    speechCues: readonly OutputSegmentSpeechCue[],
   ): MotionTimelinePreparationResult {
     const audioDurationMs = typeof playbackClock.durationMs === "number"
       && Number.isFinite(playbackClock.durationMs)
@@ -1230,129 +663,30 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
         reason: "motion_preparation_message_id_missing",
       };
     }
-    const key = buildSegmentKey(playbackClock.turnId, normalizedMessageId);
     const preparation = runtimeScheduler.getPendingPayloadForTimeline(playbackClock);
-    let payload: Extract<NormalizedMotionPayload, { kind: "semantic_intent" }> | null = null;
-    let speechOnlyRequest: SpeechOnlyMotionRequest | null = null;
-    let context: StartPayloadContext;
-    let source: "queued_motion" | "speech_only";
-
-    if (preparation) {
-      if (preparation.payload.kind !== "semantic_intent") {
-        return { status: "prepared", source: "queued_motion" };
-      }
-      payload = preparation.payload;
-      context = {
-        ...preparation.context,
-        assistantText,
-        speechCues,
-      };
-      source = "queued_motion";
-    } else {
-      if (!dependencies.canStartSpeechOnlyMotion(playbackClock.turnId, normalizedMessageId)) {
-        return {
-          status: "not_applicable",
-          reason: "speech_only_motion_not_required",
-        };
-      }
-      speechOnlyRequest = buildSpeechOnlyMotionRequest(dependencies.getSelectedModel());
-      if (!speechOnlyRequest) {
-        return {
-          status: "not_applicable",
-          reason: "speech_only_motion_profile_unavailable",
-        };
-      }
-      source = "speech_only";
-      context = {
-        messageId: normalizedMessageId,
-        turnId: playbackClock.turnId,
-        assistantText,
-        speechCues,
-        playbackTurnId: playbackClock.turnId,
-        playbackOrigin: "conversation",
-        startReason: "speech_only_preparing",
-        motionSource: "speech_only",
-        queuedDelayMs: 0,
-        playbackClock,
-      };
-    }
-
-    const durationMs = Math.round(audioDurationMs);
-    const selectedModel = dependencies.getSelectedModel();
-    const selectedModelPath = selectedModel?.model_path.trim() ?? "";
-    const selectedProfile = selectedModel?.semantic_axis_profile ?? null;
-    const cached = getPreparedSemanticMotion(key);
-    const speechCueKey = buildSpeechCueKey(speechCues);
-    if (
-      cached
-      && cached.payload === payload
-      && cached.durationMs === durationMs
-      && cached.assistantText === assistantText
-      && cached.speechCueKey === speechCueKey
-      && cached.prepared.modelPath === selectedModelPath
-      && selectedProfile !== null
-      && cached.prepared.profileId === selectedProfile.profile_id
-      && cached.prepared.profileRevision === selectedProfile.revision
-      && cached.prepared.profileSourceHash === selectedProfile.source_hash
-    ) {
-      return { status: "prepared", source };
-    }
-
-    const originMs = playbackClock.source === "audio" ? playbackClock.currentTimeMs : 0;
-    context = withPlaybackClockOrigin(context, originMs);
-    const prepared = source === "speech_only"
-      ? prepareSpeechOnlyMotionRequest(
-          speechOnlyRequest as SpeechOnlyMotionRequest,
-          context,
-          motionStartDependencies,
-          runtimeStateController,
-        )
-      : prepareSemanticMotionPayload(
-          payload as Extract<NormalizedMotionPayload, { kind: "semantic_intent" }>,
-          context,
-          motionStartDependencies,
-          runtimeStateController,
-        );
-    if (!prepared) {
-      discardPreparedSemanticMotion(key);
-      const reason = state.lastCompileReason || "motion_preparation_failed";
-      if (source === "queued_motion") {
-        runtimeScheduler.failPendingPayloadForSegment(
-          playbackClock.turnId,
-          normalizedMessageId,
-          reason,
-        );
-      } else {
-        const turnId = normalizeTurnId(playbackClock.turnId);
-        if (!turnId) {
-          throw new Error("Speech-only motion preparation failure requires a turnId.");
-        }
-        dependencies.onMotionRejected({
-          turnId,
-          messageId: normalizedMessageId,
-          reason,
-        });
-      }
+    if (!preparation) {
       return {
-        status: "failed",
-        reason,
-        source,
+        status: "not_applicable",
+        reason: "adapter_motion_plan_not_available",
       };
     }
-    rememberPreparedSemanticMotion(key, {
-      payload,
-      durationMs,
-      originMs,
-      assistantText,
-      speechCueKey,
-      prepared,
-    });
-    return { status: "prepared", source };
+    const motionPayload = preparation.payload;
+    if (
+      motionPayload.kind === "parameter_plan"
+      || (motionPayload.kind === "semantic_intent"
+        && Boolean(motionPayload.intent.motion_resource_id))
+    ) {
+      return { status: "prepared", source: "queued_motion" };
+    }
+    return {
+      status: "failed",
+      source: "queued_motion",
+      reason: "adapter_parameter_plan_required",
+    };
   }
 
   function startCompiledPreviewPlan(
     plan: MotionPlanPayload,
-    semanticMotion: CompiledSemanticMotion,
     requestId: string,
   ): boolean {
     const normalizedRequestId = requestId.trim();
@@ -1386,10 +720,9 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
         playbackOrigin: "manual_preview",
         startReason: "compiled_semantic_motion_preview",
         queuedDelayMs: 0,
-        payloadKind: "compiled_semantic_motion",
+        payloadKind: "parameter_plan",
         executionKind: "parameter_plan",
-        diagnostics: semanticMotion.diagnostics,
-        semanticMotion,
+        diagnostics: null,
         plan: startedPlan,
         playerMessage: dependencies.getPlayerMessage?.() || "动作预览播放中。",
         runId: normalizedRunId,
@@ -1402,50 +735,25 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     if (startResult.status === "rejected") {
       state.lastCompileReason = startResult.reason.trim()
         || "compiled_semantic_motion_preview_start_failed";
-      setState("failed", state.lastCompileReason, semanticMotion.diagnostics);
+      setState("failed", state.lastCompileReason, null);
       return false;
     }
     if (!notifiedStarted) {
       state.lastCompileReason = "motion_player_started_without_run_id";
-      setState("failed", state.lastCompileReason, semanticMotion.diagnostics);
+      setState("failed", state.lastCompileReason, null);
       return false;
     }
-    setState("playing", "动作预览播放中。", semanticMotion.diagnostics);
+    setState("playing", "动作预览播放中。", null);
     return true;
-  }
-
-  function previewCompiledSemanticMotion(
-    semanticMotion: CompiledSemanticMotion,
-    requestId: string,
-  ): boolean {
-    const selectedModel = dependencies.getSelectedModel();
-    if (!selectedModel) {
-      state.lastCompileReason = "missing_selected_model";
-      return false;
-    }
-    const result = compileModelParameterPlan(
-      semanticMotion,
-      {
-        model: selectedModel,
-        source: "manual_preview",
-        settings: dependencies.getSettings(),
-        samplingIdentity: {
-          turnId: `manual-preview:${requestId.trim()}`,
-          messageId: requestId.trim(),
-        },
-      },
-    );
-    state.lastCompileReason = result.reason;
-    state.lastCompileDiagnostics = result.diagnostics;
-    if (!result.ok || !result.plan) {
-      return false;
-    }
-    return startCompiledPreviewPlan(result.plan, semanticMotion, requestId);
   }
 
   function previewMotionIntent(payload: NormalizedMotionPayload, requestId: string): boolean {
     if (activePlaybackRun?.origin === "conversation" || state.pendingCount > 0) {
       state.lastCompileReason = "manual_preview_rejected_conversation_motion_active";
+      return false;
+    }
+    if (!payload.intent.motion_resource_id) {
+      state.lastCompileReason = "motion_preview_requires_adapter_compiled_plan";
       return false;
     }
     const idle = payload.intent.mode === "idle";
@@ -1465,7 +773,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
 
   function previewRecordedParameterPlan(
     plan: MotionPlanPayload,
-    semanticMotion: CompiledSemanticMotion,
+    semanticMotion: CompiledSemanticMotion | null,
     requestId: string,
   ): boolean {
     const selectedModel = dependencies.getSelectedModel();
@@ -1476,7 +784,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     const parsed = parseSemanticParameterPlan(plan);
     if (!parsed.ok) {
       state.lastCompileReason = `manual_preview_recorded_plan_invalid:${parsed.reason}`;
-      state.lastCompileDiagnostics = semanticMotion.diagnostics;
+      state.lastCompileDiagnostics = semanticMotion?.diagnostics ?? null;
       return false;
     }
     const profile = selectedModel.semantic_axis_profile;
@@ -1487,12 +795,12 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
       || parsed.value.profile_revision !== profile.revision
     ) {
       state.lastCompileReason = "manual_preview_recorded_plan_profile_mismatch";
-      state.lastCompileDiagnostics = semanticMotion.diagnostics;
+      state.lastCompileDiagnostics = semanticMotion?.diagnostics ?? null;
       return false;
     }
     state.lastCompileReason = "";
-    state.lastCompileDiagnostics = semanticMotion.diagnostics;
-    return startCompiledPreviewPlan(parsed.value, semanticMotion, requestId);
+    state.lastCompileDiagnostics = semanticMotion?.diagnostics ?? null;
+    return startCompiledPreviewPlan(parsed.value, requestId);
   }
 
   function startThinkingSway(turnId: string): boolean {
@@ -1550,7 +858,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     }
     if (activePlaybackRun?.runId === event.runId) {
       activePlaybackRun = null;
-      continuityEnvelope = null;
     }
     if (event.status === "failed" || event.status === "rejected") {
       setState(
@@ -1581,7 +888,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
       activePlaybackRun = null;
       activePlaybackPlan = null;
       activePlaybackPlanRunId = null;
-      continuityEnvelope = null;
       state.lastCompileReason = "";
       if (stopFailed) {
         setState("failed", `动作引擎停止失败（${reason}）。`, null);
@@ -1599,7 +905,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     releaseIdleMotion();
     activePreActionRequests.clear();
     runtimeScheduler.clearAllPendingPayloads();
-    clearPreparedSemanticMotions();
     releaseThinkingSway();
     lastThinkingTurnId = null;
     stopActivePlayback(
@@ -1617,7 +922,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
   ): void {
     cancelMaterialRecipeSegment(turnId, messageId, reason);
     runtimeScheduler.cancelPendingPayloadForSegment(turnId, messageId);
-    discardPreparedSemanticMotion(buildSegmentKey(turnId, messageId));
     const normalizedTurnId = normalizeTurnId(turnId);
     const normalizedMessageId = messageId.trim();
     const activeRunMatches = activePlaybackRun?.turnId === normalizedTurnId
@@ -1630,7 +934,6 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
 
   function handoffPlaybackSegment(turnId: string | null, messageId: string): boolean {
     runtimeScheduler.cancelPendingPayloadForSegment(turnId, messageId);
-    discardPreparedSemanticMotion(buildSegmentKey(turnId, messageId));
     if (activePlaybackRun?.turnId !== normalizeTurnId(turnId)
       || activePlaybackRun.messageId !== messageId.trim()) return false;
     // Keep the run, plan and response state alive until it drains or a new plan
@@ -1640,19 +943,18 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
 
   return {
     state: readonly(state),
-    ingestNormalizedPayload,
+    ingestOutputSegmentMotion,
     startIdleMotion,
     releaseIdleMotion,
     startPreAction,
     cancelPreAction,
     handoffPreAction,
-    acceptMaterialRecipe,
+    acceptInteractionMaterialAction,
     cancelMaterialRecipes,
     handleInteractionMaterialSegmentStarted,
     handleInteractionMaterialSegmentTerminal,
     preparePlaybackTimeline,
     handlePlaybackTimelineStarted,
-    previewCompiledSemanticMotion,
     previewRecordedParameterPlan,
     previewMotionIntent,
     cancelManualPreview,

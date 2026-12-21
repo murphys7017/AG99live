@@ -22,7 +22,7 @@ import type {
   PlaybackTimelineRuntime,
 } from "../playback-timeline/playbackTimelineRuntime.js";
 import { createLive2DLipSyncTimelineSink } from "../live2d/lipSyncTimelineSink.js";
-import type { NormalizedMotionPayload } from "../types/motion.js";
+import type { OutputSegmentMotionExecutionPayload } from "../types/motion.js";
 import type { SpeechOutputRuntime } from "../playback-timeline/speechOutputRuntime.js";
 import { createPcmTimelinePlayback } from "../playback-timeline/pcmTimelinePlayback.js";
 import { reportLatencyStage } from "../adapter-connection/runtime/latency.js";
@@ -46,7 +46,7 @@ export interface ConversationPlaybackAudioRuntime extends PlaybackTimelineAudioC
 }
 
 export function createConversationPlaybackAudioRuntime(options: {
-  playbackTimelineRuntime: PlaybackTimelineRuntime<NormalizedMotionPayload>;
+  playbackTimelineRuntime: PlaybackTimelineRuntime<OutputSegmentMotionExecutionPayload>;
   audioSink: PlaybackTimelineAudioSink;
   speechOutputRuntime: SpeechOutputRuntime;
   live2dRuntime: Live2dRuntimePort;

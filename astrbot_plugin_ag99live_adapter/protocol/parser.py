@@ -29,8 +29,11 @@ from .constants import (
     TYPE_INPUT_AUDIO_STREAM_START,
     TYPE_INPUT_TEXT,
     TYPE_SYSTEM_DESKTOP_RUNTIME_SETTINGS,
+    TYPE_SYSTEM_AMBIENT_ACTION_STATE,
     TYPE_SYSTEM_DESKTOP_SETTINGS_RESULT,
     TYPE_SYSTEM_MOTION_PREVIEW_RESULT,
+    TYPE_SYSTEM_MOTION_RUNTIME_CONTEXT,
+    TYPE_SYSTEM_SPEECH_ONLY_MOTION_REQUEST,
     TYPE_SYSTEM_DESKTOP_SETTINGS_UPDATE,
     TYPE_SYSTEM_MOTION_LAB_RAW_EVENT,
     TYPE_SYSTEM_MOTION_TUNING_SAMPLE_DELETE,
@@ -42,7 +45,11 @@ from .models import (
     ProtocolMessage,
     TextInputPayload,
 )
-from .schema_versions import MOTION_TUNING_SAMPLE_SCHEMA_VERSION, PROTOCOL_VERSION
+from .schema_versions import (
+    MOTION_TUNING_SAMPLE_SCHEMA_VERSION,
+    PROTOCOL_VERSION,
+    SPEECH_ONLY_MOTION_SCHEMA_VERSION,
+)
 
 
 def parse_inbound_message(
@@ -78,9 +85,24 @@ def parse_inbound_message(
     timestamp = _normalize_optional_string(raw.get("timestamp")) or _utc_now_iso()
 
     _validate_payload(message_type, payload)
+    if message_type == TYPE_SYSTEM_SPEECH_ONLY_MOTION_REQUEST:
+        _validate_speech_only_motion_envelope(
+            turn_id=turn_id,
+            message_id=message_id,
+        )
     if message_type in {"system.desktop_observation_result", "system.desktop_presence_result"} and turn_id is not None:
         result_type = message_type.removeprefix("system.")
         raise ProtocolError(f"{result_type}_must_not_have_turn")
+    if message_type == TYPE_SYSTEM_AMBIENT_ACTION_STATE and turn_id is not None:
+        raise ProtocolError("ambient_action_state_must_not_have_turn")
+    if message_type == TYPE_SYSTEM_MOTION_RUNTIME_CONTEXT and turn_id is not None:
+        raise ProtocolError("motion_runtime_context_must_not_have_turn")
+    if (
+        message_type == TYPE_SYSTEM_AMBIENT_ACTION_STATE
+        and payload.get("kind") == "lifecycle"
+        and payload.get("action_id") != message_id
+    ):
+        raise ProtocolError("ambient_action_state_message_identity_mismatch")
 
     normalized_raw = {
         "type": message_type,
@@ -158,6 +180,46 @@ def build_message_envelope(
 
 
 def _validate_payload(message_type: str, payload: dict[str, Any]) -> None:
+    if message_type == TYPE_SYSTEM_SPEECH_ONLY_MOTION_REQUEST:
+        expected_keys = {
+            "schema_version",
+            "request_id",
+            "core_turn_id",
+            "persona_result_id",
+            "segment_index",
+            "stream_id",
+            "model_id",
+            "profile_id",
+            "profile_revision",
+        }
+        if set(payload) != expected_keys:
+            raise ProtocolError("speech_only_motion_request_fields_invalid")
+        if payload.get("schema_version") != SPEECH_ONLY_MOTION_SCHEMA_VERSION:
+            raise ProtocolError("speech_only_motion_request_schema_invalid")
+        for field_name in (
+            "request_id",
+            "core_turn_id",
+            "persona_result_id",
+            "stream_id",
+            "model_id",
+            "profile_id",
+        ):
+            value = payload.get(field_name)
+            if not isinstance(value, str) or not value.strip() or len(value) > 256:
+                raise ProtocolError(
+                    f"speech_only_motion_request_{field_name}_invalid"
+                )
+        segment_index = payload.get("segment_index")
+        if (
+            type(segment_index) is not int
+            or not 0 <= segment_index < 256
+        ):
+            raise ProtocolError("speech_only_motion_request_segment_index_invalid")
+        profile_revision = payload.get("profile_revision")
+        if type(profile_revision) is not int or profile_revision <= 0:
+            raise ProtocolError("speech_only_motion_request_profile_revision_invalid")
+        return
+
     if message_type == "system.segment_presented":
         if not isinstance(payload.get("segment_id"), str) or not payload["segment_id"].strip():
             raise ProtocolError("segment_presented requires a segment_id")
@@ -206,6 +268,22 @@ def _validate_payload(message_type: str, payload: dict[str, Any]) -> None:
                 f"`{message_type}` requires `payload.persona_segment_stream_enabled` "
                 "to be a boolean."
             )
+        return
+    if message_type == TYPE_SYSTEM_AMBIENT_ACTION_STATE:
+        from .ambient_action import validate_ambient_action_state
+
+        try:
+            validate_ambient_action_state(payload)
+        except ValueError as exc:
+            raise ProtocolError(str(exc)) from exc
+        return
+    if message_type == TYPE_SYSTEM_MOTION_RUNTIME_CONTEXT:
+        from .motion_runtime_context import validate_motion_runtime_context
+
+        try:
+            validate_motion_runtime_context(payload)
+        except ValueError as exc:
+            raise ProtocolError(str(exc)) from exc
         return
 
     if message_type == TYPE_INPUT_TEXT:
@@ -420,6 +498,17 @@ def _validate_payload(message_type: str, payload: dict[str, Any]) -> None:
                 f"`{message_type}` requires `payload.value` to be a string."
             )
         return
+
+
+def _validate_speech_only_motion_envelope(
+    *,
+    turn_id: str | None,
+    message_id: str,
+) -> None:
+    if not turn_id:
+        raise ProtocolError("speech_only_motion_request_turn_id_required")
+    if len(message_id) > 256:
+        raise ProtocolError("speech_only_motion_request_message_id_invalid")
 
 
 def _require_message_type(value: Any) -> str:

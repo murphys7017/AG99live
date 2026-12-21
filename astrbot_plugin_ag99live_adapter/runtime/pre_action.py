@@ -36,10 +36,12 @@ class PreActionRuntime:
         self,
         *,
         runtime_state,
+        motion_plan_service,
         send_json,
         resolve_persona_prompt: Callable[[], Awaitable[str]],
     ) -> None:
         self.state = runtime_state
+        self.motion_plan_service = motion_plan_service
         self.send_json = send_json
         self.resolve_persona_prompt = resolve_persona_prompt
         self.turn_id: str | None = None
@@ -208,12 +210,17 @@ class PreActionRuntime:
                     validation_reason,
                 )
                 return False
+            plan = self._compile_motion_plan(
+                intent,
+                turn_id=turn_id,
+                request_id=request_id,
+            )
             sent = await self.send_json(
                 self._envelope(
                     turn_id,
                     request_id,
                     "ready",
-                    motion=intent,
+                    motion=plan,
                     expires_at=expires_at,
                 )
             )
@@ -369,12 +376,17 @@ class PreActionRuntime:
                         raise ValueError(reason)
                     if time.monotonic() - started >= budget_ms / 1000:
                         return
+                    plan = self._compile_motion_plan(
+                        intent,
+                        turn_id=turn_id,
+                        request_id=request_id,
+                    )
                     sent = await self.send_json(
                         self._envelope(
                             turn_id,
                             request_id,
                             "ready",
-                            motion=intent,
+                            motion=plan,
                             expires_at=expires_at,
                         )
                     )
@@ -428,6 +440,27 @@ class PreActionRuntime:
                 candidate_shape or "<none>",
             )
 
+    def _compile_motion_plan(
+        self,
+        intent: dict[str, Any],
+        *,
+        turn_id: str,
+        request_id: str,
+    ) -> dict[str, Any]:
+        result = self.motion_plan_service.compile_motion_intent(
+            intent,
+            source="pre_action",
+            motion_source="pre_action",
+            assistant_text="",
+            sampling_identity={
+                "turn_id": turn_id,
+                "message_id": request_id,
+            },
+        )
+        if not result.ok or result.plan is None:
+            raise ValueError(result.reason or "pre_action_motion_compile_failed")
+        return dict(result.plan)
+
     @staticmethod
     def _envelope(turn_id, request_id, action, *, motion=None, expires_at=None):
         return build_message_envelope(
@@ -435,7 +468,7 @@ class PreActionRuntime:
             source="adapter",
             turn_id=turn_id,
             payload={
-                "schema_version": "olv.pre_action.v1",
+                "schema_version": "olv.pre_action.v2",
                 "request_id": request_id,
                 "action": action,
                 "motion": motion,

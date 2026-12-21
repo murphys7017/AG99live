@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import time
+import wave
+from collections.abc import Mapping
 from typing import Any, Awaitable, Callable
 from uuid import uuid4
 
@@ -11,6 +13,7 @@ from astrbot.api import logger
 
 from ..motion.motion_intent import normalize_motion_intent_payload
 from ..motion.material_recipe import select_material_recipe
+from ..motion.material_composer import MaterialMotionComposer
 from ..motion.output_sanitizer import (
     sanitize_assistant_output_segment_text,
     sanitize_assistant_output_text,
@@ -19,20 +22,26 @@ from ..motion.payload_dispatch import (
     resolve_engine_motion_message_type,
     resolve_motion_payload_schema_version,
 )
+from ..motion.compiler import MotionPlanService
 from ..motion.resource_catalog import ModelInfoRuntimeContext
+from ..protocol.ambient_action import build_ambient_action
 from ..protocol.builder import (
     build_control_error,
     build_control_synth_finished,
     build_output_segment,
 )
 from ..protocol.constants import (
+    SOURCE_ADAPTER,
     TYPE_CONTROL_SYNTH_FINISHED,
     TYPE_ENGINE_MOTION_INTENT,
-    TYPE_OUTPUT_AMBIENT_RECIPE,
+    TYPE_SYSTEM_SPEECH_ONLY_MOTION_RESULT,
 )
 from ..protocol.parser import build_message_envelope
 from ..protocol.audio_features import build_output_audio_features
-from ..protocol.schema_versions import MOTION_INTENT_V4_SCHEMA_VERSION
+from ..protocol.schema_versions import (
+    MOTION_INTENT_V4_SCHEMA_VERSION,
+    SPEECH_ONLY_MOTION_SCHEMA_VERSION,
+)
 from ..providers.contracts import (
     AvatarOutputPort,
     ControlEvent,
@@ -64,6 +73,8 @@ class OutputSegmentCoordinator:
         self,
         *,
         runtime_state: ModelInfoRuntimeContext,
+        motion_plan_service: MotionPlanService,
+        material_composer: MaterialMotionComposer,
         media_service: Any,
         chat_buffer: Any,
         speaker_name: str,
@@ -77,6 +88,9 @@ class OutputSegmentCoordinator:
         mark_turn_timing: Callable[[str, str], None],
     ) -> None:
         self.runtime_state = runtime_state
+        self.motion_plan_service = motion_plan_service
+        self.material_composer = material_composer
+        self._material_tasks: dict[asyncio.Task[None], tuple[str, str]] = {}
         self.media_service = media_service
         self.chat_buffer = chat_buffer
         self.speaker_name = speaker_name
@@ -89,6 +103,10 @@ class OutputSegmentCoordinator:
         self._finish_turn = finish_turn
         self._mark_turn_timing = mark_turn_timing
         self._pending_segments: dict[str, PendingOutputSegment] = {}
+        self._cached_audio_duration_ms: dict[tuple[str, str], int | None] = {}
+        self._cached_audio_duration_waiters: dict[
+            tuple[str, str], asyncio.Event
+        ] = {}
         self._segment_sequences: dict[str, dict[int, str]] = {}
         self._next_sequence_by_turn: dict[str, int] = {}
         self._flushed_segment_keys: set[str] = set()
@@ -107,6 +125,8 @@ class OutputSegmentCoordinator:
         )
 
     def reset(self) -> None:
+        for task in self._material_tasks:
+            task.cancel()
         self.audio_analysis.reset()
         self.deferred_motion.clear()
         for writers in self._incremental_outputs.values():
@@ -117,6 +137,10 @@ class OutputSegmentCoordinator:
         self._turn_audio_credit.clear()
         self._incremental_outputs.clear()
         self._pending_segments.clear()
+        self._cached_audio_duration_ms.clear()
+        for event in self._cached_audio_duration_waiters.values():
+            event.set()
+        self._cached_audio_duration_waiters.clear()
         self._segment_sequences.clear()
         self._next_sequence_by_turn.clear()
         self._flushed_segment_keys.clear()
@@ -148,6 +172,9 @@ class OutputSegmentCoordinator:
         return bool(segment is not None and segment.persona_segment_index is not None)
 
     def clear_turn(self, turn_id: str) -> None:
+        for task, (owner, _message_id) in self._material_tasks.items():
+            if owner == turn_id:
+                task.cancel()
         self.audio_analysis.cancel_turn(turn_id)
         self.deferred_motion.clear(turn_id)
         for writer in self._incremental_outputs.pop(turn_id, {}).values():
@@ -160,6 +187,13 @@ class OutputSegmentCoordinator:
         for key in tuple(self._pending_segments):
             if key.startswith(prefix):
                 self._pending_segments.pop(key, None)
+        for key in tuple(self._cached_audio_duration_ms):
+            if key[0] == turn_id:
+                self._cached_audio_duration_ms.pop(key, None)
+        for key in tuple(self._cached_audio_duration_waiters):
+            if key[0] == turn_id:
+                event = self._cached_audio_duration_waiters.pop(key)
+                event.set()
         flushed_keys_for_turn = tuple(
             key for key in self._flushed_segment_keys if key.startswith(prefix)
         )
@@ -186,6 +220,69 @@ class OutputSegmentCoordinator:
             core_turn_id=payload["core_turn_id"], persona_result_id=payload["persona_result_id"],
             released_bytes=payload["released_bytes"], released_frames=payload["released_frames"],
         )
+
+    async def handle_speech_only_motion_request(self, message: Any) -> None:
+        payload = message.payload
+        identity = {
+            "schema_version": SPEECH_ONLY_MOTION_SCHEMA_VERSION,
+            "request_id": payload["request_id"],
+            "core_turn_id": payload["core_turn_id"],
+            "persona_result_id": payload["persona_result_id"],
+            "segment_index": payload["segment_index"],
+            "stream_id": payload["stream_id"],
+            "model_id": payload["model_id"],
+            "profile_id": payload["profile_id"],
+            "profile_revision": payload["profile_revision"],
+        }
+        response: dict[str, Any] = {**identity, "state": "failed"}
+        reason = "speech_only_motion_writer_unavailable"
+        turn_id = message.turn_id
+        message_id = message.message_id
+        writers = self._incremental_outputs.get(turn_id or "", {})
+        writer = writers.get(payload["persona_result_id"])
+        if writer is not None:
+            context, reason = await writer.claim_speech_only_motion_context(
+                segment_index=payload["segment_index"],
+                message_id=message_id,
+                core_turn_id=payload["core_turn_id"],
+                persona_result_id=payload["persona_result_id"],
+                stream_id=payload["stream_id"],
+            )
+            if context is not None:
+                result = self.motion_plan_service.compile_speech_only(
+                    assistant_text=context["assistant_text"],
+                    target_duration_ms=context["target_duration_ms"],
+                    sampling_identity={
+                        "turn_id": turn_id,
+                        "message_id": message_id,
+                    },
+                    expected_model_id=payload["model_id"],
+                    expected_profile_id=payload["profile_id"],
+                    expected_profile_revision=payload["profile_revision"],
+                )
+                if result.ok and result.plan is not None:
+                    response = {**identity, "state": "present", "plan": result.plan}
+                else:
+                    reason = result.reason or "speech_only_motion_compile_failed"
+        if response["state"] == "failed":
+            response["reason"] = reason[:256] or "speech_only_motion_failed"
+        sent = await self._send_json(
+            build_message_envelope(
+                TYPE_SYSTEM_SPEECH_ONLY_MOTION_RESULT,
+                source=SOURCE_ADAPTER,
+                turn_id=turn_id,
+                message_id=message_id,
+                payload=response,
+            )
+        )
+        if not sent:
+            logger.warning(
+                "WIRING speech_only_motion_result_send_failed turn_id=%s "
+                "message_id=%s request_id=%s",
+                turn_id,
+                message_id,
+                payload["request_id"],
+            )
 
     async def open_incremental_output(
         self, *, turn_id: str, core_turn_id: str, persona_result_id: str,
@@ -232,6 +329,38 @@ class OutputSegmentCoordinator:
                     )
                 )
 
+            def compile_motion_payload(
+                index: int,
+                message_id: str,
+                assistant_text: str,
+                speech_active: bool,
+                target_duration_ms: int | None,
+                payload: dict[str, Any],
+            ) -> tuple[dict[str, Any] | None, str]:
+                if payload.get("motion_resource_id"):
+                    return payload, ""
+                expression_intensity = payload.get("expression_intensity")
+                result = self.motion_plan_service.compile_motion_intent(
+                    payload,
+                    source="provider",
+                    motion_source="incremental_output",
+                    assistant_text=assistant_text,
+                    target_duration_ms=target_duration_ms,
+                    speech_active=speech_active,
+                    expression_intensity=(
+                        expression_intensity
+                        if isinstance(expression_intensity, Mapping)
+                        else None
+                    ),
+                    sampling_identity={
+                        "turn_id": turn_id,
+                        "message_id": message_id,
+                    },
+                )
+                if not result.ok or result.plan is None:
+                    return None, result.reason or "motion_compile_failed"
+                return dict(result.plan), ""
+
             writer = IncrementalOutputSession(
                 turn_id=turn_id, core_turn_id=core_turn_id,
                 persona_result_id=persona_result_id, lock=self._get_turn_lock(turn_id),
@@ -275,6 +404,7 @@ class OutputSegmentCoordinator:
                     )
                 ),
                 on_motion_started=mark_motion_started,
+                compile_motion_payload=compile_motion_payload,
             )
             writers[persona_result_id] = writer
             return writer
@@ -354,6 +484,10 @@ class OutputSegmentCoordinator:
             )
 
     async def close(self) -> None:
+        tasks = tuple(self._material_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await self.audio_analysis.close()
 
     async def discard_incremental_output(
@@ -877,6 +1011,10 @@ class OutputSegmentCoordinator:
                     segment.audio_path,
                 )
                 audio_slot = {"state": "present", "url": audio_url}
+                segment.cached_audio_path = cached_path
+                segment.cached_audio_duration_ms = self._read_audio_duration_ms(
+                    cached_path
+                )
             except Exception as exc:  # noqa: BLE001
                 failure_reason = f"audio_cache_failed:{type(exc).__name__}"
                 if not segment.audio_failure_reason:
@@ -895,6 +1033,12 @@ class OutputSegmentCoordinator:
                     "reason": segment.audio_failure_reason,
                 }
 
+        self._publish_cached_audio_duration(
+            segment.turn_id,
+            segment.message_id,
+            segment.cached_audio_duration_ms,
+        )
+
         if cached_path is not None:
             try:
                 status, reason, identity = await self.audio_analysis.start_cached_wav(
@@ -903,7 +1047,7 @@ class OutputSegmentCoordinator:
                     sequence=segment.sequence,
                     cached_path=cached_path,
                 )
-                if status != "ready":
+                if status in {"unavailable", "failed"}:
                     if identity is None:
                         identity = AudioStreamIdentity(
                             segment.turn_id,
@@ -957,7 +1101,9 @@ class OutputSegmentCoordinator:
         segment: PendingOutputSegment,
         audio_slot: dict[str, Any],
     ) -> None:
-        motion_slot = self.build_motion_slot(segment)
+        source_motion_slot = self.build_motion_slot(segment)
+        motion_slot = source_motion_slot
+        motion_slot = self.compile_motion_slot(segment, motion_slot, audio_slot)
         if self.deferred_motion.contains(segment.turn_id, segment.message_id):
             ready_slot = await self.deferred_motion.wait_ready(
                 segment.turn_id,
@@ -1005,7 +1151,6 @@ class OutputSegmentCoordinator:
             "speaker_name": self.speaker_name,
             "avatar": "",
         }
-        await self._publish_material_recipe(segment, motion_slot, audio_slot, text_slot)
         if self._output_port is not None:
             try:
                 await self._output_port.publish_segment(
@@ -1059,9 +1204,22 @@ class OutputSegmentCoordinator:
         self._pending_segments.pop(key, None)
         self._flushed_segment_keys.add(key)
         self.deferred_motion.mark_sent(segment.turn_id, segment.message_id)
+        if (
+            len(self._material_tasks) < 8
+            and audio_slot["state"] == "present"
+        ):
+            task = asyncio.create_task(
+                self._publish_material_action(segment),
+                name=f"ag99live-material-action:{segment.message_id}",
+            )
+            self._material_tasks[task] = (segment.turn_id, segment.message_id)
+            task.add_done_callback(lambda done: self._material_tasks.pop(done, None))
         self._emitted_turn_ids.add(segment.turn_id)
 
-        self.performance_curves.commit_output_side_effects(segment, motion_slot)
+        self.performance_curves.commit_output_side_effects(
+            segment,
+            source_motion_slot,
+        )
         self.observations.record_motion_slot(
             motion_slot,
             source=segment.motion_source,
@@ -1085,40 +1243,63 @@ class OutputSegmentCoordinator:
         if audio_slot["state"] == "present":
             self._mark_turn_timing(segment.turn_id, "audio_payload_sent_at")
 
-    async def _publish_material_recipe(
+    async def _publish_material_action(
         self,
         segment: PendingOutputSegment,
-        motion_slot: dict[str, Any],
-        audio_slot: dict[str, Any],
-        text_slot: dict[str, Any],
     ) -> None:
-        if audio_slot.get("state") != "present" and text_slot.get("state") != "present":
+        if self._is_turn_terminal(segment.turn_id):
             return
 
-        motion_payload = (
-            motion_slot.get("payload")
-            if motion_slot.get("state") == "present"
-            else segment.motion_payload
-        )
+        motion_payload = segment.motion_payload
         recipe_id = select_material_recipe(
             motion_payload=motion_payload if isinstance(motion_payload, dict) else None,
             assistant_text=segment.semantic_text or segment.text,
         )
-        envelope = build_message_envelope(
-            TYPE_OUTPUT_AMBIENT_RECIPE,
-            source="adapter",
+        action_id = uuid4().hex
+        expiry_ms = time.time_ns() // 1_000_000 + 15_000
+        task = asyncio.current_task()
+        try:
+            composition = await self.material_composer.compile_recipe_async(
+                recipe_id=recipe_id,
+                seed=f"interaction-material:{segment.turn_id}:{segment.message_id}",
+                action_id=action_id,
+                pacing="interaction",
+                sampling_identity={
+                    "turn_id": segment.turn_id,
+                    "message_id": segment.message_id,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - Optional material motion cannot fail output.
+            logger.debug(
+                "WIRING output_material_action_compile_failed turn_id=%s "
+                "message_id=%s error=%s",
+                segment.turn_id,
+                segment.message_id,
+                exc,
+            )
+            return
+        if task is not None and self._material_tasks.get(task) != (
+            segment.turn_id,
+            segment.message_id,
+        ):
+            return
+        if composition is None or self._is_turn_terminal(segment.turn_id):
+            return
+        if time.time_ns() // 1_000_000 >= expiry_ms:
+            return
+        envelope = build_ambient_action(
             turn_id=segment.turn_id,
             message_id=segment.message_id,
-            payload={
-                "recipe_id": recipe_id,
-                "expires_at_epoch_ms": int((time.time() + 15.0) * 1000),
-            },
+            action_id=action_id,
+            expires_at_epoch_ms=expiry_ms,
+            plan=composition["plan"],
+            composition=composition,
         )
         try:
             sent = await self._send_json(envelope)
         except Exception as exc:  # noqa: BLE001 - optional selection cannot block the segment.
             logger.debug(
-                "WIRING output_material_recipe_send_failed turn_id=%s message_id=%s error=%s",
+                "WIRING output_material_action_send_failed turn_id=%s message_id=%s error=%s",
                 segment.turn_id,
                 segment.message_id,
                 exc,
@@ -1126,15 +1307,17 @@ class OutputSegmentCoordinator:
             return
         if not sent:
             logger.debug(
-                "WIRING output_material_recipe_send_rejected turn_id=%s message_id=%s",
+                "WIRING output_material_action_send_rejected turn_id=%s message_id=%s",
                 segment.turn_id,
                 segment.message_id,
             )
             return
         logger.debug(
-            "WIRING output_material_recipe_sent turn_id=%s message_id=%s recipe_id=%s",
+            "WIRING output_material_action_sent turn_id=%s message_id=%s "
+            "action_id=%s recipe_id=%s",
             segment.turn_id,
             segment.message_id,
+            action_id,
             recipe_id,
         )
 
@@ -1235,8 +1418,8 @@ class OutputSegmentCoordinator:
         slot = {
             "state": "present",
             "message_type": message_type,
-            "mode": segment.motion_mode,
-            "source": segment.motion_source,
+            "mode": str(payload.get("mode") or ""),
+            "source": segment.motion_source or "provider",
             "payload": payload,
         }
         logger.debug(
@@ -1248,6 +1431,224 @@ class OutputSegmentCoordinator:
             str(payload.get("schema_version") or ""),
         )
         return slot
+
+    def compile_motion_slot(
+        self,
+        segment: PendingOutputSegment,
+        slot: dict[str, Any],
+        audio_slot: dict[str, Any],
+    ) -> dict[str, Any]:
+        if slot.get("state") == "absent":
+            return self.compile_speech_only_slot(segment, slot, audio_slot)
+        if slot.get("state") != "present":
+            return slot
+        payload = slot.get("payload")
+        if not isinstance(payload, dict):
+            return {"state": "failed", "reason": "motion_payload_not_object"}
+        if resolve_motion_payload_schema_version(payload) != MOTION_INTENT_V4_SCHEMA_VERSION:
+            return slot
+        if payload.get("motion_resource_id"):
+            return {
+                **slot,
+                "message_type": TYPE_ENGINE_MOTION_INTENT,
+            }
+
+        target_duration_ms = segment.cached_audio_duration_ms
+        if target_duration_ms is None and segment.cached_audio_path:
+            target_duration_ms = self._read_audio_duration_ms(
+                segment.cached_audio_path
+            )
+        if audio_slot.get("state") == "present" and target_duration_ms is None:
+            return {
+                "state": "failed",
+                "reason": "motion_audio_duration_unavailable",
+            }
+        try:
+            result = self.motion_plan_service.compile_motion_intent(
+                payload,
+                source=str(slot.get("source") or "provider"),
+                motion_source=segment.motion_source,
+                assistant_text=segment.semantic_text or segment.text,
+                target_duration_ms=target_duration_ms,
+                speech_active=audio_slot.get("state") == "present",
+                expression_intensity=(
+                    payload.get("expression_intensity")
+                    if isinstance(payload.get("expression_intensity"), dict)
+                    else None
+                ),
+                sampling_identity={
+                    "turn_id": segment.turn_id,
+                    "message_id": segment.message_id,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - A motion failure cannot fail output.
+            logger.exception(
+                "WIRING output_motion_compile_exception turn_id=%s message_id=%s",
+                segment.turn_id,
+                segment.message_id,
+            )
+            return {
+                "state": "failed",
+                "reason": f"motion_compile_exception:{type(exc).__name__}",
+            }
+        if not result.ok or result.plan is None:
+            reason = result.reason or "motion_compile_failed"
+            logger.warning(
+                "WIRING output_motion_compile_failed turn_id=%s message_id=%s "
+                "stage=%s reason=%s",
+                segment.turn_id,
+                segment.message_id,
+                result.stage,
+                reason,
+            )
+            return {"state": "failed", "reason": reason[:256]}
+        plan = dict(result.plan)
+        plan_diagnostics = plan.get("diagnostics")
+        normalized_diagnostics = (
+            dict(plan_diagnostics) if isinstance(plan_diagnostics, Mapping) else {}
+        )
+        existing_warnings = normalized_diagnostics.get("warnings")
+        warnings = (
+            [warning for warning in existing_warnings if isinstance(warning, str)]
+            if isinstance(existing_warnings, list)
+            else []
+        )
+        performance_diagnostics = result.diagnostics.get("performance_governor")
+        performance_warnings = (
+            performance_diagnostics.get("warnings")
+            if isinstance(performance_diagnostics, Mapping)
+            else None
+        )
+        if isinstance(performance_warnings, list):
+            warnings.extend(
+                warning
+                for warning in performance_warnings
+                if isinstance(warning, str)
+            )
+        normalized_diagnostics["warnings"] = list(dict.fromkeys(warnings))
+        plan["diagnostics"] = normalized_diagnostics
+        return {
+            "state": "present",
+            "message_type": "engine.parameter_plan",
+            "mode": plan["mode"],
+            "source": str(slot.get("source") or "provider"),
+            "payload": plan,
+        }
+
+    def compile_speech_only_slot(
+        self,
+        segment: PendingOutputSegment,
+        slot: dict[str, Any],
+        audio_slot: dict[str, Any],
+    ) -> dict[str, Any]:
+        if (
+            slot.get("state") != "absent"
+            or audio_slot.get("state") != "present"
+            or not (segment.semantic_text or segment.text).strip()
+        ):
+            return slot
+        target_duration_ms = segment.cached_audio_duration_ms
+        if target_duration_ms is None and segment.cached_audio_path:
+            target_duration_ms = self._read_audio_duration_ms(
+                segment.cached_audio_path
+            )
+        if target_duration_ms is None:
+            return {
+                "state": "failed",
+                "reason": "speech_only_audio_duration_unavailable",
+            }
+        try:
+            result = self.motion_plan_service.compile_speech_only(
+                assistant_text=segment.semantic_text or segment.text,
+                target_duration_ms=target_duration_ms,
+                sampling_identity={
+                    "turn_id": segment.turn_id,
+                    "message_id": segment.message_id,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - Motion cannot fail audio output.
+            logger.exception(
+                "WIRING output_speech_only_compile_exception turn_id=%s message_id=%s",
+                segment.turn_id,
+                segment.message_id,
+            )
+            return {
+                "state": "failed",
+                "reason": f"speech_only_compile_exception:{type(exc).__name__}",
+            }
+        if not result.ok or result.plan is None:
+            reason = result.reason or "speech_only_motion_compile_failed"
+            if reason in {
+                "voice_following_profile_unavailable",
+                "voice_following_axes_unavailable",
+            }:
+                return slot
+            logger.warning(
+                "WIRING output_speech_only_compile_failed turn_id=%s message_id=%s "
+                "stage=%s reason=%s",
+                segment.turn_id,
+                segment.message_id,
+                result.stage,
+                reason,
+            )
+            return {"state": "failed", "reason": reason[:256]}
+        return {
+            "state": "present",
+            "message_type": "engine.parameter_plan",
+            "mode": result.plan["mode"],
+            "source": "speech_only",
+            "payload": result.plan,
+        }
+
+    @staticmethod
+    def _read_audio_duration_ms(path: str) -> int | None:
+        if not path:
+            return None
+        try:
+            with wave.open(path, "rb") as wav_file:
+                sample_rate = wav_file.getframerate()
+                frame_count = wav_file.getnframes()
+            if sample_rate <= 0 or frame_count <= 0:
+                return None
+            return round(frame_count * 1000 / sample_rate)
+        except (OSError, EOFError, wave.Error):
+            return None
+
+    def _publish_cached_audio_duration(
+        self,
+        turn_id: str,
+        message_id: str,
+        duration_ms: int | None,
+    ) -> None:
+        key = (turn_id, message_id)
+        normalized_duration = (
+            duration_ms
+            if isinstance(duration_ms, int)
+            and not isinstance(duration_ms, bool)
+            and duration_ms > 0
+            else None
+        )
+        self._cached_audio_duration_ms[key] = normalized_duration
+        waiter = self._cached_audio_duration_waiters.pop(key, None)
+        if waiter is not None:
+            waiter.set()
+        while len(self._cached_audio_duration_ms) > 512:
+            oldest_key = next(iter(self._cached_audio_duration_ms))
+            self._cached_audio_duration_ms.pop(oldest_key, None)
+
+    async def wait_cached_audio_duration_ms(
+        self,
+        turn_id: str,
+        message_id: str,
+    ) -> int | None:
+        key = (turn_id, message_id)
+        if key not in self._cached_audio_duration_ms:
+            waiter = self._cached_audio_duration_waiters.get(key)
+            if waiter is None:
+                waiter = asyncio.Event()
+                self._cached_audio_duration_waiters[key] = waiter
+            await waiter.wait()
+        return self._cached_audio_duration_ms.get(key)
 
 
 def _require_segment_sequence(value: Any) -> int:

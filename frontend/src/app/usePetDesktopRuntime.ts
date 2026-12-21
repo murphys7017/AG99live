@@ -14,12 +14,13 @@ import type { createModelSync } from "../adapter-connection/model-sync/useModelS
 import { createPetRuntimeSnapshotPublisher } from "../desktop-bridge/usePetRuntimeSnapshotPublisher";
 import { usePreviewMotionPlayer } from "../live2d-renderer/usePreviewMotionPlayer";
 import { watchStreamedExpression } from "../model-engine/runtime/watchStreamedExpression";
+import { createMotionRuntimeContext } from "../model-engine/runtime/continuityHandoff";
 import { useModelEngine } from "../model-engine/useModelEngine";
 import {
   createAmbientActionDirector,
   type AmbientActionLifecycleEvent,
 } from "../model-engine/ambient/ambientActionDirector";
-import { createAmbientActionScheduler } from "../model-engine/ambient/ambientActionScheduler";
+import type { AmbientActionState } from "../types/ambientAction.js";
 import { reportLatencyStage } from "../adapter-connection/runtime/latency.js";
 import {
   applyModelEngineSettings,
@@ -28,7 +29,7 @@ import {
 } from "../model-engine/settings";
 import type { Live2dPresentationSettings } from "../live2d-renderer/settings";
 import { usePlaybackCompletionCoordinator } from "../turn-playback/usePlaybackCompletionCoordinator";
-import { cloneCompiledSemanticMotion } from "../model-engine/compiler/compiledSemanticMotionParser.js";
+import { cloneCompiledSemanticMotion } from "../model-engine/history/compiledSemanticMotionParser.js";
 import { normalizeMotionPayload } from "../model-engine/normalize.js";
 import { parseSemanticParameterPlan } from "../model-engine/planParser.js";
 import { useMotionPlaybackRecorder } from "../playback-integrations/useMotionPlaybackRecorder";
@@ -39,6 +40,11 @@ import type {
   DesktopMotionPlaybackRecord,
   DesktopMotionTuningSample,
 } from "../types/desktop";
+import type {
+  MotionPlanPayload,
+  SystemMotionRuntimeContextPayload,
+} from "../types/protocol.js";
+import type { SemanticAxisProfile } from "../types/semantic-axis-profile.js";
 import type { DirectParameterPlanTerminalEvent } from "../types/live2d-runtime.d.ts";
 import { cloneJson } from "../utils/cloneJson";
 import {
@@ -354,10 +360,6 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     turnId: string | null,
     messageId: string,
   ): string => sessionStore.getSession(turnId)?.segments.get(messageId)?.text.content ?? "";
-  const getCanonicalSpeechCues = (
-    turnId: string | null,
-    messageId: string,
-  ) => sessionStore.getSession(turnId)?.segments.get(messageId)?.speech.cues ?? [];
   const getSegmentPosition = (
     turnId: string | null,
     messageId: string,
@@ -394,6 +396,42 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     initialMotionPlaybackRecords,
   });
   const motionTimelineRunTracker = createPlaybackTimelineMotionRunTracker(playbackTimeline);
+  let motionRuntimeContextRevision = 0;
+  let latestMotionRuntimeContext: SystemMotionRuntimeContextPayload | null = null;
+  let sentMotionRuntimeContextRevision: number | null = null;
+  function sendLatestMotionRuntimeContext(): void {
+    const context = latestMotionRuntimeContext;
+    if (!context) return;
+    if (
+      adapter.state.status !== "connected"
+      || !adapter.state.desktopSettingsSyncReady
+    ) {
+      sentMotionRuntimeContextRevision = null;
+      return;
+    }
+    if (
+      sentMotionRuntimeContextRevision === context.revision
+      || !adapter.sendMotionRuntimeContext(context)
+    ) {
+      return;
+    }
+    sentMotionRuntimeContextRevision = context.revision;
+  }
+  function publishMotionRuntimeContext(
+    profile: SemanticAxisProfile | null,
+    plan?: MotionPlanPayload,
+  ): void {
+    if (motionRuntimeContextRevision >= Number.MAX_SAFE_INTEGER) {
+      console.error("[MotionLifecycle] runtime context revision exhausted.");
+      return;
+    }
+    motionRuntimeContextRevision += 1;
+    latestMotionRuntimeContext = profile
+      ? createMotionRuntimeContext(profile, motionRuntimeContextRevision, plan)
+      : null;
+    sentMotionRuntimeContextRevision = null;
+    sendLatestMotionRuntimeContext();
+  }
   function notifyMotionLifecycleObserver(
     phase: "started" | "terminal",
     observer: string,
@@ -415,7 +453,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     localObserver?: (event: DirectParameterPlanTerminalEvent) => void,
   ): void {
     if (expressionWatch?.runId === event.runId) {
-      if (event.presentation) event.presentation.streamedSteps = expressionWatch.steps();
+      if (event.presentation) event.presentation.streamedUntilMs = expressionWatch.steps();
       expressionWatch.stop();
       expressionWatch = null;
     }
@@ -433,7 +471,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       const status: DesktopMotionPreviewStatus["status"] = event.status;
       bridge.publishMotionPreviewStatus({
         requestId: completedRun.messageId,
-        source: "compiled_semantic_motion",
+        source: "parameter_plan",
         status,
         runId: event.runId,
         ...(event.reason ? { reason: event.reason } : {}),
@@ -473,6 +511,14 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
             ? "motion.material_action_stopped"
             : "motion.material_action_failed";
       const profile = selectedModel.value?.semantic_axis_profile;
+      adapter.sendAmbientActionState({
+        kind: "lifecycle", action_id: event.actionId, source: "material_composition",
+        ...(event.phase === "started" ? {
+          phase: "admitted", duration_ms: Math.max(300, Math.round(event.plan.timing.duration_ms)),
+        } as const : event.phase === "completed" ? { phase: "completed" } as const : {
+          phase: event.phase === "stopped" ? "released" : "failed", reason: event.reason?.slice(0, 256),
+        } as const),
+      });
       sendMotionLabEvent({
         event_type: eventType,
         message_id: event.messageId,
@@ -489,18 +535,16 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
           runId: event.actionId,
           status: event.phase,
           reason: event.reason ?? "",
-          emotionLabel: event.intent?.emotion_label ?? "",
+          emotionLabel: event.plan.emotion_label,
           metadata: {
             recipeId: event.recipeId,
             fragmentIds: [...(event.fragmentIds ?? [])],
             atomIds: [...(event.atomIds ?? [])],
           },
-          ...(event.intent ? { motion: cloneJson(event.intent) } : {}),
           ...(event.plan ? {
             record: {
               plan: cloneJson(event.plan),
-              ...(event.intent ? { semanticMotion: cloneJson(event.intent) } : {}),
-              emotionLabel: event.intent?.emotion_label ?? "",
+              emotionLabel: event.plan.emotion_label,
             },
           } : {}),
         },
@@ -524,28 +568,21 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     stopInteractionSway: () => live2dRuntime.stopInteractionSway(),
     onMotionRejected: ({ turnId, messageId, reason }) =>
       playbackTimeline.rejectMotionBeforeStart(turnId, messageId, reason),
-    canStartSpeechOnlyMotion: (turnId, messageId) => {
-      const session = sessionStore.getSession(turnId);
-      const segment = session?.segments.get(messageId);
-      if (!segment) {
-        return false;
-      }
-      return (
-        !segment.motion.failed
-        && !segment.motion.pending
-        && segment.incremental?.streams.motion?.status !== "open"
-        && segment.motion.payload === null
-        && !segment.motion.released
-        && !segment.motion.started
-        && !segment.motion.completed
-      );
-    },
     pushHistory: (role, text) => adapter.pushHistory(role, text),
     getPlayerMessage: () => motionPlayer.state.message,
     onPlanStarted: (event) => {
+      if (event.executionKind === "parameter_plan") {
+        publishMotionRuntimeContext(
+          event.model?.semantic_axis_profile ?? null,
+          event.plan,
+        );
+      }
       expressionWatch?.stop();
-      expressionWatch = watchStreamedExpression(event, sessionStore, selectedModel.value,
-        cloneModelEngineSettings(motionEngineSettings), live2dRuntime);
+      expressionWatch = watchStreamedExpression(
+        event,
+        sessionStore,
+        live2dRuntime,
+      );
       if (event.playbackOrigin === "conversation") adapter.reportSegmentPresented(event.turnId, event.messageId, "motion");
       if (event.playbackOrigin === "pre_action") {
         reportLatencyStage("pre_action_started", event.turnId, null, event.messageId);
@@ -569,7 +606,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
         notifyMotionLifecycleObserver("started", "desktop_bridge", event.runId, () => {
           bridge.publishMotionPreviewStatus({
             requestId: event.messageId,
-            source: "compiled_semantic_motion",
+            source: "parameter_plan",
             status: "started",
             runId: event.runId,
           });
@@ -584,18 +621,11 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
         source_route: event.startReason,
         phase: "frontend_compile_failed",
         model_name: event.model?.name ?? "",
-        profile_id: event.payloadKind === "speech_only"
-          ? event.request.profileId
-          : event.intent.profile_id,
-        profile_revision: event.payloadKind === "speech_only"
-          ? event.request.profileRevision
-          : event.intent.profile_revision,
+        profile_id: event.intent.profile_id,
+        profile_revision: event.intent.profile_revision,
         payload_kind: event.payloadKind,
         raw: {
-          intent: event.payloadKind === "semantic_intent" ? cloneJson(event.intent) : null,
-          speechOnlyRequest: event.payloadKind === "speech_only"
-            ? cloneJson(event.request)
-            : null,
+          intent: cloneJson(event.intent),
           feedback: event.feedback ? cloneJson(event.feedback) : null,
           diagnostics: cloneJson(event.diagnostics),
           playbackOrigin: event.playbackOrigin,
@@ -651,19 +681,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   };
   const ambientActionDirector = createAmbientActionDirector({
     getContext: getAmbientActionContext,
-    start: (candidate, onTerminal) => modelEngine.startIdleMotion(
-      candidate.motion,
-      candidate.expiresAt,
-      {
-        actionId: candidate.id,
-        actionSource: candidate.source,
-        motionSource: candidate.source === "model_passive"
-          ? "neurobrain_passive_stream"
-          : candidate.source,
-        parameterPlan: candidate.parameterPlan,
-        onTerminal,
-      },
-    ),
+    start: (candidate, onTerminal) => modelEngine.startIdleMotion(candidate, onTerminal),
     release: (candidateId, reason) => {
       console.info("[AmbientActionDirector] idle action released.", {
         candidateId,
@@ -677,6 +695,12 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       }
     },
     onLifecycleEvent: (event: AmbientActionLifecycleEvent) => {
+      const lifecycle = { kind: "lifecycle", action_id: event.candidateId, source: event.source } as const;
+      adapter.sendAmbientActionState(event.phase === "admitted"
+        ? { ...lifecycle, phase: "admitted", duration_ms: event.durationMs ?? 300 }
+        : event.phase === "completed" || event.terminalStatus === "completed"
+          ? { ...lifecycle, phase: "completed" }
+          : { ...lifecycle, phase: event.phase, reason: event.reason?.slice(0, 256) });
       const eventType = event.phase === "admitted"
         ? "ambient.action_started"
         : event.phase === "released"
@@ -700,7 +724,6 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
           durationMs: event.durationMs ?? null,
           emotionLabel: event.emotionLabel ?? "",
           metadata: event.metadata ? cloneJson(event.metadata) : null,
-          ...(event.motion?.kind === "semantic_intent" ? { motion: cloneJson(event.motion.intent) } : {}),
           ...(event.parameterPlan ? { plan: cloneJson(event.parameterPlan) } : {}),
           occurredAtMs: event.atMs,
           runId: event.candidateId,
@@ -708,21 +731,39 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       }, null);
     },
   });
-  const ambientActionScheduler = createAmbientActionScheduler({
-    getContext: getAmbientActionContext,
-    getModel: () => selectedModel.value,
-    getSettings: () => cloneModelEngineSettings(motionEngineSettings),
-    director: ambientActionDirector,
-  });
+  let lastAmbientContext = "";
   reconcileAmbientAction = () => {
     ambientActionDirector.reconcile();
-    ambientActionScheduler.nudge();
+    if (adapter.state.status !== "connected" || !adapter.state.desktopSettingsSyncReady) {
+      lastAmbientContext = "";
+      return;
+    }
+    const context = getAmbientActionContext();
+    const model = selectedModel.value;
+    const profile = model?.semantic_axis_profile;
+    const state: AmbientActionState = {
+      kind: "context",
+      connection_ready: context.connectionReady,
+      model_ready: context.modelReady,
+      ambient_motion_enabled: context.ambientMotionEnabled,
+      audio_playing: context.audioPlaying,
+      speech_input_active: context.speechInputActive,
+      conversation_preparing: context.conversationPreparing,
+      conversation_active: context.conversationActive,
+      manual_preview_active: context.manualPreviewActive,
+      model_id: profile?.model_id ?? null,
+      profile_id: profile?.profile_id ?? null,
+      profile_revision: profile?.revision ?? null,
+      catalog_source_hash: model?.motion_material_catalog?.source_hash ?? null,
+    };
+    const serialized = JSON.stringify(state);
+    if (serialized !== lastAmbientContext && adapter.sendAmbientActionState(state)) {
+      lastAmbientContext = serialized;
+    }
   };
   const playbackTimelineMotionRuntime = configurePlaybackTimelineMotionRuntime({
     playbackTimeline,
     motionEngine: modelEngine,
-    getCanonicalAssistantText,
-    getCanonicalSpeechCues,
     onMissingPlaybackTimeline: (turnId, messageId) => {
       console.error("[AG99live] audio timeline started without matching playback timeline.", {
         turnId,
@@ -877,7 +918,12 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   });
   adapter.setPreActionObserver((event) => {
     if (event.action === "ready") {
-      const started = modelEngine.startPreAction(event.motion, event.turnId, event.requestId);
+      const started = modelEngine.startPreAction(
+        event.motion,
+        event.turnId,
+        event.requestId,
+        event.expiresAt,
+      );
       if (started) {
         const revision = ++presencePreparationRevision;
         activePresencePreparation = {
@@ -902,7 +948,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       modelEngine.cancelPreAction(event.turnId, event.requestId);
     }
   });
-  adapter.setMotionPreviewHandler((requestId, motion, semanticMotion, compiledSemanticMotion) => {
+  adapter.setMotionPreviewHandler((requestId, motion) => {
     const context = getAmbientActionContext();
     if (context.conversationPreparing || context.conversationActive
       || context.speechInputActive || context.audioPlaying) {
@@ -910,19 +956,9 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     }
     if (!context.modelReady) return "motion_preview_model_unavailable";
 
-    if (compiledSemanticMotion !== undefined) {
-      const compiled = cloneCompiledSemanticMotion(compiledSemanticMotion);
-      if (!compiled) return "motion_preview_payload_invalid";
-      return modelEngine.previewCompiledSemanticMotion(compiled, requestId)
-        ? ""
-        : modelEngine.state.lastCompileReason || "motion_preview_failed";
-    }
-
     const plan = parseSemanticParameterPlan(motion);
     if (plan.ok) {
-      const compiled = cloneCompiledSemanticMotion(semanticMotion);
-      if (!compiled) return "motion_preview_payload_invalid";
-      if (modelEngine.previewRecordedParameterPlan(plan.value, compiled, requestId)) return "";
+      if (modelEngine.previewRecordedParameterPlan(plan.value, null, requestId)) return "";
     } else {
       const intent = normalizeMotionPayload(motion);
       if (!intent.ok) return intent.reason;
@@ -930,37 +966,22 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     }
     return modelEngine.state.lastCompileReason || "motion_preview_failed";
   });
-  adapter.setIdleMotionObserver((event) => {
-    try {
-      ambientActionDirector.admit({
-        id: event.messageId,
-        source: "model_passive",
-        motion: event.motion,
-        expiresAt: event.expiresAt,
-      });
-    } catch (error) {
-      console.warn("[IdleMotion] optional playback failed.", error);
-    }
-  });
-  adapter.setAmbientRecipeObserver((event) => {
+  adapter.setAmbientActionObserver((event) => {
     if (event.turnId === null) {
-      void ambientActionScheduler.acceptMaterialRecipe(
-        event.recipeId,
-        event.messageId,
-        event.expiresAt,
-      );
+      ambientActionDirector.admit(event.candidate);
       return;
     }
-    modelEngine.acceptMaterialRecipe(
-      event.recipeId,
-      event.turnId,
-      event.messageId,
-    );
+    const session = sessionStore.getSession(event.turnId);
+    const segment = sessionStore.getSegment(event.turnId, event.messageId);
+    if (!session || session.interrupted || isTerminalPhase(session.phase)
+      || !segment || isSegmentLocallySettled(segment)) return;
+    modelEngine.acceptInteractionMaterialAction(event.candidate, event.turnId, event.messageId);
   });
-  watch(() => {
+  const stopAmbientContextWatch = watch(() => {
     const s = adapter.state;
     return [
       s.status,
+      s.desktopSettingsSyncReady,
       s.isPlayingAudio,
       s.micCapturing,
       s.pttModeEnabled,
@@ -973,6 +994,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       selectedModel.value?.model_path ?? "",
       selectedModel.value?.semantic_axis_profile?.profile_id ?? "",
       selectedModel.value?.semantic_axis_profile?.revision ?? 0,
+      selectedModel.value?.motion_material_catalog?.source_hash ?? "",
       sessionStore.getSessions()
         .map((session) => `${session.id}:${session.phase}:${session.interrupted}`)
         .join("|"),
@@ -983,14 +1005,26 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   watch(() => {
     const model = selectedModel.value;
     const profile = model?.semantic_axis_profile;
-    return [model?.model_path, profile?.profile_id, profile?.revision, profile?.source_hash].join(":");
+    return [
+      model?.model_path,
+      profile?.model_id,
+      profile?.profile_id,
+      profile?.revision,
+      profile?.source_hash,
+    ].join(":");
   }, () => {
     ambientActionDirector.releaseAll("model_profile_changed");
-    ambientActionScheduler.nudge();
     modelEngine.cancelMaterialRecipes(undefined, "model_profile_changed");
     modelEngine.cancelPreAction();
     clearPresencePreparation();
+    publishMotionRuntimeContext(
+      selectedModel.value?.semantic_axis_profile ?? null,
+    );
   });
+  const stopMotionRuntimeContextConnectionWatch = watch(() => [
+    adapter.state.status,
+    adapter.state.desktopSettingsSyncReady,
+  ].join(":"), sendLatestMotionRuntimeContext, { flush: "sync" });
   const pushToTalk = usePushToTalkController(adapter);
   let snapshotPublisher: ReturnType<typeof createPetRuntimeSnapshotPublisher> | null = null;
   function saveMotionTuningSample(sample: DesktopMotionTuningSample): void {
@@ -1025,7 +1059,6 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     modelEngine: {
       stop: (reason) => modelEngine.stop(reason),
       state: modelEngine.state,
-      previewCompiledSemanticMotion: modelEngine.previewCompiledSemanticMotion,
       previewRecordedParameterPlan: modelEngine.previewRecordedParameterPlan,
     },
     snapshotPublisher,
@@ -1041,7 +1074,6 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   onMounted(async () => {
     await adapter.initialize();
     await adapter.connect();
-    ambientActionScheduler.start();
     pushToTalk.install();
     try {
       await adapter.waitUntilDesktopSettingsReady();
@@ -1057,14 +1089,15 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     expressionWatch?.stop();
     const cleanupErrors: unknown[] = [];
     const cleanupSteps: Array<readonly [string, () => void]> = [
+      ["Motion runtime context connection watch stop", stopMotionRuntimeContextConnectionWatch],
       ["Thinking sway release", () => {
         adapter.setTurnLifecycleObserver(null);
         modelEngine.releaseThinkingSway();
       }],
-      ["Ambient action scheduler dispose", () => ambientActionScheduler.dispose()],
+      ["Ambient context watch stop", stopAmbientContextWatch],
       ["Ambient action director dispose", () => ambientActionDirector.dispose()],
       ["pre-action observer detach", () => adapter.setPreActionObserver(null)],
-      ["ambient recipe observer detach", () => adapter.setAmbientRecipeObserver(null)],
+      ["ambient action observer detach", () => adapter.setAmbientActionObserver(null)],
       ["presence state store dispose", () => presenceStateStore.dispose()],
       ["MotionLab reconnect watch stop", stopMotionLabReconnectWatch],
       ["MotionLab recorded handler detach", () => {

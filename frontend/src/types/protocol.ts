@@ -8,8 +8,10 @@ export {
   SCHEMA_MODEL_INFO_V4,
   SCHEMA_MOTION_INTENT_V4,
   SCHEMA_MOTION_TUNING_SAMPLE_V2,
-  SCHEMA_OUTPUT_SEGMENT_V6,
+  SCHEMA_OUTPUT_SEGMENT_V7,
   SCHEMA_AUDIO_FEATURES_V1,
+  SCHEMA_SPEECH_ONLY_MOTION_V1,
+  SCHEMA_MOTION_RUNTIME_CONTEXT_V1,
   SCHEMA_PARAMETER_ACTION_LIBRARY_V2,
   SCHEMA_PARAMETER_PLAN_V3,
   SCHEMA_PERFORMANCE_CURVE_HINT_V1,
@@ -23,8 +25,10 @@ import {
   SCHEMA_MODEL_INFO_V4,
   SCHEMA_MOTION_INTENT_V4,
   SCHEMA_MOTION_TUNING_SAMPLE_V2,
-  SCHEMA_OUTPUT_SEGMENT_V6,
+  SCHEMA_OUTPUT_SEGMENT_V7,
   SCHEMA_AUDIO_FEATURES_V1,
+  SCHEMA_SPEECH_ONLY_MOTION_V1,
+  SCHEMA_MOTION_RUNTIME_CONTEXT_V1,
   SCHEMA_PARAMETER_ACTION_LIBRARY_V2,
   SCHEMA_PARAMETER_PLAN_V3,
   SCHEMA_PERFORMANCE_CURVE_HINT_V1,
@@ -43,12 +47,43 @@ export interface ProtocolEnvelope<TPayload = unknown> {
   payload: TPayload;
 }
 
+export interface SpeechOnlyMotionIdentityPayload {
+  schema_version: typeof SCHEMA_SPEECH_ONLY_MOTION_V1;
+  request_id: string;
+  core_turn_id: string;
+  persona_result_id: string;
+  segment_index: number;
+  stream_id: string;
+  model_id: string;
+  profile_id: string;
+  profile_revision: number;
+}
+
+export type SystemSpeechOnlyMotionResultPayload =
+  | SpeechOnlyMotionIdentityPayload & {
+      state: "present";
+      plan: MotionPlanPayload;
+    }
+  | SpeechOnlyMotionIdentityPayload & {
+      state: "failed";
+      reason: string;
+    };
+
 export interface SystemServerInfoPayload {
   ws_url: string;
   http_base_url: string;
   auto_start_mic: boolean;
   product_version: string;
   schema_manifest: ProtocolSchemaManifest;
+}
+
+export interface SystemMotionRuntimeContextPayload {
+  schema_version: typeof SCHEMA_MOTION_RUNTIME_CONTEXT_V1;
+  revision: number;
+  model_id: string;
+  profile_id: string;
+  profile_revision: number;
+  last_plan_axes: Record<string, "negative" | "positive">;
 }
 
 export type ProtocolSchemaManifest = typeof PROTOCOL_SCHEMA_MANIFEST;
@@ -63,14 +98,41 @@ export type OutputSegmentAudioSlot =
   | { state: "absent" }
   | { state: "failed"; reason: string };
 
+export type OutputSegmentMotionResourceIntentPayload = Omit<
+  Extract<SemanticMotionIntent, { motion_resource_id: string }>,
+  | "duration_hint_ms"
+  | "expression_intensity"
+  | "intent_tags"
+  | "performance_curve_hint"
+  | "summary"
+> & {
+  duration_hint_ms?: never;
+  expression_intensity?: {
+    level: 0 | 1 | 2 | 3;
+    peak_score: number;
+    primary_travel_percent: number;
+    secondary_travel_percent: number;
+  };
+  intent_tags: string[];
+  performance_curve_hint?: never;
+  summary?: NonNullable<SemanticMotionIntent["summary"]>;
+};
+
 export type OutputSegmentMotionSlot =
   | { state: "pending" }
   | {
     state: "present";
-    message_type: "engine.motion_intent";
-    mode: string;
+    message_type: "engine.parameter_plan";
+    mode: "expressive" | "idle";
     source: string;
-    payload: Record<string, unknown>;
+    payload: MotionPlanPayload;
+  }
+  | {
+    state: "present";
+    message_type: "engine.motion_intent";
+    mode: "expressive" | "idle";
+    source: string;
+    payload: OutputSegmentMotionResourceIntentPayload;
   }
   | { state: "absent" }
   | { state: "failed"; reason: string };
@@ -97,7 +159,7 @@ export type OutputSegmentSpeechSlot =
   | { state: "absent" };
 
 export interface OutputSegmentPayload {
-  schema_version: typeof SCHEMA_OUTPUT_SEGMENT_V6;
+  schema_version: typeof SCHEMA_OUTPUT_SEGMENT_V7;
   sequence: number;
   text: OutputSegmentTextSlot;
   audio: OutputSegmentAudioSlot;

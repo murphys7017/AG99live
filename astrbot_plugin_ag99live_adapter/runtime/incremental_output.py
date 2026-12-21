@@ -14,6 +14,7 @@ from astrbot.api import logger
 from ..protocol.binary_audio import MAX_OUTPUT_AUDIO_BYTES, build_output_audio_frame
 from ..protocol.constants import SOURCE_ADAPTER
 from ..protocol.parser import build_message_envelope
+from ..protocol.schema_versions import INCREMENTAL_OUTPUT_SCHEMA_VERSION
 from .audio_credit import AudioCredit
 
 Resource = Literal["text", "audio", "motion"]
@@ -77,6 +78,10 @@ class IncrementalOutputSession:
         on_audio_chunk: Callable[[int, str, str, int, bytes], None] | None = None,
         on_audio_stream_ended: Callable[[int, str, str, str, str], None] | None = None,
         on_motion_started: Callable[[int, str], None] | None = None,
+        compile_motion_payload: Callable[
+            [int, str, str, bool, int | None, dict[str, Any]],
+            tuple[dict[str, Any] | None, str],
+        ],
         turn_audio_credit: AudioCredit | None = None,
         segment_offset: int = 0,
     ) -> None:
@@ -93,6 +98,7 @@ class IncrementalOutputSession:
         self._on_audio_chunk = on_audio_chunk
         self._on_audio_stream_ended = on_audio_stream_ended
         self._on_motion_started = on_motion_started
+        self._compile_motion_payload = compile_motion_payload
         self._segments: dict[int, _Segment] = {}
         self._text_units = 0
         self.has_output = False
@@ -107,6 +113,7 @@ class IncrementalOutputSession:
         self._audio_credit = AudioCredit(turn_audio_credit)
         self._segment_offset = segment_offset
         self._pending_motion: dict[int, _PendingMotion] = {}
+        self._speech_only_motion_requests: set[int] = set()
         self._created_at = perf_counter()
         self._observed_resources: set[str] = set()
 
@@ -143,6 +150,54 @@ class IncrementalOutputSession:
     def invalidate(self) -> None:
         self._audio_credit.close()
         self._pending_motion.clear()
+        self._speech_only_motion_requests.clear()
+
+    async def claim_speech_only_motion_context(
+        self,
+        *,
+        segment_index: int,
+        message_id: str,
+        core_turn_id: str,
+        persona_result_id: str,
+        stream_id: str,
+    ) -> tuple[dict[str, Any] | None, str]:
+        """Return one completed, audio-backed segment for speech-only compilation."""
+        async with self._lock:
+            self._require_current()
+            if (
+                core_turn_id != self.core_turn_id
+                or persona_result_id != self.persona_result_id
+            ):
+                return None, "speech_only_motion_result_identity_mismatch"
+            segment = self._segments.get(segment_index)
+            if segment is None or segment.message_id != message_id:
+                return None, "speech_only_segment_missing"
+            motion = segment.streams.get("motion")
+            audio = segment.streams.get("audio")
+            text = segment.streams.get("text")
+            if motion is None or motion.stream_id != stream_id:
+                return None, "speech_only_motion_stream_identity_mismatch"
+            if segment_index in self._speech_only_motion_requests:
+                return None, "speech_only_motion_request_duplicate"
+            if motion.status != "completed" or motion.motion_revision != 0:
+                return None, "speech_only_motion_stream_not_empty_and_completed"
+            if (
+                audio is None
+                or audio.status != "completed"
+                or audio.samples <= 0
+                or text is None
+                or text.status != "completed"
+                or not segment.text.strip()
+            ):
+                return None, "speech_only_segment_not_completed_with_audio"
+            self._speech_only_motion_requests.add(segment_index)
+            return {
+                "assistant_text": segment.text,
+                "target_duration_ms": max(
+                    1,
+                    round(audio.samples * 1000 / 32_000),
+                ),
+            }, ""
 
     def release_audio_credit(self, *, core_turn_id: str, persona_result_id: str,
                              released_bytes: int, released_frames: int) -> None:
@@ -213,7 +268,7 @@ class IncrementalOutputSession:
         self, index: int, segment: _Segment, stream: _Stream
     ) -> dict[str, Any]:
         return {
-            "schema_version": "olv.incremental_output.v1",
+            "schema_version": INCREMENTAL_OUTPUT_SCHEMA_VERSION,
             "core_turn_id": self.core_turn_id,
             "persona_result_id": self.persona_result_id,
             "segment_index": index,
@@ -382,6 +437,35 @@ class IncrementalOutputSession:
     ) -> bool:
         segment = self._segments[segment_index]
         payload = fact.payload
+        if payload is not None:
+            audio = segment.streams.get("audio")
+            target_duration_ms = (
+                round(audio.samples * 1000 / 32_000)
+                if audio is not None and audio.samples > 0
+                else None
+            )
+            try:
+                payload, compile_reason = self._compile_motion_payload(
+                    segment_index,
+                    segment.message_id,
+                    segment.text,
+                    audio is not None,
+                    target_duration_ms,
+                    payload,
+                )
+            except Exception as exc:  # noqa: BLE001 - Motion compilation is optional.
+                payload = None
+                compile_reason = f"motion_compile_exception:{type(exc).__name__}"
+            if payload is None:
+                if not fact.final:
+                    return True
+                await self._end_stream_locked(
+                    "motion",
+                    segment_index,
+                    status="failed",
+                    reason=compile_reason.strip() or "motion_compile_failed",
+                )
+                return True
         if payload is None:
             if not fact.final:
                 return True

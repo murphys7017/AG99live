@@ -5,13 +5,14 @@ import type {
 } from "../../types/protocol.js";
 import type {
   MotionPayloadNormalizer,
-  NormalizedMotionPayload,
+  OutputSegmentMotionExecutionPayload,
 } from "../../types/motion.js";
 import type {
   OutputSegmentCommitResult,
   OutputSegmentMaterial,
 } from "../../turn-playback/session.js";
 import type { InboundAdapterEvent } from "./inboundEvents.js";
+import { resolvePresentSegmentMotionSlot } from "./inboundPayloads.js";
 
 export interface InboundOutputDispatchState {
   statusMessage: string;
@@ -91,23 +92,27 @@ function applyOutputSegment(
     imageCount: payload.images.length,
     speechCueCount: payload.speech.state === "present" ? payload.speech.cues.length : 0,
   });
-  let normalizedMotion: NormalizedMotionPayload | null = null;
+  let normalizedMotion: OutputSegmentMotionExecutionPayload | null = null;
   let rejectionReason: string | null = null;
   if (payload.motion.state === "present") {
-    const normalized = deps.normalizeMotionPayload(payload.motion.payload);
-    if (!normalized.ok) {
-      rejectionReason = `output_segment_motion_invalid:${event.messageId}:${normalized.reason}`;
+    const resolved = resolvePresentSegmentMotionSlot(
+      event.envelope.type,
+      payload.motion,
+      deps.normalizeMotionPayload,
+    );
+    if (!resolved.ok) {
+      rejectionReason = `output_segment_motion_invalid:${event.messageId}:${resolved.error.message}`;
       console.warn("[InboundOutputDispatcher] motion payload normalization failed.", {
         turnId: event.turnId,
         messageId: event.messageId,
-        reason: normalized.reason,
+        reason: resolved.error.message,
       });
     } else {
-      normalizedMotion = normalized.payload;
+      normalizedMotion = resolved.payload.payload;
       console.info("[InboundOutputDispatcher] motion payload normalized.", {
         turnId: event.turnId,
         messageId: event.messageId,
-        kind: normalized.payload.kind,
+        kind: normalizedMotion.kind,
       });
     }
   }
@@ -137,7 +142,7 @@ function applyOutputSegment(
         motion: payload.motion.state === "present"
           ? {
               state: "present",
-              payload: normalizedMotion as NormalizedMotionPayload,
+              payload: normalizedMotion as OutputSegmentMotionExecutionPayload,
               source: payload.motion.source,
             }
           : payload.motion,

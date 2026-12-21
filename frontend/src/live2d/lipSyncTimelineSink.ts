@@ -38,7 +38,7 @@ export function createLive2DLipSyncTimelineSink(
     attachAudio(options) {
       stop();
       const serial = attachmentSerial;
-      const sourceId = `speech-audio:${serial}`;
+      const sourceId = `speech-audio:${options.turnId ?? "preview"}:${options.messageId}:${serial}`;
       let started = false;
       let terminalUnavailable = false;
       const isActiveAttachment = () =>
@@ -100,6 +100,11 @@ function startLiveLipSync(
   const beginAudioSignalSource = runtime.beginExternalAudioSignalSource.bind(runtime);
   const endAudioSignalSource = runtime.endExternalAudioSignalSource.bind(runtime);
   let sourceRuntime: LiveLipSyncRuntime | null = null;
+  let sampleCount = 0;
+  let missingFrameCount = 0;
+  let voicedFrameCount = 0;
+  let minLipSyncIntensity = Number.POSITIVE_INFINITY;
+  let maxLipSyncIntensity = Number.NEGATIVE_INFINITY;
   let hasLipSyncParameters = false;
   try {
     hasLipSyncParameters = runtime.hasConfiguredLipSyncParameters();
@@ -112,7 +117,15 @@ function startLiveLipSync(
       getSignalFrame: () => {
         if (!isCurrentAudio()) return null;
         const frame = getAudioFeatureFrame();
-        return frame ? toSignalFrame(frame) : null;
+        if (!frame) {
+          missingFrameCount += 1;
+          return null;
+        }
+        sampleCount += 1;
+        if (frame.voiced) voicedFrameCount += 1;
+        minLipSyncIntensity = Math.min(minLipSyncIntensity, frame.lip_sync_intensity);
+        maxLipSyncIntensity = Math.max(maxLipSyncIntensity, frame.lip_sync_intensity);
+        return toSignalFrame(frame);
       },
       lipSyncEnabled: hasLipSyncParameters,
       getRemainingMs,
@@ -135,6 +148,14 @@ function startLiveLipSync(
       return;
     }
     sourceEnded = true;
+    console.info("[Live2D] audio feature samples summarized.", {
+      sourceId,
+      sampleCount,
+      missingFrameCount,
+      voicedFrameCount,
+      lipSyncMin: Number.isFinite(minLipSyncIntensity) ? minLipSyncIntensity : null,
+      lipSyncMax: Number.isFinite(maxLipSyncIntensity) ? maxLipSyncIntensity : null,
+    });
     try {
       endAudioSignalSource(sourceId);
     } catch (error) {

@@ -12,7 +12,7 @@ import type {
 import {
   mapSemanticBindingDynamics,
   mapSemanticBindingValue,
-} from "../compiler/semanticParameterBinding.js";
+} from "./profileParameterBinding.js";
 
 export function buildThinkingSwayInput(model: ModelSummary): InteractionSwayInput | null {
   const profile = model.semantic_axis_profile;

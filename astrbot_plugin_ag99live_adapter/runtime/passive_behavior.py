@@ -5,18 +5,21 @@ import json
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
-from uuid import uuid4
 
 from astrbot.api import logger
 
+from ..features.ambient_motion import AmbientMotionScheduler
+from ..features.events import FeatureEvent
 from ..prompts.passive_behavior import (
     PASSIVE_BEHAVIOR_RECIPE_IDS,
     PASSIVE_BEHAVIOR_RESPONSE_SCHEMA,
     PASSIVE_BEHAVIOR_SYSTEM_PROMPT,
     build_passive_behavior_prompt,
 )
-from ..protocol.constants import TYPE_OUTPUT_AMBIENT_RECIPE
-from ..protocol.parser import build_message_envelope
+from ..protocol.ambient_action import (
+    AMBIENT_ACTION_DISCONNECTED_EVENT,
+    AMBIENT_ACTION_STATE_EVENT,
+)
 from ..features.contracts import (
     FeatureCommandDescriptor,
     FeatureCommandError,
@@ -51,14 +54,8 @@ PASSIVE_BEHAVIOR_FEATURE = FeatureDescriptor(
 )
 
 
-async def _discard_passive_output(_message: dict[str, Any]) -> bool:
-    """Keep direct unit/test construction side-effect free without a sender."""
-
-    return False
-
-
 class PassiveBehaviorRuntime:
-    """Select OLV ambient action recipes independently of chat Turns."""
+    """Own turnless local actions and optional Provider recipe selection."""
 
     def __init__(
         self,
@@ -67,14 +64,15 @@ class PassiveBehaviorRuntime:
         session_state: Any,
         turn_coordinator: Any,
         is_desktop_connected: Callable[[], bool],
-        send_json: Callable[[dict[str, Any]], Awaitable[bool]] | None = None,
+        scheduler: AmbientMotionScheduler,
     ) -> None:
         self.runtime_state = runtime_state
         self.session_state = session_state
         self.turn_coordinator = turn_coordinator
         self.is_desktop_connected = is_desktop_connected
-        self._send_json = send_json or _discard_passive_output
+        self._scheduler = scheduler
         self._task: asyncio.Task[None] | None = None
+        self._scheduler_task: asyncio.Task[None] | None = None
         self._active_stream_task: asyncio.Task[None] | None = None
         self._stopping = False
         self._last_request_at = 0.0
@@ -96,6 +94,12 @@ class PassiveBehaviorRuntime:
         if self._task is not None and not self._task.done():
             return
         self._stopping = False
+        context.subscribe_event(AMBIENT_ACTION_STATE_EVENT, self._on_action_state)
+        context.subscribe_event(AMBIENT_ACTION_DISCONNECTED_EVENT, self._on_disconnect)
+        self._scheduler_task = context.spawn(
+            self._scheduler.run(),
+            name="ag99live-ambient-local-actions",
+        )
         self._task = context.spawn(
             self._run(),
             name="ag99live-neurobrain-passive-actions",
@@ -103,12 +107,19 @@ class PassiveBehaviorRuntime:
 
     async def stop(self) -> None:
         self._stopping = True
-        task = self._task
+        self._scheduler.reset()
+        tasks = [task for task in (self._task, self._scheduler_task) if task is not None]
         self._task = None
-        if task is None or task.done():
-            return
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        self._scheduler_task = None
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _on_action_state(self, event: FeatureEvent) -> None:
+        self._scheduler.update(event.payload)
+
+    def _on_disconnect(self, _event: FeatureEvent) -> None:
+        self._scheduler.reset()
 
     def status(self) -> FeatureStatus:
         enabled = bool(
@@ -127,6 +138,13 @@ class PassiveBehaviorRuntime:
                 enabled=True,
                 available=False,
                 message="等待桌面端连接",
+            )
+        if not self._scheduler.ready():
+            return FeatureStatus(
+                phase="busy",
+                enabled=True,
+                available=False,
+                message="等待桌面空闲并加载支持环境动作的模型",
             )
         if getattr(self.session_state, "current_turn_id", None) is not None or bool(
             getattr(self.turn_coordinator, "has_active_speech_input", False)
@@ -246,6 +264,7 @@ class PassiveBehaviorRuntime:
             return _DISABLED_CHECK_INTERVAL_SECONDS
         if (
             not self._connected()
+            or not self._scheduler.ready()
             or bool(getattr(self.turn_coordinator, "has_active_speech_input", False))
             or getattr(self.session_state, "current_turn_id", None) is not None
             or self._request_lock.locked()
@@ -295,7 +314,7 @@ class PassiveBehaviorRuntime:
         now = time.monotonic()
         if not bool(getattr(self.runtime_state, "passive_behavior_enabled", False)):
             return False
-        if not self._connected():
+        if not self._connected() or not self._scheduler.ready():
             return False
         if bool(getattr(self.turn_coordinator, "has_active_speech_input", False)):
             return False
@@ -405,7 +424,7 @@ class PassiveBehaviorRuntime:
                 return False
             if not bool(getattr(self.runtime_state, "passive_behavior_enabled", False)):
                 return False
-            if not self._connected():
+            if not self._connected() or not self._scheduler.ready():
                 return False
             if bool(getattr(self.turn_coordinator, "has_active_speech_input", False)):
                 return False
@@ -457,26 +476,15 @@ class PassiveBehaviorRuntime:
                 return False
 
             decision_accepted = True
-            message_id = f"ambient_recipe:{uuid4().hex}"
-            sent = await self._send_json(build_message_envelope(
-                TYPE_OUTPUT_AMBIENT_RECIPE,
-                source="adapter",
-                turn_id=None,
-                message_id=message_id,
-                payload={
-                    "recipe_id": recipe_id,
-                    "expires_at_epoch_ms": int((time.time() + max(
-                        0.0, result_ttl_seconds - (time.monotonic() - request_started_at)
-                    )) * 1000),
-                },
-            ))
+            self._last_decision_at = time.monotonic()
+            sent = await self._scheduler.emit_recipe(
+                recipe_id,
+                expires_at=request_started_at + result_ttl_seconds,
+            )
             if not sent:
                 return False
-            self._last_decision_at = time.monotonic()
             logger.info(
-                "WIRING passive_behavior.recipe_selected message_id=%s "
-                "recipe_id=%s latency_ms=%s",
-                message_id,
+                "WIRING passive_behavior.ambient_action_sent recipe_id=%s latency_ms=%s",
                 recipe_id,
                 int((time.monotonic() - started) * 1000),
             )

@@ -1,6 +1,10 @@
 import { createTurnPlaybackSegment, isTerminalPhase } from "./session.js";
 import type { TurnPlaybackSession, TurnPlaybackSegment } from "./session.js";
-import type { MotionPayloadNormalizer } from "../types/motion.js";
+import type {
+  MotionPayloadNormalizer,
+  OutputSegmentMotionExecutionPayload,
+} from "../types/motion.js";
+import { SCHEMA_PARAMETER_PLAN_V3 } from "../types/protocolSchema.generated.js";
 
 export type IncrementalResource = "text" | "audio" | "motion";
 export type IncrementalStatus = "completed" | "failed" | "cancelled";
@@ -48,6 +52,7 @@ export function cancelIncrementalProduction(session: TurnPlaybackSession, reason
       segment.text.reason = reason;
     }
     if (!segment.motion.absent && !segment.motion.completed && !segment.motion.failed) {
+      segment.motion.pending = false;
       segment.motion.failed = true;
       segment.motion.reason = reason;
     }
@@ -192,6 +197,7 @@ export function createIncrementalSegmentWriter(options: {
     state.motionAnchor = anchor;
     stream.nextSeq += 1;
     if (segment.motion.completed || segment.motion.failed || segment.motion.absent) return;
+    segment.motion.pending = false;
     if (segment.motion.released) {
       // The running plan watches cumulative revisions under its original run identity.
       segment.motion.payload = normalized.payload;
@@ -256,13 +262,28 @@ export function createIncrementalSegmentWriter(options: {
     } else if (resource === "motion") {
       if (segment.motion.completed || segment.motion.failed || segment.motion.absent) return;
       if (segment.motion.payload !== null && status === "completed") {
+        segment.motion.pending = false;
         segment.motion.absent = false;
         segment.motion.failed = false;
         segment.motion.reason = "";
+      } else if (
+        status === "completed"
+        && segment.incremental!.motionRevision === 0
+      ) {
+        segment.motion.payload = null;
+        segment.motion.source = null;
+        segment.motion.receivedAtMs = null;
+        segment.motion.lateByMs = null;
+        segment.motion.pending = true;
+        segment.motion.absent = false;
+        segment.motion.failed = false;
+        segment.motion.released = false;
+        segment.motion.reason = "speech_only_motion_pending";
       } else {
         segment.motion.payload = null;
         segment.motion.source = null;
         segment.motion.receivedAtMs = null;
+        segment.motion.pending = false;
         segment.motion.absent = status === "completed";
         segment.motion.failed = status !== "completed";
         segment.motion.released = status !== "completed";
@@ -270,5 +291,96 @@ export function createIncrementalSegmentWriter(options: {
       }
     }
   }
-  return { startIncrementalStream, appendIncrementalText, updateIncrementalMotion, acceptIncrementalAudio, endIncrementalStream };
+
+  function resolveSpeechOnlyMotion(
+    id: IncrementalIdentity,
+    payload: OutputSegmentMotionExecutionPayload,
+    profile: {
+      modelId: string;
+      profileId: string;
+      profileRevision: number;
+    },
+  ): boolean {
+    const session = options.requireSession(id.turnId);
+    const segment = session.segments.get(id.messageId);
+    const state = segment?.incremental;
+    if (
+      !session.backend.turnStarted
+      || session.backend.turnFinished
+      || session.interrupted
+      || isTerminalPhase(session.phase)
+      || !segment
+      || !state
+      || state.coreTurnId !== id.coreTurnId
+      || state.personaResultId !== id.personaResultId
+      || state.segmentIndex !== id.segmentIndex
+      || state.motionRevision !== 0
+      || state.streams.motion?.id !== id.streamId
+      || state.streams.motion.status !== "completed"
+      || !segment.motion.pending
+      || segment.motion.payload !== null
+      || payload.kind !== "parameter_plan"
+    ) {
+      return false;
+    }
+    const plan = payload.plan;
+    if (
+      plan.schema_version !== SCHEMA_PARAMETER_PLAN_V3
+      || plan.model_id !== profile.modelId
+      || plan.profile_id !== profile.profileId
+      || plan.profile_revision !== profile.profileRevision
+    ) {
+      return false;
+    }
+    segment.motion.pending = false;
+    segment.motion.payload = payload;
+    segment.motion.source = "speech_only";
+    segment.motion.receivedAtMs = performance.now();
+    segment.motion.lateByMs = segment.audio.terminal === "completed"
+      && segment.audio.terminalAtMs !== null
+      ? Math.max(0, segment.motion.receivedAtMs - segment.audio.terminalAtMs)
+      : null;
+    segment.motion.absent = false;
+    segment.motion.failed = false;
+    segment.motion.released = false;
+    segment.motion.reason = "";
+    return true;
+  }
+
+  function settleSpeechOnlyMotionUnavailable(
+    id: IncrementalIdentity,
+    reason: string,
+  ): boolean {
+    const session = options.requireSession(id.turnId);
+    const segment = session.segments.get(id.messageId);
+    const state = segment?.incremental;
+    if (
+      !segment
+      || !state
+      || state.coreTurnId !== id.coreTurnId
+      || state.personaResultId !== id.personaResultId
+      || state.segmentIndex !== id.segmentIndex
+      || state.motionRevision !== 0
+      || state.streams.motion?.id !== id.streamId
+      || state.streams.motion.status !== "completed"
+      || !segment.motion.pending
+    ) {
+      return false;
+    }
+    segment.motion.pending = false;
+    segment.motion.absent = true;
+    segment.motion.failed = false;
+    segment.motion.reason = reason.slice(0, 256) || "speech_only_motion_unavailable";
+    return true;
+  }
+
+  return {
+    startIncrementalStream,
+    appendIncrementalText,
+    updateIncrementalMotion,
+    acceptIncrementalAudio,
+    endIncrementalStream,
+    resolveSpeechOnlyMotion,
+    settleSpeechOnlyMotionUnavailable,
+  };
 }

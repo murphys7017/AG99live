@@ -91,6 +91,8 @@ export function createPlaybackTimelineAudioLipSyncSink(options: {
         audioUrl: event.audioUrl,
       });
       lipSyncRuntime.attachAudio({
+        turnId: options.turnId,
+        messageId: options.messageId,
         audioUrl: event.audioUrl,
         getRemainingMs: () => {
           const duration = event.clock.getDurationMs();

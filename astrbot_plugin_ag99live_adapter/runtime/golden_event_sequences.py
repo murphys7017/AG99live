@@ -23,7 +23,7 @@ class GoldenEvent(str, Enum):
     AUDIO_FAILED = "audio_failed"
     MOTION_READY = "motion_ready"
     MOTION_FAILED = "motion_failed"
-    OUTPUT_SEGMENT = "output.segment.v6"
+    OUTPUT_SEGMENT = "output.segment.v7"
     SYNTH_FINISHED = "control.synth_finished"
     PLAYBACK_FINISHED = "control.playback_finished"
     INTERRUPT = "control.interrupt"

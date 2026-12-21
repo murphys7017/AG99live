@@ -795,6 +795,7 @@ function appendPerformanceCompositionDiagnostics(
 ): void {
   if (
     "semanticMotion" in record
+    && record.semanticMotion
     && record.semanticMotion.kind === "sequence"
   ) {
     const stepCompositions = record.semanticMotion.steps
@@ -841,6 +842,7 @@ function appendAxisSamplingDiagnostics(
   const trace = record.diagnostics?.transformTrace;
   if (
     "semanticMotion" in record
+    && record.semanticMotion
     && record.semanticMotion.kind === "sequence"
   ) {
     trace?.sequenceSteps?.forEach((step, index) => {

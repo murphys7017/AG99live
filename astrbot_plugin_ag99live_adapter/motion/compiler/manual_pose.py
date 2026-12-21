@@ -52,6 +52,7 @@ def compile_manual_pose_intent(
     *,
     profile: Mapping[str, Any],
     intensity_scale: float,
+    expression_intensity: Mapping[str, Any] | None = None,
 ) -> MotionCompileResult:
     """Compile a strict root-level axis_values pose used by Web tuning preview."""
 
@@ -90,6 +91,40 @@ def compile_manual_pose_intent(
         resolved = value
         if payload["mode"] == "expressive":
             resolved = axis["neutral"] + (value - axis["neutral"]) * intensity_scale
+        if (
+            expression_intensity is not None
+            and _valid_expression_intensity(expression_intensity)
+            and expression_intensity["level"] > 0
+            and payload["mode"] == "expressive"
+            and _structural_group(axis["semantic_group"]) == "face"
+            and axis["control_role"] in {"primary", "hint"}
+            and abs(value - axis["neutral"]) > 0.0001
+        ):
+            direction = 1 if value > axis["neutral"] else -1
+            endpoint = _clamp(
+                axis["strong_range"][1 if direction > 0 else 0],
+                axis["value_range"][0],
+                axis["value_range"][1],
+            )
+            available_travel = abs(endpoint - axis["neutral"])
+            travel_percent = expression_intensity[
+                "primary_travel_percent"
+                if axis["control_role"] == "primary"
+                else "secondary_travel_percent"
+            ]
+            minimum_travel = available_travel * travel_percent / 100
+            if minimum_travel > 0 and (endpoint - axis["neutral"]) * direction > 0:
+                minimum_value = axis["neutral"] + direction * minimum_travel
+                resolved = (
+                    max(resolved, minimum_value)
+                    if direction > 0
+                    else min(resolved, minimum_value)
+                )
+                resolved = _clamp(
+                    resolved,
+                    axis["value_range"][0],
+                    axis["value_range"][1],
+                )
         controlled_values[axis_id] = resolved
 
     resolved_before_relations = dict(controlled_values)
@@ -238,6 +273,107 @@ def compile_manual_pose_intent(
         },
         semantic_motion=compiled_motion,
     )
+
+
+def compile_neutral_speech_pose_parameters(
+    profile: Mapping[str, Any],
+    axis_ids: set[str],
+    existing_parameter_ids: set[str],
+) -> tuple[list[dict[str, Any]] | None, str]:
+    """Bind neutral parameters for internally selected speech gesture axes."""
+    axes, reason = _normalize_profile_axes(profile)
+    if axes is None:
+        return None, reason
+
+    parameters: list[dict[str, Any]] = []
+    seen_parameter_ids = set(existing_parameter_ids)
+    for axis_id in sorted(axis_ids):
+        axis = axes.get(axis_id)
+        if axis is None:
+            return None, f"speech_gesture_semantic_binding_mismatch:{axis_id}"
+        if not axis["parameter_bindings"]:
+            return None, f"axis_parameter_binding_missing:{axis_id}"
+        for binding in axis["parameter_bindings"]:
+            parameter_id = binding["parameter_id"]
+            if parameter_id in seen_parameter_ids:
+                continue
+            mapped, reason = _map_binding_value(axis, binding, axis["neutral"])
+            if mapped is None:
+                return None, reason
+            seen_parameter_ids.add(parameter_id)
+            parameters.append(
+                {
+                    "axis_id": axis_id,
+                    "parameter_id": parameter_id,
+                    "activation_at_ms": 0,
+                    "target_value": mapped["target_value"],
+                    "neutral_target_value": mapped["neutral_target_value"],
+                    "weight": binding["default_weight"],
+                    "input_value": axis["neutral"],
+                    "source": "speech_pose",
+                    "dynamics": _map_binding_dynamics(axis, binding),
+                }
+            )
+    return parameters, ""
+
+
+def apply_governed_semantic_axes(
+    plan: Mapping[str, Any],
+    governed_axes: list[Mapping[str, Any]],
+    profile: Mapping[str, Any],
+) -> tuple[dict[str, Any] | None, str]:
+    """Rebind a plan after the performance governor limits semantic axes."""
+    axes, reason = _normalize_profile_axes(profile)
+    if axes is None:
+        return None, reason
+    values: dict[str, float] = {}
+    for axis in governed_axes:
+        axis_id = axis.get("axis_id")
+        value = axis.get("value")
+        if (
+            not isinstance(axis_id, str)
+            or axis_id not in axes
+            or not _finite_number(value)
+        ):
+            return None, "performance_governor_axis_binding_invalid"
+        values[axis_id] = float(value)
+
+    rebound: list[dict[str, Any]] = []
+    for parameter in plan.get("parameters", []):
+        if not isinstance(parameter, Mapping):
+            return None, "performance_governor_parameter_invalid"
+        if parameter.get("source") == "speech_pose":
+            rebound.append(dict(parameter))
+            continue
+        axis_id = parameter.get("axis_id")
+        if not isinstance(axis_id, str) or axis_id not in values:
+            continue
+        axis = axes[axis_id]
+        binding = next(
+            (
+                item
+                for item in axis["parameter_bindings"]
+                if item["parameter_id"] == parameter.get("parameter_id")
+            ),
+            None,
+        )
+        if binding is None:
+            return None, (
+                "performance_governor_parameter_binding_missing:"
+                f"{parameter.get('parameter_id')}"
+            )
+        mapped, reason = _map_binding_value(axis, binding, values[axis_id])
+        if mapped is None:
+            return None, reason
+        rebound.append(
+            {
+                **dict(parameter),
+                "input_value": values[axis_id],
+                "target_value": mapped["target_value"],
+                "neutral_target_value": mapped["neutral_target_value"],
+            }
+        )
+    return {**dict(plan), "parameters": rebound}, ""
 
 
 def _validate_intent(
@@ -659,6 +795,39 @@ def _text(value: Any) -> str:
 
 def _clamp(value: float, minimum: float, maximum: float) -> float:
     return max(minimum, min(maximum, value))
+
+
+def _valid_expression_intensity(value: Mapping[str, Any]) -> bool:
+    level = value.get("level")
+    peak_score = value.get("peak_score")
+    primary = value.get("primary_travel_percent")
+    secondary = value.get("secondary_travel_percent")
+    if (
+        type(level) is not int
+        or not 0 <= level <= 3
+        or type(peak_score) is not int
+        or not 0 <= peak_score <= 10
+        or type(primary) is not int
+        or not 0 <= primary <= 100
+        or type(secondary) is not int
+        or not 0 <= secondary <= 100
+    ):
+        return False
+    return (
+        (level == 0 and primary == 0 and secondary == 0)
+        or (level > 0 and primary > 0 and secondary > 0)
+    )
+
+
+def _structural_group(value: str) -> str:
+    normalized = value.strip().lower()
+    if normalized in {"eye", "mouth", "brow", "face"}:
+        return "face"
+    if normalized in {"body", "torso", "shoulder"}:
+        return "body"
+    if normalized in {"gaze", "head"}:
+        return normalized
+    return ""
 
 
 def _failure(reason: str, stage: str) -> MotionCompileResult:

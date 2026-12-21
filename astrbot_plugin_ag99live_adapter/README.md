@@ -7,11 +7,11 @@ AG99 插件 `astrbot_plugin_ag99live_adapter` 将 AG99 的对话、TTS 和动作
 ## 职责
 
 - 接收文本、流式麦克风、图片和平台事件输入，并提交到 AG99 的正常对话流程。
-- 收集一条逻辑消息的文本、TTS、动作和媒体，提交原子 `output.segment` 消息，其 Payload Schema 为 `output.segment.v6`。
+- 收集一条逻辑消息的文本、TTS、动作和媒体，提交原子 `output.segment` 消息，其 Payload Schema 为 `output.segment.v7`。
 - 校验 `ag99live.motion`，提供模型扫描、profile、动作资源和媒体的本机服务。
 - 管理 Turn、段、取消、Motion Lab 记录、可选 performance curve 与连接清理。
 
-它不将语义动作转换为 Live2D 参数，也不创建前端播放时钟或默认动作。
+MotionPlanService 在 Adapter 中把语义动作编译为带 Profile 身份的参数计划；桌面复核并执行计划。Adapter 不创建桌面播放时钟、不判断动作已播放，也不代替桌面做运行时准入和释放。
 
 ## 运行接口
 
@@ -46,9 +46,9 @@ AG99 Persona
   -> ag99live.motion
   -> Adapter 严格校验
   -> engine.motion_intent.v4
-  -> output.segment（schema: output.segment.v6）
-  -> 前端 ModelEngine
-  -> engine.parameter_plan.v3 或受控资源执行
+  -> Adapter MotionPlanService 编译 engine.parameter_plan.v3
+  -> output.segment（schema: output.segment.v7）
+  -> 前端校验身份、绑定播放时钟并执行计划或受控资源
 ```
 
 动作生成依赖 AG99 Persona 扩展或兼容的 Persona 生命周期能力；官方 Core 不支持这些扩展时，Adapter 仍可转发对话和 TTS，但不生成动作。
@@ -67,7 +67,7 @@ Persona Effect 使用 `motion_steps` 编排带 `axis_values` 和 `duration_weigh
 
 `independent_motion.enabled` 默认关闭。关闭时由 Persona Effect 为 Persona 回复段生成动作。开启后停用 Persona Effect，改由单独选择的聊天 Provider 为每个非空 `segments[].speech` 分别生成动作，并绑定到同索引的 TTS/输出段。独立动作没有整回复生成模式；旧配置中的 `per_speech_segment` 会在启动时清除，不再决定动作粒度。
 
-输入预动作由 `pre_action.enabled` 控制，在有效转写到达后并行调用一个轻量 Provider，不等待主对话。`pre_action.provider_id` 默认使用 `ollama/qwen3:1.7b`，可以在 AG99live 控制台中替换为其他聊天 Provider；留空时回退到 `independent_motion.provider_id`。该 Provider 需要支持 `text_chat_stream()`，输出仍经过现有动作契约校验，失败只会跳过预动作，不影响主回复、TTS 或正式动作。
+输入预动作由 `pre_action.enabled` 控制，在有效转写到达后并行调用一个轻量 Provider，不等待主对话。`pre_action.provider_id` 默认使用 `ollama/qwen3:1.7b`，可以在 AG99live 控制台中替换为其他聊天 Provider；留空时回退到 `independent_motion.provider_id`。该 Provider 需要支持 `text_chat_stream()`；Adapter 校验输出并用 MotionPlanService 编译为 `engine.parameter_plan.v3`，桌面只做计划校验和执行。失败只会跳过预动作，不影响主回复、TTS 或正式动作。
 
 动作 Provider 的通用流式响应最多收集 16,000 个字符。超限会关闭 Provider 流并跳过该段动作，保留核心文本和 TTS；Motion Lab 会记录 `provider_output_too_large` 或 `output_too_large` 失败原因。
 
@@ -79,7 +79,7 @@ Persona Effect 使用 `motion_steps` 编排带 `axis_values` 和 `duration_weigh
 
 `speech_ms_per_han_char` 在 Web 控制台「独立 Live2D 动作生成」中设置，默认 213 毫秒/汉字，可填 1 到 2000 的整数。每段台词的汉字数乘以此值，作为 `segment.estimated_speech_ms` 发给使用毫秒数组的通用动作模型。标点、数字和英文字母不计入；没有汉字的段省略该字段。估值可以超过 15 秒，动作仍可提前收势。保存后从下一次动作请求起生效，MiniMax 继续按自己的语速设置合成。
 
-`history_turns` 控制附带的最近纯文本对话轮数（默认 6，范围 0–20）。动作 Provider 不接收图片、截图上下文说明、工具消息或 memory slot；主回复模型的图片输入不受影响。每段动作输入包含当前用户文本以及该段的 `speech`、`actions`、`tendency`；历史仅通过上述有界的纯文本对话轮次提供，不额外检索或注入记忆。提示词会为每个可用轴说明 `id`、控制部位、语义分组、控制角色、取值范围、neutral 中性值、增减方向和使用备注。模型按这些具体轴值输出动作，不把轴值改写成离散等级；省略轴表示本段不控制它，同一步可以同时改变多个轴。明确情绪且存在两个及以上互补的可用面部轴时优先组合至少两个，头部、肩部和身体轴补充姿态、重心或舞台强调。情绪强度按最高 tendency 分值派生为 0 中性、1–5 一级、6–7 二级、8–10 三级，主要/配合表情轴的行程分别为 35%/25%、65%/45%、90%/65%，行程从各轴的 neutral 计算到对应语义端点。左右轻摆仅作可选补充，不作强制要求。等级会作为适配器附加的编译元数据进入桌面端；编译器对最终进入参数计划的模型所选面部主轴和配合轴落实对应最低行程，并由现有轨迹与参数混合器完成连续过渡。模型生成的动作 JSON 不增加等级字段。内置示例包括六次可见变化的完整讲述、简短确认、带方向的追问和从惊讶到高兴的变化。示例数量服从 few-shot 配置，匹配的已启用毫秒样本优先。最近 3 段的结束姿态用于动作衔接。`max_concurrency` 默认 4、最大 8；`segment_timeout_seconds` 默认 5 秒、最大 60 秒，0 表示不限制非流式单段请求。完整 Core 汇合仍受 30 秒上限约束。详细 WIRING 过程日志使用 DEBUG，分段生成摘要和最终投递保留 INFO，异常保留 WARN/ERROR。模型默认 Profile 与 Prompt 修改规范见[AI 动作生成与 Profile 编写指南](../.ai/action-generation-guide.md)。
+`history_turns` 控制附带的最近纯文本对话轮数（默认 6，范围 0–20）。动作 Provider 不接收图片、截图上下文说明、工具消息或 memory slot；主回复模型的图片输入不受影响。每段动作输入包含当前用户文本以及该段的 `speech`、`actions`、`tendency`；历史仅通过上述有界的纯文本对话轮次提供，不额外检索或注入记忆。提示词会为每个可用轴说明 `id`、控制部位、语义分组、控制角色、取值范围、neutral 中性值、增减方向和使用备注。模型按这些具体轴值输出动作，不把轴值改写成离散等级；省略轴表示本段不控制它，同一步可以同时改变多个轴。明确情绪且存在两个及以上互补的可用面部轴时优先组合至少两个，头部、肩部和身体轴补充姿态、重心或舞台强调。情绪强度按最高 tendency 分值派生为 0 中性、1–5 一级、6–7 二级、8–10 三级，主要/配合表情轴的行程分别为 35%/25%、65%/45%、90%/65%，行程从各轴的 neutral 计算到对应语义端点。左右轻摆仅作可选补充，不作强制要求。等级会作为 Adapter 编译元数据用于落实模型所选面部主轴和配合轴的最低行程，再由现有参数轨迹与混合器完成连续过渡。模型生成的动作 JSON 不增加等级字段。内置示例包括六次可见变化的完整讲述、简短确认、带方向的追问和从惊讶到高兴的变化。示例数量服从 few-shot 配置，匹配的已启用毫秒样本优先。最近 3 段的结束姿态用于动作衔接。`max_concurrency` 默认 4、最大 8；`segment_timeout_seconds` 默认 5 秒、最大 60 秒，0 表示不限制非流式单段请求。完整 Core 汇合仍受 30 秒上限约束。详细 WIRING 过程日志使用 DEBUG，分段生成摘要和最终投递保留 INFO，异常保留 WARN/ERROR。模型默认 Profile 与 Prompt 修改规范见[AI 动作生成与 Profile 编写指南](../.ai/action-generation-guide.md)。
 
 ### 情绪表情强度配置
 
@@ -89,7 +89,7 @@ Persona Effect 使用 `motion_steps` 编排带 `axis_values` 和 `duration_weigh
 
 当同一 AstrBot 进程加载并启用 `astrbot_plugin_neurobrain` 时，独立动作路径直接通过无参数 `get_state()` 读取当前完整快照。读取不等待本轮情绪输入处理完成，不触发推理；模型在独立线程中持续演化。动作 prompt 中仅包含经过范围校验的当前 `emotion` 和 `behavior`。最近一次输入刺激 `last_tendency` 与内部步数 `step` 只保留在 NeuroBrain 快照和诊断侧，不作为动作模型的决策输入。模型未就绪时省略状态。AG99live 不直接连接 NeuroBrain WebSocket，也不提交刺激。
 
-NeuroBrain 状态只是动作选择的辅助信号，不是动作命令；动作结果仍必须通过现有校验、`engine.motion_intent.v4` 和 `output.segment.v6` 发送链路。该接入不增加协议字段、不改变段身份、不改变播放时钟。
+NeuroBrain 状态只是动作选择的辅助信号，不是动作命令；动作结果先通过现有校验和 `engine.motion_intent.v4` 进入 Adapter MotionPlanService，再以 `engine.parameter_plan.v3` 写入 `output.segment.v7`。该接入不改变段身份和播放时钟。
 
 ### OLV 后台被动动作实验链路
 
@@ -99,9 +99,9 @@ NeuroBrain 状态只是动作选择的辅助信号，不是动作命令；动作
 
 这些消息以普通文本用户消息进入对应 Adapter 会话的输入和历史链路，不需要配置 Personal Runtime Observation targets 或 Policy。来源说明只是消息正文的一部分，不增加 `source=system` 元数据；回复仍由现有 Persona、TTS 和桌宠播放链路处理。
 
-后台 Provider 使用 AstrBot 的 `text_chat_stream()`。每次只输出 `none` 或白名单中的动作配方 ID。有效配方通过 `output.ambient_recipe` 发送，`turn_id=null`，payload 仅包含 `recipe_id` 和过期时间 `expires_at_epoch_ms`，不创建、占用或结束任何对话 Turn，也不发合成完成信号。
+后台 Provider 使用 AstrBot 的 `text_chat_stream()`。每次只输出 `none` 或白名单中的动作配方 ID。Adapter 校验结果后由 `AmbientMotionScheduler` 在本地组合并编译为 `engine.parameter_plan.v3`，再通过 `output.ambient_action` 发送，`turn_id=null`，不创建、占用或结束任何对话 Turn，也不发合成完成信号。
 
-桌面端校验配方并按段身份去重，再由 TypeScript 素材组合器读取本地动作曲线、生成动作意图并编译参数计划。无 `turn_id` 的环境配方检查过期时间并通过 `AmbientActionDirector` 准入；带 `turn_id` 的回复段配方按 `turn_id` 和 `message_id` 关联到输出段，由段播放生命周期决定启动和释放，不受等待播放队列时的环境配方过期时间影响。两条路径都由参数混合器执行，Provider 不生成 `motion_steps` 或 Live2D 参数。过期、断线、前台忙碌或组合失败时不进入正式对话动作播放队列。
+桌面只校验参数计划与模型/Profile 身份，并按原段身份执行。无 `turn_id` 的环境候选经过 `AmbientActionDirector` 实时准入和渐出释放；带 `turn_id` 的回复段素材动作与 `output.segment` 关联，由原段播放生命周期启动和释放。素材读取、曲线采样、组合与编译都在 Adapter 完成，Provider 不生成 Live2D 参数。过期、断线、前台忙碌或组合失败时不会进入桌面播放。
 
 Ollama 原生 Provider 的后台请求使用 JSON Schema 约束决策结构。流结束时若没有合法决策，后台按现有失败策略延长请求间隔，并合并重复告警。
 
@@ -170,7 +170,9 @@ python -m pip install -r astrbot_plugin_ag99live_adapter/requirements.txt
 
 ### 普通模式的后到动作
 
-普通文件音频已就绪、同段动作仍在生成时，`output.segment.v6` 使用 `motion.state=pending` 先交付文本和完整音频；后续 `output.segment_motion` 使用相同 turn_id/message_id 交付一次终态动作槽位。它不复用 PCM 增量事件。后端在动作结果发送完成后才关闭 synth；断连/取消回收任务。桌面端将播放中的后到动作挂到原音频时间线，音频已经结束的过期动作显式失败，不重播声音。纯动作和音频合成失败继续按既有完整交付处理。两端须匹配 v6 manifest，旧桌面会在握手拒绝，升级后再重连。
+普通文件音频已就绪、同段动作仍在生成时，`output.segment.v7` 使用 `motion.state=pending` 先交付文本和完整音频；后续 `output.segment_motion` 使用相同 turn_id/message_id 交付一次终态动作槽位。它不复用 PCM 增量事件。后端在动作结果发送完成后才关闭 synth；断连/取消回收任务。桌面端将播放中的后到动作挂到原音频时间线，音频已经结束的过期动作显式失败，不重播声音。纯动作和音频合成失败继续按既有完整交付处理。两端须匹配 v7 manifest，旧桌面会在握手拒绝，升级后再重连。
+
+OLV motion revision 使用 `olv.incremental_output.v2`，其 motion payload 是 Adapter MotionPlanService 编译后的累计 `engine.parameter_plan.v3`。桌面校验身份、Profile 与只追加前缀，然后绑定既有 Segment playback clock；它不对 OLV revision 执行语义编译。
 
 
 ## 返回电脑后的主动互动

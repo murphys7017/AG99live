@@ -17,7 +17,7 @@ AG99 是以桌面体验为中心的智能体主应用；AG99live 是连接智能
 | Runtime Core | `runtime-core/CMakeLists.txt` 读取根目录 `VERSION` | `1.0.0` |
 | Render Core | `render-core/CMakeLists.txt` 读取根目录 `VERSION` | `1.0.0` |
 | WebSocket 协议封套 | `astrbot_plugin_ag99live_adapter/protocol/schema_manifest.json` | `v2` |
-| 完整输出段 | Schema manifest | `output.segment.v6` |
+| 完整输出段 | Schema manifest | `output.segment.v7` |
 | 动作意图 | Schema manifest | `engine.motion_intent.v4` |
 | 参数计划 | Schema manifest | `engine.parameter_plan.v3` |
 | 动作模型基线 | Hugging Face 模型标签 | `v7-20261102` |

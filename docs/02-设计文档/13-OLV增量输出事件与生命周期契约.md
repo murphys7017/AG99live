@@ -7,7 +7,7 @@ Core、Adapter 和桌面已接通增量文本/PCM/动作 update，并实现双�
 ## 下行音频容量契约（olv.audio_credit.v1）
 
 - `system.server_info.schema_manifest.schemas.audio_credit` 必须为 `olv.audio_credit.v1`；桌面现有严格 manifest 校验会拒绝不匹配版本。桌面在 `system.desktop_runtime_settings` 同时发送 `audio_credit_schema=olv.audio_credit.v1`，Adapter 验证并记录在本连接；断开即清除。未协商不得建立 M2 writer，不新增用户开关。必须配套加载 Adapter 和桌面，不能单独更新一端后视为可运行。
-- 现有二进制容器和 `olv.incremental_output.v1` 三资源事件不改版本；新增前端→Adapter 的 `control.audio_credit`。外层仍为 v2、`source=frontend`、目标 frontend `turn_id`。payload 为 `{schema_version:"olv.audio_credit.v1", core_turn_id, persona_result_id, released_bytes, released_frames}`，累计值从每个 writer 的 0 开始，必须为非负安全整数，字节数为偶数。
+- `olv.incremental_output.v2` 保留三资源事件、身份、序号、信用与终态规则；motion update 改为携带 Adapter 编译后的完整累计 `engine.parameter_plan.v3`，不再传语义 intent。新增前端→Adapter 的 `control.audio_credit`。外层仍为 v2、`source=frontend`、目标 frontend `turn_id`。payload 为 `{schema_version:"olv.audio_credit.v1", core_turn_id, persona_result_id, released_bytes, released_frames}`，累计值从每个 writer 的 0 开始，必须为非负安全整数，字节数为偶数。
 - 每个结果初始最多允许 **128 KiB PCM 字节且 64 个 PCM 帧**在途。两项都满足才可发送下一帧；按实际拆分后的二进制帧计数，不能按 Provider 原始 chunk 数计数。metadata 每帧仍有 64 KiB 上限，帧数窗口同时约束其开销。文本、动作和控制不消耗音频信用。
 - 桌面按线序同步验证身份、seq、offset 和容量，写入 Store 后，将 PCM/音频 end 放入同一串行 worker。接收函数随即返回，不等待设备准备、四秒播放缓冲或前段 drain。worker 只在 PCM append 已被播放器接纳后归还该帧容量；这不是实际播完回执。实际声音仍由既有播放器/时钟消费，不新增播放器或音频时钟。
 - worker 容量最多为 64 个 PCM 帧加 256 个段结束记录，PCM 字节遵循上述窗口；不能用无限 Promise 链存储音频。后段 PCM 仍等待前段音频 drain；字幕、动作与生成终态可先推进。`synth_finished` 禁止新生产，但不能使已经接纳的音频过期；只有 Turn 打断、终态或连接代次退休才能取消消费。
@@ -33,8 +33,8 @@ Core、Adapter 和桌面已接通增量文本/PCM/动作 update，并实现双�
 - 流的身份为 `(turn_id, persona_result_id, segment_index, stream_id)`。`segment_index` 从 0 单调增长，总数在生成期间可未知。
 - 每条流 `seq` 从 0 开始严格递增；start 为 0，data/update 和 end 继续递增。生产结束只能出现一次；错误结束后不接受后续数据。同一流的重复消息不得再次播放。
 - 信封 `message_id` 是本次事件的唯一 ID；`segment_message_id` 是目标段的稳定 ID，不能用每个事件的 message_id 新建播放段。
-- `olv.incremental_output.v1` 当前作为内部已实现协议使用，但仍不登记为独立公开能力；实际准入由现有桌面 OLV 流式设置、Core 兼容性和连接绑定 writer 共同决定。真实 Provider 和桌面播放器的现场验收通过后，才能考虑公开能力登记。现有分段流开关不另加第二组用户开关。
-- 同一 Turn 的同一内容只选择增量交付或现有完整 `output.segment.v6` 交付，不双发文本/声音/动作。v6 的 `output.segment_motion` 不得更新 M2 增量段。
+- `olv.incremental_output.v2` 当前作为内部协议使用，但仍不登记为独立公开能力；实际准入由现有桌面 OLV 流式设置、Core 兼容性和连接绑定 writer 共同决定。真实 Provider 和桌面播放器的现场验收通过后，才能考虑公开能力登记。现有分段流开关不另加第二组用户开关。
+- 同一 Turn 的同一内容只选择增量交付或现有完整 `output.segment.v7` 交付，不双发文本/声音/动作。v7 的 `output.segment_motion` 不得更新 M2 增量段。
 
 ## Adapter 发送所有权（2026-10-17）
 
@@ -50,7 +50,7 @@ start、append、end 均等待实际发送，成功后推进序号与采样位�
 
 ## 公共字段
 
-每个事件 payload 包含：`schema_version=olv.incremental_output.v1`、`core_turn_id`、`persona_result_id`、`segment_index`、`segment_message_id`、`stream_id`、`seq`。索引和序号是非负整数，所有身份字符串非空。`segment_index` 不依赖最终段数。
+每个事件 payload 包含：`schema_version=olv.incremental_output.v2`、`core_turn_id`、`persona_result_id`、`segment_index`、`segment_message_id`、`stream_id`、`seq`。索引和序号是非负整数，所有身份字符串非空。`segment_index` 不依赖最终段数。motion update 的 `motion_payload` 是已编译的 `engine.parameter_plan.v3`，revision 与 `segment_start` anchor 规则不变。
 
 `stream_id` 由对应资源所有者创建，文本、音频、动作各自独立；同一段的三条流通过公共段身份关联，不能共用一个序号计数器。
 

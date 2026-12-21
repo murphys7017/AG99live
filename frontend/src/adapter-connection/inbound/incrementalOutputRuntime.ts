@@ -6,6 +6,10 @@ import { identityFromAudioFrame } from "./incrementalOutputProtocol.js";
 import { parseOutputAudioFrame } from "./outputAudioFrame.js";
 import { reportLatencyStage } from "../runtime/latency.js";
 import { decodePcmSamples } from "../../playback-timeline/pcmSamples.js";
+import type {
+  SpeechOnlyMotionResult,
+  SpeechOnlyMotionSegmentIdentity,
+} from "./speechOnlyMotionProtocol.js";
 
 const WINDOW_BYTES = 128 * 1024;
 const WINDOW_FRAMES = 64;
@@ -35,6 +39,9 @@ export function createIncrementalOutputRuntime(options: {
   displayText(text: string, turnId: string, messageId: string, speaking: boolean | null): void;
   recordText(text: string, turnId: string): void;
   sendAudioCredit(id: IncrementalIdentity, releasedBytes: number, releasedFrames: number): void;
+  requestSpeechOnlyMotion(
+    identity: SpeechOnlyMotionSegmentIdentity,
+  ): Promise<SpeechOnlyMotionResult>;
   onAsyncError(error: unknown): void;
 }) {
   let active: { turnId: string; messageId: string; handle: PcmTimelineStream } | null = null;
@@ -54,6 +61,7 @@ export function createIncrementalOutputRuntime(options: {
   // matching segment's audio start or an explicit no-audio terminal state.
   const releasedTextMessages = new Set<string>();
   const resultCredits = new Map<string, { bytes: number; frames: number }>();
+  const speechOnlyRequestKeys = new Set<string>();
 
   function messageKey(id: IncrementalIdentity): string {
     return `${id.turnId}\u0000${id.messageId}`;
@@ -260,7 +268,78 @@ export function createIncrementalOutputRuntime(options: {
       } else if (resource === "audio") {
         releaseText(id, false);
       }
+      maybeRequestSpeechOnlyMotion(id);
     }
+  }
+
+  function maybeRequestSpeechOnlyMotion(id: IncrementalIdentity): void {
+    const segment = options.getStore().getSession(id.turnId)?.segments.get(id.messageId);
+    const incremental = segment?.incremental;
+    if (!segment || !incremental || !segment.motion.pending) return;
+    const requestKey = `${messageKey(id)}\u0000${id.streamId}`;
+    if (speechOnlyRequestKeys.has(requestKey)) return;
+    const streams = Object.values(incremental.streams);
+    if (streams.some((stream) => !stream || stream.status === "open")) return;
+    speechOnlyRequestKeys.add(requestKey);
+
+    const motionStream = incremental.streams.motion;
+    const audioStream = incremental.streams.audio;
+    const textStream = incremental.streams.text;
+    const unavailableReason = streams.some((stream) => stream?.status !== "completed")
+      ? "speech_only_motion_source_stream_failed"
+      : !audioStream || audioStream.samples <= 0
+        ? "speech_only_motion_audio_unavailable"
+        : !textStream || !segment.text.content?.trim()
+          ? "speech_only_motion_text_unavailable"
+          : null;
+    if (unavailableReason || !motionStream || motionStream.status !== "completed") {
+      options.getStore().settleSpeechOnlyMotionUnavailable(
+        id,
+        unavailableReason ?? "speech_only_motion_stream_unavailable",
+      );
+      speechOnlyRequestKeys.delete(requestKey);
+      return;
+    }
+
+    const identity: SpeechOnlyMotionSegmentIdentity = {
+      turnId: id.turnId,
+      messageId: id.messageId,
+      coreTurnId: id.coreTurnId,
+      personaResultId: id.personaResultId,
+      segmentIndex: id.segmentIndex,
+      streamId: motionStream.id,
+    };
+    void options.requestSpeechOnlyMotion(identity).then((result) => {
+      const store = options.getStore();
+      if (!store.getSession(id.turnId)) return;
+      if (result.state === "present") {
+        const accepted = store.resolveSpeechOnlyMotion(
+          id,
+          { kind: "parameter_plan", plan: result.plan },
+          result.profile,
+        );
+        if (!accepted) {
+          console.info("[SpeechOnlyMotion] late or stale plan ignored.", {
+            turnId: id.turnId,
+            messageId: id.messageId,
+            streamId: id.streamId,
+          });
+        }
+      } else {
+        store.settleSpeechOnlyMotionUnavailable(id, result.reason);
+      }
+    }).catch((error) => {
+      const store = options.getStore();
+      if (store.getSession(id.turnId)) {
+        store.settleSpeechOnlyMotionUnavailable(
+          id,
+          "speech_only_motion_request_failed",
+        );
+      }
+      console.warn("[SpeechOnlyMotion] optional request failed.", error);
+    }).finally(() => {
+      speechOnlyRequestKeys.delete(requestKey);
+    });
   }
 
   function cancelTurn(turnId: string): void {
@@ -282,6 +361,7 @@ export function createIncrementalOutputRuntime(options: {
     textObserved = false;
     releasedTextMessages.clear();
     resultCredits.clear();
+    speechOnlyRequestKeys.clear();
   }
   return { handleAudio, handleEvent, beginTurn, cancelTurn, reset };
 }

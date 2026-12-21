@@ -16,6 +16,7 @@ import type {
   ProtocolEnvelope,
   SystemDesktopSettingsSyncCompletePayload,
   SystemDesktopRuntimeSettingsPayload,
+  SystemMotionRuntimeContextPayload,
 } from "../types/protocol";
 import {
   clearPlaybackGroupContext as clearPlaybackGroup,
@@ -77,10 +78,6 @@ import {
 import type { MotionPayloadNormalizer } from "../types/motion.js";
 import type { MotionLabRawEventInput } from "../motion-lab/outboundQueue.js";
 import {
-  createSegmentIdentity,
-  segmentIdentityKey,
-} from "../turn-playback/identity.js";
-import {
   type ModelSyncInstance,
 } from "./model-sync/useModelSync.js";
 import type { TurnPlaybackSessionPort } from "../turn-playback/sessionStorePort.js";
@@ -89,9 +86,14 @@ import {
 } from "./runtime/connectionRuntimeState.js";
 import { createAdapterConnectionState } from "./state/adapterConnectionState.js";
 import { createAdapterInboundRuntime } from "./inbound/adapterInboundRuntime.js";
-import type { IdleMotionEvent } from "./inbound/idleMotionProtocol.js";
-import type { AmbientRecipeEvent } from "./inbound/ambientRecipeProtocol.js";
+import type { AmbientActionEvent } from "./inbound/ambientActionProtocol.js";
+import type { AmbientActionState } from "../types/ambientAction.js";
+import { SCHEMA_AMBIENT_ACTION_STATE_V1 } from "../types/protocolSchema.generated.js";
 import type { PreActionEvent } from "./inbound/preActionProtocol.js";
+import type {
+  SpeechOnlyMotionProfileIdentity,
+  SpeechOnlyMotionRequestPayload,
+} from "./inbound/speechOnlyMotionProtocol.js";
 import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";
 
 type SessionStore = TurnPlaybackSessionPort;
@@ -102,18 +104,14 @@ export interface AdapterTurnLifecycleEvent {
   turnId: string;
 }
 
-type MotionPreviewHandler = (
-  requestId: string,
-  motion: unknown,
-  semanticMotion: unknown,
-  compiledSemanticMotion: unknown,
-) => string;
+type MotionPreviewHandler = (requestId: string, motion: unknown) => string;
 
 export interface AdapterConnectionInstance {
   reportSegmentPresented: (turnId: string | null, messageId: string, kind: "speech" | "motion" | "text") => void;
   setPreActionObserver: (observer: ((event: PreActionEvent) => void) | null) => void;
-  setIdleMotionObserver: (observer: ((event: IdleMotionEvent) => void) | null) => void;
-  setAmbientRecipeObserver: (observer: ((event: AmbientRecipeEvent) => void) | null) => void;
+  setAmbientActionObserver: (observer: ((event: AmbientActionEvent) => void) | null) => void;
+  sendAmbientActionState: (payload: AmbientActionState) => boolean;
+  sendMotionRuntimeContext: (payload: SystemMotionRuntimeContextPayload) => boolean;
   setMotionPreviewHandler: (handler: MotionPreviewHandler) => void;
   readonly state: DeepReadonly<ReturnType<typeof createAdapterConnectionState>>;
   readonly modelSync: ModelSyncInstance;
@@ -221,11 +219,9 @@ export function createAdapterConnection(
   ) => void) | null = null;
   let turnLifecycleObserver: ((event: AdapterTurnLifecycleEvent) => void) | null = null;
   let preActionObserver: ((event: PreActionEvent) => void) | null = null;
-  let idleMotionObserver: ((event: IdleMotionEvent) => void) | null = null;
-  let ambientRecipeObserver: ((event: AmbientRecipeEvent) => void) | null = null;
+  let ambientActionObserver: ((event: AmbientActionEvent) => void) | null = null;
   let motionPreviewHandler: MotionPreviewHandler | null = null;
-  const receivedIdleMotionIds = new Set<string>();
-  const receivedAmbientRecipeIds = new Set<string>();
+  const receivedAmbientActionIds = new Set<string>();
   let preActionInputId: string | null = null;
   const preActionReceived = new Set<string>();
   let detachPttHookStatusListener: (() => void) | null = null;
@@ -269,13 +265,14 @@ export function createAdapterConnection(
     type: string,
     payload: TPayload,
     turnId: string | null = null,
+    messageId?: string,
   ): ProtocolEnvelope<TPayload> {
     if ((type === "input.text" || type === "input.audio_stream_start") && turnId) {
       preActionInputId = turnId;
       preActionReceived.clear();
       preActionObserver?.({ action: "input", turnId });
     }
-    return buildProtocolMessageEnvelope(type, payload, turnId);
+    return buildProtocolMessageEnvelope(type, payload, turnId, messageId);
   }
 
   function pushHistory(role: DesktopHistoryEntry["role"], text: string): void {
@@ -475,25 +472,15 @@ export function createAdapterConnection(
   );
 
   const inboundRuntime = createAdapterInboundRuntime({
-    onIdleMotion: (event) => {
-      if (receivedIdleMotionIds.has(event.messageId)) return;
-      receivedIdleMotionIds.add(event.messageId);
-      if (receivedIdleMotionIds.size > 256) {
-        receivedIdleMotionIds.delete(receivedIdleMotionIds.values().next().value!);
+    onAmbientAction: (event) => {
+      const actionId = event.candidate.id;
+      if (receivedAmbientActionIds.has(actionId)) return;
+      receivedAmbientActionIds.add(actionId);
+      if (receivedAmbientActionIds.size > 256) {
+        const oldestId = receivedAmbientActionIds.values().next().value;
+        if (oldestId !== undefined) receivedAmbientActionIds.delete(oldestId);
       }
-      idleMotionObserver?.(event);
-    },
-    onAmbientRecipe: (event) => {
-      const identity = createSegmentIdentity(event.turnId, event.messageId);
-      const receivedId = identity
-        ? segmentIdentityKey(identity)
-        : `ambient:${event.messageId.length}:${event.messageId}`;
-      if (receivedAmbientRecipeIds.has(receivedId)) return;
-      receivedAmbientRecipeIds.add(receivedId);
-      if (receivedAmbientRecipeIds.size > 256) {
-        receivedAmbientRecipeIds.delete(receivedAmbientRecipeIds.values().next().value!);
-      }
-      ambientRecipeObserver?.(event);
+      ambientActionObserver?.(event);
     },
     onMotionPreview: ({ message_id, payload }) => {
       const input = payload as Record<string, unknown> | null;
@@ -502,7 +489,7 @@ export function createAdapterConnection(
       if (
         typeof expires === "number"
         && Number.isFinite(expires)
-        && (input?.motion || input?.compiled_semantic_motion)
+        && input?.motion
       ) {
         if (Date.now() >= expires) {
           error = "motion_preview_expired";
@@ -511,8 +498,6 @@ export function createAdapterConnection(
             error = motionPreviewHandler?.(
               message_id,
               input.motion,
-              input.semantic_motion,
-              input.compiled_semantic_motion,
             )
               ?? "motion_preview_unavailable";
           } catch (cause) {
@@ -539,6 +524,25 @@ export function createAdapterConnection(
     },
     state,
     getSessionStore: () => sessionStore,
+    getSpeechOnlyMotionProfileIdentity: (): SpeechOnlyMotionProfileIdentity | null => {
+      const profile = options.modelSync.selectedModel.value?.semantic_axis_profile;
+      if (!profile) return null;
+      return {
+        modelId: profile.model_id,
+        profileId: profile.profile_id,
+        profileRevision: profile.revision,
+      };
+    },
+    sendSpeechOnlyMotionRequest: (
+      payload: SpeechOnlyMotionRequestPayload,
+      turnId: string,
+      messageId: string,
+    ) => outboundClient.send(
+      OUTBOUND_MESSAGE_TYPES.SYSTEM_SPEECH_ONLY_MOTION_REQUEST,
+      payload,
+      turnId,
+      messageId,
+    ),
     openPcmForTimelinePlayback: (turnId, messageId) =>
       requirePlaybackAudioControl().openPcmForTimelinePlayback(turnId, messageId),
     displayIncrementalText: (text, turnId, messageId, speaking) => {
@@ -581,7 +585,7 @@ export function createAdapterConnection(
         message_id: envelope.message_id,
         source_route: "adapter_inbound",
         phase: "output_segment_rejected",
-        payload_kind: "output.segment.v6",
+        payload_kind: "output.segment.v7",
         raw: {
           reason: message,
           type: envelope.type,
@@ -1247,12 +1251,19 @@ export function createAdapterConnection(
     setPreActionObserver: (observer: ((event: PreActionEvent) => void) | null) => {
       preActionObserver = observer;
     },
-    setIdleMotionObserver: (observer: ((event: IdleMotionEvent) => void) | null) => {
-      idleMotionObserver = observer;
+    setAmbientActionObserver: (observer) => {
+      ambientActionObserver = observer;
     },
-    setAmbientRecipeObserver: (observer: ((event: AmbientRecipeEvent) => void) | null) => {
-      ambientRecipeObserver = observer;
-    },
+    sendAmbientActionState: (payload) => outboundClient.send(
+      OUTBOUND_MESSAGE_TYPES.SYSTEM_AMBIENT_ACTION_STATE,
+      { ...payload, schema_version: SCHEMA_AMBIENT_ACTION_STATE_V1 },
+      null,
+      payload.kind === "lifecycle" ? payload.action_id : undefined,
+    ),
+    sendMotionRuntimeContext: (payload) => outboundClient.send(
+      OUTBOUND_MESSAGE_TYPES.SYSTEM_MOTION_RUNTIME_CONTEXT,
+      payload,
+    ),
     setMotionPreviewHandler: (handler) => {
       motionPreviewHandler = handler;
     },

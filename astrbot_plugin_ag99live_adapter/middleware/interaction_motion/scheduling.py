@@ -501,12 +501,32 @@ class AG99liveMotionResultContributor:
                                 source=obj.get("source", "independent_provider"),
                             )
                             outputs = bundle.turn_coordinator.output_segments
+                            target_duration_ms = (
+                                await outputs.wait_cached_audio_duration_ms(
+                                    segment.turn_id,
+                                    segment.message_id,
+                                )
+                            )
+                            if target_duration_ms is None:
+                                return {
+                                    "state": "failed",
+                                    "reason": "deferred_motion_audio_duration_unavailable",
+                                }
+                            segment.cached_audio_duration_ms = target_duration_ms
                             if outputs.performance_curves.owns_request(
                                 turn_id=segment.turn_id, request_id=segment.tts_request_id,
                             ):
                                 segment.bind_performance_curve_request(segment.tts_request_id)
-                            slot = outputs.build_motion_slot(segment)
-                            outputs.performance_curves.commit_output_side_effects(segment, slot)
+                            source_slot = outputs.build_motion_slot(segment)
+                            slot = outputs.compile_motion_slot(
+                                segment,
+                                source_slot,
+                                {"state": "present"},
+                            )
+                            outputs.performance_curves.commit_output_side_effects(
+                                segment,
+                                source_slot,
+                            )
                             outputs.observations.record_motion_slot(slot, source=segment.motion_source)
                             return slot
                     return {"state": "failed", "reason": "deferred_motion_payload_unavailable"}

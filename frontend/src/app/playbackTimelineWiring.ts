@@ -1,5 +1,4 @@
-import type { NormalizedMotionPayload } from "../types/motion.js";
-import type { OutputSegmentSpeechCue } from "../types/protocol.js";
+import type { OutputSegmentMotionExecutionPayload } from "../types/motion.js";
 import type { AdapterPlaybackCompositionPort } from "../adapter-connection/useAdapterConnection.js";
 import {
   createConversationPlaybackAudioRuntime,
@@ -21,30 +20,25 @@ import {
   createModelEngineMotionTimelineSink,
   createMotionTimelineRunTracker,
   projectMotionPlaybackClock,
-  projectMotionPlaybackClockReader,
   type MotionTimelineRunTracker,
 } from "../playback-integrations/modelEngineMotionSink.js";
 
-export type PlaybackTimelineWiringPort = PlaybackTimelineRuntime<NormalizedMotionPayload>;
+export type PlaybackTimelineWiringPort =
+  PlaybackTimelineRuntime<OutputSegmentMotionExecutionPayload>;
 export interface PlaybackTimelineComposition {
   playbackTimeline: PlaybackTimelineWiringPort;
   audioControl: ConversationPlaybackAudioRuntime;
 }
 export interface PlaybackTimelineMotionEnginePort {
   releaseThinkingSway(turnId: string): void;
-  ingestNormalizedPayload: PlaybackTimelineMotionSink["start"];
+  ingestOutputSegmentMotion: PlaybackTimelineMotionSink<OutputSegmentMotionExecutionPayload>["start"];
   interruptPlaybackSegment(turnId: string | null, messageId: string, reason: string): void;
   handoffPlaybackSegment(turnId: string | null, messageId: string): boolean;
   preparePlaybackTimeline(
     playbackTimeline: ReturnType<typeof projectMotionPlaybackClock>,
-    assistantText: string,
-    speechCues: readonly OutputSegmentSpeechCue[],
   ): MotionTimelinePreparationResult;
   handlePlaybackTimelineStarted(
     playbackTimeline: ReturnType<typeof projectMotionPlaybackClock>,
-    playbackClockReader: ReturnType<typeof projectMotionPlaybackClockReader>,
-    assistantText: string,
-    speechCues: readonly OutputSegmentSpeechCue[],
   ): boolean | void;
 }
 
@@ -54,7 +48,7 @@ export function createAppPlaybackTimelineRuntime(options: {
   sessionStore: SessionStore;
   adapterPlayback: AdapterPlaybackCompositionPort;
   motionSink: Pick<
-    PlaybackTimelineSegmentMotionSink<NormalizedMotionPayload>,
+    PlaybackTimelineSegmentMotionSink<OutputSegmentMotionExecutionPayload>,
     "start" | "interrupt" | "handoff"
   >;
   audioSink: PlaybackTimelineAudioSink;
@@ -73,7 +67,7 @@ export function createAppPlaybackTimelineRuntime(options: {
 }): PlaybackTimelineComposition {
   const { sessionStore, adapterPlayback } = options;
   let audioRuntime: ConversationPlaybackAudioRuntime | null = null;
-  const runtime = createPlaybackTimelineRuntime<NormalizedMotionPayload>({
+  const runtime = createPlaybackTimelineRuntime<OutputSegmentMotionExecutionPayload>({
     segmentExecution: {
       session: {
         markSessionFailed: sessionStore.markSessionFailed,
@@ -148,14 +142,6 @@ export function configurePlaybackTimelineMotionRuntime(options: {
     turnId: string,
     messageId: string,
   ) => void;
-  getCanonicalAssistantText: (
-    turnId: string | null,
-    messageId: string,
-  ) => string;
-  getCanonicalSpeechCues: (
-    turnId: string | null,
-    messageId: string,
-  ) => readonly OutputSegmentSpeechCue[];
   onMotionPreparationNotApplicable?: (event: {
     turnId: string | null;
     messageId: string;
@@ -179,8 +165,6 @@ export function configurePlaybackTimelineMotionRuntime(options: {
     playbackTimeline,
     motionEngine,
     onMissingPlaybackTimeline,
-    getCanonicalAssistantText,
-    getCanonicalSpeechCues,
     onMotionPreparationNotApplicable,
   } = options;
 
@@ -227,18 +211,8 @@ export function configurePlaybackTimelineMotionRuntime(options: {
       );
       return;
     }
-    const timelineClockReader = playbackTimeline.getTimelineClockReaderForSegment(
-      normalizedTurnId,
-      normalizedMessageId,
-    );
-    if (!timelineClockReader) {
-      throw new Error("Audio-backed motion requires its segment Timeline clock reader.");
-    }
     const started = motionEngine.handlePlaybackTimelineStarted(
       projectMotionPlaybackClock(currentTimeline),
-      projectMotionPlaybackClockReader(timelineClockReader),
-      getCanonicalAssistantText(normalizedTurnId, normalizedMessageId),
-      getCanonicalSpeechCues(normalizedTurnId, normalizedMessageId),
     );
     console.info("[PlaybackTimelineWiring] audio timeline start forwarded to motion engine.", {
       turnId: normalizedTurnId,
@@ -268,8 +242,6 @@ export function configurePlaybackTimelineMotionRuntime(options: {
     });
     const result = motionEngine.preparePlaybackTimeline(
       projectMotionPlaybackClock(currentTimeline),
-      getCanonicalAssistantText(turnId, messageId),
-      getCanonicalSpeechCues(turnId, messageId),
     );
     if (result.status === "not_applicable") {
       onMotionPreparationNotApplicable?.({

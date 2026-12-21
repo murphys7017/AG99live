@@ -10,7 +10,7 @@ import { createSpeechOutputRuntime } from "../playback-timeline/speechOutputRunt
 import type { PlaybackTimelineSegmentMotionSink } from "../playback-timeline/segmentJob.js";
 import type {
   MotionPayloadNormalizer,
-  NormalizedMotionPayload,
+  OutputSegmentMotionExecutionPayload,
 } from "../types/motion.js";
 import type { TurnPlaybackSessionPort } from "../turn-playback/sessionStorePort.js";
 import type { Live2dRuntimePort } from "../live2d/runtimePort.js";
@@ -48,7 +48,7 @@ export function createConversationPlaybackRuntime(options: {
     }
     return motionRuntime;
   }
-  const requiredMotionTimelineSink: PlaybackTimelineSegmentMotionSink<NormalizedMotionPayload> = {
+  const requiredMotionTimelineSink: PlaybackTimelineSegmentMotionSink<OutputSegmentMotionExecutionPayload> = {
     start(payload, context) {
       return requireMotionRuntime().motionTimelineSink.start(payload, context);
     },

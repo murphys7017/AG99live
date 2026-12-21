@@ -81,7 +81,6 @@ export function useMotionPlaybackRecorder(options: MotionPlaybackRecorderOptions
       });
       return;
     }
-
     activeMotionRuns.set(event.runId, {
       runId: event.runId,
       turnId: event.turnId,
@@ -128,7 +127,15 @@ export function useMotionPlaybackRecorder(options: MotionPlaybackRecorderOptions
           mode: event.intent.mode,
           motion: cloneJson(event.motion),
         }
-      : {
+      : event.payloadKind === "parameter_plan"
+        ? {
+          ...baseRecord,
+          payloadKind: "parameter_plan",
+          emotionLabel: event.plan.emotion_label,
+          mode: event.plan.mode,
+          plan: cloneJson(event.plan),
+        }
+        : {
           ...baseRecord,
           payloadKind: event.payloadKind,
           emotionLabel: event.plan.emotion_label,
@@ -151,9 +158,9 @@ export function useMotionPlaybackRecorder(options: MotionPlaybackRecorderOptions
         playbackOrigin: event.playbackOrigin,
         record,
         intent: event.payloadKind === "semantic_intent" ? cloneJson(event.intent) : null,
-        speechOnlyRequest: event.payloadKind === "speech_only" ? cloneJson(event.request) : null,
         plan: event.executionKind === "parameter_plan" ? cloneJson(event.plan) : null,
         semanticMotion: event.executionKind === "parameter_plan"
+          && event.payloadKind !== "parameter_plan"
           ? cloneJson(event.semanticMotion)
           : null,
         motion: event.executionKind === "parameter_plan" ? null : cloneJson(event.motion),
@@ -166,27 +173,6 @@ export function useMotionPlaybackRecorder(options: MotionPlaybackRecorderOptions
       },
     };
     options.onMotionLabRawEvent(startedPayload, event.turnId);
-    if (event.executionKind === "parameter_plan" && (
-      event.payloadKind === "semantic_intent" || event.payloadKind === "speech_only"
-    )) {
-      options.onMotionLabRawEvent({
-        ...startedPayload,
-        event_type: "motion.frontend_compiled",
-        phase: "frontend_compiled",
-        raw: {
-          ...startedPayload.raw,
-          playbackOrigin: event.playbackOrigin,
-          intent: event.payloadKind === "semantic_intent" ? cloneJson(event.intent) : null,
-          speechOnlyRequest: event.payloadKind === "speech_only"
-            ? cloneJson(event.request)
-            : null,
-          plan: cloneJson(event.plan),
-          segmentIndex: segmentPosition?.segmentIndex ?? null,
-          segmentCount: segmentPosition?.segmentCount ?? null,
-        },
-      }, event.turnId);
-    }
-
     if (isDuplicateMotionPlaybackRecord(record, motionPlaybackRecords.value[0])) {
       motionPlaybackRecords.value = [record, ...motionPlaybackRecords.value.slice(1)];
       return;

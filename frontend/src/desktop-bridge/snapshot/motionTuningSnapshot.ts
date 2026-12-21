@@ -3,7 +3,7 @@ import type {
   DesktopMotionTuningSample,
   DesktopMotionTuningSamplesStatus,
 } from "../../types/desktop.js";
-import { cloneCompiledSemanticMotion } from "../../model-engine/compiler/compiledSemanticMotionParser.js";
+import { cloneCompiledSemanticMotion } from "../../model-engine/history/compiledSemanticMotionParser.js";
 import { MAX_MOTION_SEQUENCE_STEPS } from "../../model-engine/constants.js";
 import { normalizeTimedTuningSteps } from "../../adapter-connection/features/motionTuningPayload.js";
 import {

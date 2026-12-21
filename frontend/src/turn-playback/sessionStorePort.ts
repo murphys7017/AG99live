@@ -90,6 +90,19 @@ export interface TurnPlaybackSessionPort {
     revision: number,
     anchor: "segment_start",
   ): void;
+  resolveSpeechOnlyMotion(
+    id: IncrementalIdentity,
+    payload: import("../types/motion.js").OutputSegmentMotionExecutionPayload,
+    profile: {
+      modelId: string;
+      profileId: string;
+      profileRevision: number;
+    },
+  ): boolean;
+  settleSpeechOnlyMotionUnavailable(
+    id: IncrementalIdentity,
+    reason: string,
+  ): boolean;
   acceptIncrementalAudio(id: IncrementalIdentity, offset: number, byteLength: number): void;
   endIncrementalStream(
     resource: IncrementalResource,

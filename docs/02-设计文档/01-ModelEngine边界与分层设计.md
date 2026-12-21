@@ -2,15 +2,15 @@
 
 ## 定位
 
-ModelEngine 是前端从 `engine.motion_intent.v4` 到可执行参数计划或已校验动作资源的唯一编译边界。它使用当前模型的 `SemanticAxisProfile`，把模型无关的动作语义转换为对该模型可解释、可追踪的运行输入。
+ModelEngine 是桌面端参数计划校验、播放交接与动作生命周期边界。动作语义到参数计划的生产编译由 Python Adapter 的 `MotionPlanService` 唯一负责；ModelEngine 不再编译语义动作或组合素材。
 
 ```text
-motion intent
-  -> 严格校验
-  -> 语义轴具体值校验与标准化
-  -> 关系图、表演时序和说话随动
-  -> 参数绑定与响应设置
-  -> engine.parameter_plan.v3 / motion resource
+engine.motion_intent.v4 / selected material recipe
+  -> Adapter MotionPlanService
+  -> Profile binding, constraints, timing and speech pose
+  -> engine.parameter_plan.v3
+  -> Electron schema and model/Profile identity validation
+  -> PlaybackTimeline clock
   -> Live2D runtime
 ```
 
@@ -18,15 +18,15 @@ motion intent
 
 | 输入 | 输出 |
 | --- | --- |
-| 稀疏 `motion_steps[].axis_values` 或 `motion_resource_id` | `engine.parameter_plan.v3` 或预检通过的 motion resource。 |
-| 当前模型、profile、语音随动资料、音频时钟和文本 | 计划时序、参数轨道、诊断和可观测终态。 |
-| Motion Lab 重放请求 | 复用同一编译和执行路径，不创建实验室专用播放器。 |
+| Adapter 下发的 `engine.parameter_plan.v3` 或 `motion_resource_id` | 已校验计划或预检通过的 motion resource。 |
+| 当前模型/Profile、播放时钟和动作生命周期事实 | 计划身份校验、时钟绑定、播放状态和可观测终态。 |
+| Motion Lab 重放请求 | 原样重放已编译计划，复用桌面执行路径，不创建实验室专用播放器。 |
 
 ModelEngine 不接收原始 Persona 文本，不修改后端输出，不读取 WebSocket 消息，也不创建第二个播放时钟。
 
-前端素材组合器是 ModelEngine 之前的本地动作意图生成层。它读取 Adapter 同步的 `motion_material_catalog.v1`、`parameter_action_library.v2` 和当前 Profile，输出现有 `engine.motion_intent.v4` 的 `motion_steps`。组合器不直接写入参数，也不绕过 ModelEngine 的范围、关系图和资源校验。
+`OutputSegmentCoordinator` 和 Adapter Feature Runtime 使用 `MaterialMotionComposer` 读取 Adapter 当前 Profile、`motion_material_catalog.v1` 和已登记动作曲线，并调用 `MotionPlanService` 生成最终参数计划。仅计划和必要的素材身份元数据进入桌面协议。
 
-## 编译职责
+## Adapter 编译职责
 
 1. 验证 schema、模型、profile revision、轴名、具体数值和执行形态。
 2. 对合法的 `value_range` 内语义值进行标准化，并按 profile 映射为模型值。
@@ -35,7 +35,7 @@ ModelEngine 不接收原始 Persona 文本，不修改后端输出，不读取 W
 5. 生成参数轨道、激活时间、keyframe、语音调制和响应策略。
 6. 将诊断、摘要和来源保留给 Motion Lab 与运行日志。
 
-动作资源仍经过 ModelEngine 预检。模型未就绪、资源不存在或前一运行无法结算时，候选会被拒绝，不能改变当前运行的状态。
+上述语义编译只在 Adapter 执行。动作资源仍由桌面 ModelEngine 预检；参数计划按 schema 与当前模型/Profile 身份复核。模型未就绪、资源不存在、计划无效或前一运行无法结算时，候选会被拒绝，不能改变当前运行的状态。
 
 ## 运行与参数融合
 
@@ -45,7 +45,7 @@ ModelEngine 在 Timeline 已建立段时钟后开始动作。Live2D runtime 的 
 
 ## 模型加载与生命周期
 
-ModelEngine 的编译结果会结合当前模型 Profile，并在模型运行时核验参数。桌面端模型 URL 变化由 renderer 管理请求代次和串行加载。新 URL 的初始化会先释放旧的 Live2D Delegate、模型 manager、Cubism Framework 和 GL manager，再创建新的 SDK 运行实例并加载模型。`LAppLive2DManager.changeScene()` 仅表示已初始化 SDK 实例内部替换模型，不能代表桌面端 URL 切换的完整生命周期。
+Adapter 的编译结果带有当前模型和 Profile 身份，桌面在执行前复核身份与参数计划。桌面端模型 URL 变化由 renderer 管理请求代次和串行加载。新 URL 的初始化会先释放旧的 Live2D Delegate、模型 manager、Cubism Framework 和 GL manager，再创建新的 SDK 运行实例并加载模型。`LAppLive2DManager.changeScene()` 仅表示已初始化 SDK 实例内部替换模型，不能代表桌面端 URL 切换的完整生命周期。
 
 `LAppAdapter` 能取得 `LAppModel` 对象，不表示模型资源已完成加载。Direct Plan 只有在模型进入 `CompleteSetup` 且播放时钟 reader 有效时才可启动。Profile-only 更新不触发 URL 切换，已经启动的正式计划继续使用创建时绑定的参数，直到计划结束或模型实例释放。更详细的失效规则和现场验证项见[三层运行架构收口计划](19-TypeScript运行时性能与架构优化计划/03-三层运行架构收口计划.md)。
 
@@ -53,12 +53,13 @@ ModelEngine 的编译结果会结合当前模型 Profile，并在模型运行时
 
 思考摇摆和 speech-only 动作也通过 ModelEngine 形成受控贡献。正式回复动作通过参数优先级接管重叠通道，思考摇摆在 Turn 终态或中断时进入释放，不能替代语义动作或建立独立的播放器。
 
-素材组合动作沿用相同的编译和释放路径。当前五个第一版配方只生成三步短计划，`AmbientActionScheduler` 负责空闲窗口的来源选择和冷却，`AmbientActionDirector` 收口环境候选的基础准入和渐出释放，`ActiveParameterMixer` 负责多个环境计划与对话表现的参数级融合。
+素材组合动作沿用 Adapter 编译、桌面准入和混合释放路径。`AmbientMotionScheduler` 在 Adapter 内负责空闲来源选择和冷却，`AmbientActionDirector` 收口环境候选的实时准入和渐出释放，`ActiveParameterMixer` 负责环境计划与对话表现的参数级融合。
 
 ## 不变量
 
-- Adapter 是动作输入的验证与运输边界；它不计算参数。
+- Adapter 是动作输入、音频特征和参数计划的生产边界。
 - PlaybackTimeline 是时钟边界；ModelEngine 不拥有音频或段完成协议。
+- ModelEngine 只校验和执行已编译计划；连续动作 handoff 使用桌面最近实际在播的计划。
 - Live2D runtime 是逐帧表现边界；它不反向解释 `motion_steps`。
 - Cubism Framework / Core 只处理最后写入后的模型、Physics 和绘制。
 - 编译失败必须可见，不能被修复成默认动作。

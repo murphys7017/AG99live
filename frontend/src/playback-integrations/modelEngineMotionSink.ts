@@ -1,4 +1,4 @@
-import type { NormalizedMotionPayload } from "../types/motion.js";
+import type { OutputSegmentMotionExecutionPayload } from "../types/motion.js";
 import type { InboundPayloadContext } from "../model-engine/contracts.js";
 import type { ModelEnginePlanStartedEvent } from "../model-engine/runtime/contracts.js";
 import type {
@@ -19,8 +19,8 @@ import { normalizeIdentityPart } from "../turn-playback/identity.js";
 import { resolveMotionTerminal } from "../turn-playback/terminals.js";
 
 export interface ModelEnginePlaybackTimelineMotionEngine {
-  ingestNormalizedPayload(
-    payload: NormalizedMotionPayload,
+  ingestOutputSegmentMotion(
+    payload: OutputSegmentMotionExecutionPayload,
     context: PlaybackTimelineMotionContext,
   ): boolean | void;
   interruptPlaybackSegment(
@@ -155,7 +155,7 @@ export function createModelEngineMotionTimelineSink(options: {
     terminal: MotionTimelineTerminal,
     reason: string,
   ) => void;
-}): PlaybackTimelineMotionSink<NormalizedMotionPayload> {
+}): PlaybackTimelineMotionSink<OutputSegmentMotionExecutionPayload> {
   return {
     start(payload, context) {
       const playbackTimelineSnapshot = options.getPlaybackTimelineSnapshotForSegment(
@@ -197,7 +197,7 @@ export function createModelEngineMotionTimelineSink(options: {
         );
         return false;
       }
-      const accepted = options.motionEngine.ingestNormalizedPayload(
+      const accepted = options.motionEngine.ingestOutputSegmentMotion(
         payload,
         nextContext,
       );

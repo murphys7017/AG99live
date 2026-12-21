@@ -1,4 +1,4 @@
-import type { SemanticMotionIntent } from "./protocol.js";
+import type { MotionPlanPayload, SemanticMotionIntent } from "./protocol.js";
 
 export interface ExpressionIntensityMetadata {
   level: 0 | 1 | 2 | 3;
@@ -13,6 +13,10 @@ export type NormalizedMotionPayload =
     intent: SemanticMotionIntent;
     expressionIntensity?: ExpressionIntensityMetadata;
   };
+
+export type OutputSegmentMotionExecutionPayload =
+  | NormalizedMotionPayload
+  | { kind: "parameter_plan"; plan: MotionPlanPayload };
 
 export type MotionPayloadNormalizationResult =
   | { ok: true; payload: NormalizedMotionPayload }

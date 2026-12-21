@@ -221,7 +221,10 @@ export function createAudioFeatureTrackStore() {
       };
       waiters.add(settle);
       const timer = setTimeout(() => {
-        markUnavailable(turnId, messageId, "timeout");
+        // The audio clock may start before the first analysis batch arrives.
+        // A timeout only releases playback; it must not expire the track because
+        // later feature batches can still drive lip sync for the same segment.
+        settle("timeout");
       }, timeoutMs);
     });
   }

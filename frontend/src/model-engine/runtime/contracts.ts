@@ -9,7 +9,6 @@ import type {
   MotionPlanPayload,
   SemanticMotionIntent,
 } from "../../types/protocol.js";
-import type { MaterialCompositionRecipeId } from "../composer/materialMotionComposer.js";
 import type {
   InboundPayloadContext,
   MotionPlaybackClockReader,
@@ -19,10 +18,7 @@ import type {
   CompileDiagnostics,
   CompiledSemanticMotion,
 } from "../../types/compiledSemanticMotion.js";
-import type { MotionFeedback } from "../compiler/contracts.js";
-import type { ContinuityEnvelope } from "../compiler/performanceGovernor.js";
 import type { ModelEngineSettings } from "../settings.js";
-import type { SpeechOnlyMotionRequest } from "./speechOnlyMotion.js";
 import type { InteractionSwayInput } from "../../types/live2d-runtime.d.ts";
 import type {
   DirectParameterPlanClockReader,
@@ -43,22 +39,29 @@ export interface ModelEngineActivePlaybackRun {
   origin: ModelEnginePlaybackOrigin;
   turnId: string | null;
   messageId: string;
-  payloadKind: NormalizedMotionPayload["kind"] | "speech_only" | "compiled_semantic_motion";
+  payloadKind: NormalizedMotionPayload["kind"]
+    | "parameter_plan"
+    | "compiled_semantic_motion";
 }
 
 export type ModelEnginePlaybackTerminalEvent = DirectParameterPlanTerminalEvent;
+
+export interface MotionFeedback {
+  code: string;
+  message: string;
+  fields: string[];
+}
 
 export interface InteractionMaterialLifecycleEvent {
   phase: "started" | "completed" | "stopped" | "failed";
   actionId: string;
   turnId: string;
   messageId: string;
-  recipeId: MaterialCompositionRecipeId;
+  recipeId: string;
   reason?: string;
   fragmentIds?: readonly string[];
   atomIds?: readonly string[];
-  intent?: SemanticMotionIntent;
-  plan?: MotionPlanPayload;
+  plan: MotionPlanPayload;
 }
 
 export interface PlayPlanOptions {
@@ -84,7 +87,9 @@ interface ModelEnginePlanStartedEventBase {
   startReason: string;
   motionSource?: string | null;
   queuedDelayMs: number;
-  payloadKind: NormalizedMotionPayload["kind"] | "speech_only" | "compiled_semantic_motion";
+  payloadKind: NormalizedMotionPayload["kind"]
+    | "parameter_plan"
+    | "compiled_semantic_motion";
   diagnostics: CompileDiagnostics | null;
   playerMessage: string;
   /** SDK 分配给本次动作计划的唯一 runId，用于完成事件归属校验。 */
@@ -93,10 +98,24 @@ interface ModelEnginePlanStartedEventBase {
 
 export type ModelEnginePlanStartedEvent =
   | (ModelEnginePlanStartedEventBase & {
+    payloadKind: "parameter_plan";
+    executionKind: "parameter_plan";
+    plan: MotionPlanPayload;
+    semanticMotion?: null;
+    motion?: null;
+  })
+  | (ModelEnginePlanStartedEventBase & {
     payloadKind: "compiled_semantic_motion";
     executionKind: "parameter_plan";
     semanticMotion: CompiledSemanticMotion;
     plan: MotionPlanPayload;
+    motion?: null;
+  })
+  | (ModelEnginePlanStartedEventBase & {
+    payloadKind: "parameter_plan";
+    executionKind: "parameter_plan";
+    plan: MotionPlanPayload;
+    semanticMotion?: null;
     motion?: null;
   })
   | (ModelEnginePlanStartedEventBase & {
@@ -114,14 +133,6 @@ export type ModelEnginePlanStartedEvent =
     motion: MotionResourcePayload;
     plan?: null;
     semanticMotion?: null;
-  })
-  | (ModelEnginePlanStartedEventBase & {
-    payloadKind: "speech_only";
-    executionKind: "parameter_plan";
-    request: SpeechOnlyMotionRequest;
-    semanticMotion: CompiledSemanticMotion;
-    plan: MotionPlanPayload;
-    motion?: null;
   });
 
 export type ModelEngineHistoryRole =
@@ -141,7 +152,6 @@ export interface MotionStartDependencies {
     options: PlayMotionResourceOptions,
   ) => MotionPlaybackStartResult;
   getPlayerMessage?: () => string;
-  getContinuityEnvelope?: () => ContinuityEnvelope | null;
   onPlanStarted: (event: ModelEnginePlanStartedEvent) => void;
   onMotionRejected: (event: {
     turnId: string;
@@ -164,15 +174,10 @@ interface ModelEngineCompileFailedEventBase {
   feedback: MotionFeedback | null;
 }
 
-export type ModelEngineCompileFailedEvent =
-  | (ModelEngineCompileFailedEventBase & {
-    payloadKind: "semantic_intent";
-    intent: SemanticMotionIntent;
-  })
-  | (ModelEngineCompileFailedEventBase & {
-    payloadKind: "speech_only";
-    request: SpeechOnlyMotionRequest;
-  });
+export type ModelEngineCompileFailedEvent = ModelEngineCompileFailedEventBase & {
+  payloadKind: "semantic_intent";
+  intent: SemanticMotionIntent;
+};
 
 export interface MotionRuntimeStateController {
   setState: (
@@ -205,10 +210,6 @@ export interface ModelEngineDependencies extends MotionStartDependencies {
   releasePlan: () => boolean;
   startInteractionSway: (input: InteractionSwayInput) => boolean;
   stopInteractionSway: () => void;
-  canStartSpeechOnlyMotion: (
-    turnId: string | null,
-    messageId: string,
-  ) => boolean;
   pushHistory?: (
     role: ModelEngineHistoryRole,
     text: string,

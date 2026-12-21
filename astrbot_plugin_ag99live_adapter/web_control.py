@@ -2010,27 +2010,16 @@ class WebControlPageApi:
         if error:
             return error
         motion = body.get("motion")
-        semantic_motion = body.get("semantic_motion")
-        compiled_semantic_motion = body.get("compiled_semantic_motion")
         legacy_motion_valid = (
             isinstance(motion, dict)
             and motion.get("schema_version") in (
                 MOTION_INTENT_V4_SCHEMA_VERSION, PARAMETER_PLAN_V3_SCHEMA_VERSION
             )
-            and (semantic_motion is None or isinstance(semantic_motion, dict))
-            and compiled_semantic_motion is None
         )
-        compiled_motion_valid = (
-            motion is None
-            and semantic_motion is None
-            and isinstance(compiled_semantic_motion, dict)
-        )
-        if not (legacy_motion_valid or compiled_motion_valid):
+        if not legacy_motion_valid:
             return jsonify({"ok": False, "reason": "motion_preview_payload_invalid"})
         reason = await platform.request_motion_preview(
             motion,
-            semantic_motion,
-            compiled_semantic_motion,
         )
         return jsonify({"ok": not reason, "reason": reason})
 

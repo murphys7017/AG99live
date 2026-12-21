@@ -1,47 +1,11 @@
-import type { NormalizedMotionPayload } from "../../types/motion.js";
 import type { IdleParameterPlanTerminalEvent } from "../../types/direct-parameter-plan.js";
 import type { MotionPlanPayload } from "../../types/protocol.js";
-import { parseSemanticParameterPlan } from "../planParser.js";
-import { MAX_IDLE_MOTION_STEPS, MAX_MOTION_DURATION_MS } from "../constants.js";
-
-export type AmbientActionSource = "local" | "material_composition" | "model_passive";
-
-export interface AmbientActionMetadata {
-  recipeId?: string;
-  templateId?: string;
-  seed?: string;
-  fragmentIds?: readonly string[];
-  atomIds?: readonly string[];
-  diagnostics?: readonly string[];
-}
-
-export interface AmbientActionContext {
-  connectionReady: boolean;
-  modelReady: boolean;
-  ambientMotionEnabled: boolean;
-  audioPlaying: boolean;
-  speechInputActive: boolean;
-  conversationPreparing: boolean;
-  conversationActive: boolean;
-  manualPreviewActive: boolean;
-}
-
-export interface AmbientActionCandidate {
-  id: string;
-  source: AmbientActionSource;
-  motion: NormalizedMotionPayload;
-  parameterPlan?: MotionPlanPayload;
-  expiresAt: number;
-  metadata?: AmbientActionMetadata;
-}
+import type { AmbientActionCandidate, AmbientActionContext, AmbientActionSource, AmbientMaterialMetadata } from "../../types/ambientAction.js";
+import { MAX_MOTION_DURATION_MS } from "../constants.js";
 
 export type AmbientActionRejectionReason =
   | "ambient_action_id_missing"
   | "ambient_action_expired"
-  | "ambient_action_kind_invalid"
-  | "ambient_action_resource_forbidden"
-  | "ambient_action_steps_invalid"
-  | "ambient_action_parameter_plan_invalid"
   | "ambient_action_disconnected"
   | "ambient_action_model_unavailable"
   | "ambient_action_disabled"
@@ -68,16 +32,15 @@ export type AmbientActionDecision =
   };
 
 export type AmbientActionLifecycleEvent = {
-  phase: "admitted" | "released" | "failed" | "rejected";
+  phase: "admitted" | "completed" | "released" | "failed" | "rejected";
   candidateId: string;
   source: AmbientActionSource;
   atMs: number;
   durationMs?: number;
   reason?: string;
   terminalStatus?: IdleParameterPlanTerminalEvent["status"];
-  metadata?: AmbientActionMetadata;
+  metadata?: AmbientMaterialMetadata;
   emotionLabel?: string;
-  motion?: NormalizedMotionPayload;
   parameterPlan?: MotionPlanPayload;
 };
 
@@ -113,7 +76,6 @@ const AMBIENT_ACTION_MAX_DURATION_MS = MAX_MOTION_DURATION_MS;
 const AMBIENT_SOURCE_PRIORITY: Record<AmbientActionSource, number> = {
   local: 20,
   material_composition: 26,
-  model_passive: 32,
 };
 
 export function createAmbientActionDirector(
@@ -140,12 +102,6 @@ export function createAmbientActionDirector(
     }
   }
 
-  function getEmotionLabel(candidate: AmbientActionCandidate): string | undefined {
-    return candidate.motion.kind === "semantic_intent"
-      ? candidate.motion.intent.emotion_label || undefined
-      : undefined;
-  }
-
   function reject(
     candidate: AmbientActionCandidate,
     reason: AmbientActionRejectionReason,
@@ -157,7 +113,7 @@ export function createAmbientActionDirector(
       atMs: now(),
       reason,
       metadata: candidate.metadata,
-      emotionLabel: getEmotionLabel(candidate),
+      emotionLabel: candidate.parameterPlan.emotion_label,
     });
     return emit({
       accepted: false,
@@ -207,19 +163,16 @@ export function createAmbientActionDirector(
     emitLifecycle({
       phase: terminal.status === "failed" || terminal.status === "rejected"
         ? "failed"
-        : "released",
+        : terminal.status === "completed" ? "completed" : "released",
       candidateId,
       source: entry.candidate.source,
       atMs: now(),
-      durationMs: Math.max(0, now() - entry.startedAtMs),
-      reason: terminal.status === "completed"
-        ? "ambient_action_completed"
-        : stoppedReason,
+      ...(terminal.status === "completed"
+        ? {}
+        : { reason: stoppedReason }),
       terminalStatus: terminal.status,
       metadata: entry.candidate.metadata,
-      emotionLabel: getEmotionLabel(entry.candidate),
-      motion: entry.candidate.motion,
-      parameterPlan: entry.candidate.parameterPlan,
+      emotionLabel: entry.candidate.parameterPlan.emotion_label,
     });
   }
 
@@ -251,42 +204,6 @@ export function createAmbientActionDirector(
     if (!Number.isFinite(candidate.expiresAt) || candidate.expiresAt <= currentTime) {
       return reject(candidate, "ambient_action_expired");
     }
-    if (candidate.motion.kind !== "semantic_intent") {
-      return reject(candidate, "ambient_action_kind_invalid");
-    }
-    const intent = candidate.motion.intent;
-    if (intent.motion_resource_id || intent.expression_resource_id) {
-      return reject(candidate, "ambient_action_resource_forbidden");
-    }
-    if (
-      !intent.motion_steps
-      || intent.motion_steps.length < 1
-      || intent.motion_steps.length > MAX_IDLE_MOTION_STEPS
-    ) {
-      return reject(candidate, "ambient_action_steps_invalid");
-    }
-    if (
-      (candidate.source === "material_composition" && !candidate.parameterPlan)
-      || (candidate.source !== "material_composition" && candidate.parameterPlan)
-    ) {
-      return reject(candidate, "ambient_action_parameter_plan_invalid");
-    }
-    if (candidate.parameterPlan) {
-      const plan = parseSemanticParameterPlan(candidate.parameterPlan);
-      if (
-        candidate.source !== "material_composition"
-        || !plan.ok
-        || plan.value.mode !== "idle"
-        || plan.value.model_id !== intent.model_id
-        || plan.value.profile_id !== intent.profile_id
-        || plan.value.profile_revision !== intent.profile_revision
-        || !plan.value.parameters.some((parameter) =>
-          (parameter.keyframes?.length ?? 0) > 2)
-      ) {
-        return reject(candidate, "ambient_action_parameter_plan_invalid");
-      }
-    }
-
     const contextReason = getContextRejectionReason(dependencies.getContext());
     if (contextReason) {
       return reject(candidate, contextReason);
@@ -345,10 +262,6 @@ export function createAmbientActionDirector(
       source: normalizedCandidate.source,
       atMs: startedAtMs,
       durationMs,
-      metadata: normalizedCandidate.metadata,
-      emotionLabel: getEmotionLabel(normalizedCandidate),
-      motion: normalizedCandidate.motion,
-      parameterPlan: normalizedCandidate.parameterPlan,
     });
     if (activeEntry) {
       activeEntry.releaseRequested = true;
@@ -397,10 +310,6 @@ export function createAmbientActionDirector(
   };
 }
 
-function isContextAdmissible(context: AmbientActionContext): boolean {
-  return getContextRejectionReason(context) === null;
-}
-
 function shouldReleaseForContext(
   reason: AmbientActionRejectionReason | null,
 ): boolean {
@@ -408,10 +317,6 @@ function shouldReleaseForContext(
     || reason === "ambient_action_model_unavailable"
     || reason === "ambient_action_disabled"
     || reason === "ambient_action_microphone_active";
-}
-
-export function isAmbientActionContextAdmissible(context: AmbientActionContext): boolean {
-  return isContextAdmissible(context);
 }
 
 function getContextRejectionReason(

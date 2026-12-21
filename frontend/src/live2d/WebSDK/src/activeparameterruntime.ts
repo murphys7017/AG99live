@@ -314,8 +314,7 @@ export class ActiveParameterRuntime {
       this.speechSignals.onSpeechPosture();
       this.speechSignals.onSpeechPosture = undefined;
     }
-    const lipSyncDiagnosticSourceId = execution.directPlan.contributions.length === 0
-      && execution.lipSyncContributionCount > 0
+    const lipSyncDiagnosticSourceId = execution.lipSyncContributionCount > 0
       ? this.speechSignals.getLipSyncDiagnosticSourceId()
       : null;
     if (execution.directPlan.shouldLogFrame && planState) {
@@ -338,19 +337,28 @@ export class ActiveParameterRuntime {
         })),
       });
       planState.diagnosticFrameCount += 1;
-    } else if (lipSyncDiagnosticSourceId) {
+    }
+    if (lipSyncDiagnosticSourceId) {
       console.info("[LAppModel] Active parameter frame resolved.", {
         mode: "lip_sync",
         audioSourceId: lipSyncDiagnosticSourceId,
-        parameters: execution.parameters.map((parameter) => ({
-          parameterId: parameter.parameterIdRaw,
-          baseValue: parameter.baseValue,
-          unclampedValue: parameter.unclampedValue,
-          value: parameter.value,
-          clamped: parameter.clamped,
-          contributions: parameter.contributions,
-        })),
+        directPlanContributionCount: execution.directPlan.contributions.length,
+        lipSyncContributionCount: execution.lipSyncContributionCount,
+        parameters: execution.parameters
+          .filter((parameter) => parameter.contributions.some(
+            (contribution) => contribution.owner === "lip_sync",
+          ))
+          .map((parameter) => ({
+            parameterId: parameter.parameterIdRaw,
+            baseValue: parameter.baseValue,
+            unclampedValue: parameter.unclampedValue,
+            value: parameter.value,
+            clamped: parameter.clamped,
+            contributions: parameter.contributions,
+          })),
       });
+    }
+    if (lipSyncDiagnosticSourceId) {
       this.speechSignals.markLipSyncDiagnosticFrameLogged(lipSyncDiagnosticSourceId);
     }
     return {

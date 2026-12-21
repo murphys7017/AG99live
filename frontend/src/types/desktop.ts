@@ -145,7 +145,7 @@ interface DesktopMotionPlaybackRecordBase {
   id: string;
   createdAt: string;
   source: string;
-  payloadKind: "semantic_intent" | "semantic_motion_resource" | "speech_only";
+  payloadKind: "semantic_intent" | "semantic_motion_resource" | "speech_only" | "parameter_plan";
   messageId: string;
   turnId: string | null;
   playbackTurnId: string | null;
@@ -161,6 +161,12 @@ interface DesktopMotionPlaybackRecordBase {
 }
 
 export type DesktopMotionPlaybackRecord =
+  | (DesktopMotionPlaybackRecordBase & {
+    payloadKind: "parameter_plan";
+    plan: MotionPlanPayload;
+    semanticMotion?: null;
+    motion?: null;
+  })
   | (DesktopMotionPlaybackRecordBase & {
     payloadKind: "semantic_intent" | "speech_only";
     plan: MotionPlanPayload;
@@ -387,7 +393,7 @@ export interface DesktopMotionTuningSamplesStatus {
 
 export interface DesktopMotionPreviewStatus {
   requestId: string;
-  source: "compiled_semantic_motion";
+  source: "parameter_plan";
   status:
     | "requested"
     | "started"
@@ -424,12 +430,6 @@ export type DesktopRuntimeCommand =
   | { type: "toggle_mic_capture" }
   | { type: "set_ptt_mode"; enabled: boolean }
   | { type: "set_ptt_key_binding"; binding: DesktopPttKeyBinding }
-  | {
-    type: "preview_compiled_semantic_motion";
-    requestId: string;
-    semanticMotion: CompiledSemanticMotion;
-    assistantText?: string;
-  }
   | {
     type: "preview_recorded_parameter_plan";
     requestId: string;

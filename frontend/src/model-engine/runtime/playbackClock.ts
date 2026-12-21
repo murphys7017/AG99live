@@ -27,7 +27,7 @@ export interface MotionPlaybackClockContext {
 export type MotionTimelinePreparationResult =
   | {
     status: "prepared";
-    source: "queued_motion" | "speech_only";
+    source: "queued_motion";
   }
   | {
     status: "not_applicable";
@@ -36,7 +36,7 @@ export type MotionTimelinePreparationResult =
   | {
     status: "failed";
     reason: string;
-    source?: "queued_motion" | "speech_only";
+    source?: "queued_motion";
   };
 
 export type PerformanceCurveTimelineResolution =
