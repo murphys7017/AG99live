@@ -307,7 +307,10 @@ class AudioAnalysisRuntime:
             stream.failure_reason = f"audio_analysis_file_read_failed:{type(exc).__name__}"
         finally:
             stream.closed = True
-            self._enqueue_terminal(stream)
+            if stream.failure_reason:
+                self._enqueue_terminal(stream)
+            else:
+                await stream.queue.put(None)
 
     async def _enqueue_file_chunk(
         self,
