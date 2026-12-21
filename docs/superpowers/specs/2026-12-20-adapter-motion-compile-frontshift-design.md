@@ -20,7 +20,7 @@
 
 ## 1.1 当前进度快照
 
-审阅基线（本轮修改前）：2026-12-16，AG99live `main` 工作区干净，HEAD 为 `5b0b2408`，与 `origin/main` 同步。AstrBot 磁盘配置选择 `Mk6_1.0`；这不证明运行中的 Electron/AstrBot 进程已加载当前构建。源码实现状态与桌面实测状态必须分开记录。
+审阅基线：2026-12-16，AG99live `main` 的 HEAD 为 `854e14e6`，本地领先 `origin/main` 一个提交。该提交的 post-commit hook 已同步 Adapter；本轮清理尚未提交或部署。Electron 生产构建已通过，但运行中的桌面进程是否加载新构建仍未确认。AstrBot 磁盘配置选择 `Mk6_1.0`；源码实现状态与桌面实测状态必须分开记录。
 
 | 工作流 | 当前实现 | 验收状态 |
 | --- | --- | --- |
@@ -32,8 +32,8 @@
 | OLV 累计动作 | `IncrementalOutputSession` 在 revision 发送前调用 Adapter compiler；桌面只追加校验后的计划前缀。空且已完成的 motion stream 可单次请求 speech-only plan | Python 生产路径和 fallback 协议已接通；真实流式音频/动作同步仍待验收 |
 | Pre-action | Python `PreActionRuntime` 生成、校验 intent，通过 `MotionPlanService` 编译并发送 `olv.pre_action.v2` 参数计划 | Electron 校验计划与 Profile 身份、有效期后直接交给既有参数执行器；不再本地编译 |
 | 环境与素材动作 | Adapter `AmbientMotionScheduler`、`MaterialMotionComposer` 和 MotionPlanService 负责候选调度、曲线组合及编译；`OutputSegmentCoordinator` 处理回复段素材动作 | 生产链已改用 `output.ambient_action`；桌面 `AmbientActionDirector` 仍负责实时准入、释放和终态反馈 |
-| Idle motion wire | Electron 有 `output.idle_motion` parser/observer；源码内未发现 Adapter 一方 sender | 保持“无生产 sender”的确认结论；不得据消费代码推断已迁移，也不为它新增 sender |
-| Web Motion Lab | 浏览器提交 raw intent/轴编辑值到 Adapter preview API；Adapter 编译或校验保存的 parameter plan 后发送桌面预览 | 生产预览入口已接入 Python；历史 `compiled_semantic_motion` 仅作样例/诊断 DTO，不再作为编译输入 |
+| 环境动作执行 | 没有独立的 `output.idle_motion` wire；Adapter 发送 `output.ambient_action`，Electron `AmbientActionDirector` 做实时准入、释放并调用现有参数计划执行器 | Adapter 编译与桌面执行职责已分开；`idle_motion` 仅作为内部动作来源/owner 名称 |
+| Web Motion Lab | 浏览器提交 raw intent/轴编辑值到 Adapter preview API；Adapter 编译或校验保存的 parameter plan 后发送桌面预览 | 源码与仓库内控制页构建产物均使用 raw-intent -> Adapter -> parameter-plan 路径；真实桌面加载与播放仍待验收 |
 | Electron / bridge 预览 | `previewMotionIntent()` 只允许已由 Adapter 编译的动作资源；`previewRecordedParameterPlan()` 校验身份后重放计划 | Electron 不再编译 raw semantic intent 或历史 compiled semantic DTO |
 | 版本与运行证据 | Python 3.12 compileall、protocol manifest、完整 TypeScript typecheck、Adapter 控制页生产构建和 `git diff --check` 已通过；协议边界烟测接受合法上下文、拒绝旧 revision/未知字段。构建产物提交 raw `engine.motion_intent.v4`，不含旧 `compiled_semantic_motion` 编译输入 | 静态检查不覆盖真实 AstrBot、TTS、OLV、模型参数和嘴型观感 |
 | Mk6 模型口型声明 | Mk6 的 `.model3.json` 将 `ParamMouthOpenY` 放在 `LipSync` 组；Physics 将其作为输入驱动 `PhyMouth1/2` | 源码与 AstrBot 部署目录声明一致，磁盘配置选择 `Mk6_1.0`；运行进程加载状态和桌面观感尚未验收 |
@@ -84,9 +84,9 @@ Mk6 源码与 AstrBot 部署目录中的模型都声明 `ParamMouthOpenY`，当�
 - OLV 的 `pcmTimelinePlayback.ts` 对首批特征等待 120 ms；超时只允许音频继续起播，track 保持 pending/ready 生命周期，后续迟到帧仍可恢复并驱动当前播放段。缓存 WAV 由 Adapter 启动后台分析后立即发布输出段，不再同步等待首批特征。首批等待是否仍影响实际口型，需要纳入现场诊断。
 - `speechOutputRuntime.ts` 建立音频输出图；`conversationPlaybackAudioRuntime.ts` 将音频与 lip-sync 时间线连接。它们拥有桌面播放职责，不是分析服务。
 
-### 3.2 动作链路
+### 3.2 迁移前动作链路基线
 
-当前生产编译/组合调用点逐项如下。删除 compiler 前必须逐项断开这些上游调用，并跟踪其下游播放入口：
+以下是迁移前 TS 编译/组合调用点快照，用于审计生产入口是否都已切换；其中列出的 compiler、composer 和 scheduler 路径不是当前生产实现，不应作为待删除文件清单。
 
 | TS 定义 | 真实上游调用与下游 | 迁移判断 |
 | --- | --- | --- |
@@ -271,25 +271,21 @@ MotionPlanService 的执行顺序属于协议行为，按现有 TS stage 顺序�
 
 `MotionPlanService` 只执行纯编译与素材组合，不创建 Turn、Segment、播放时钟、参数混合器或新的持久化配置。Profile、素材 catalog 和配置从 `runtime.StateStore` 当前权威状态读取。
 
-### 6.2 所有必须改用 Adapter 编译的入口
+### 6.2 当前生产入口与职责
 
-| 当前入口 | 当前 TS 接入 | 目标处理 |
+| 入口 | 当前生产路径 | 迁移状态与剩余验收 |
 | --- | --- | --- |
-| 普通对话动作 | `output.segment.v6` 的 motion slot -> `useModelEngine` / `motionStart.ts` | `OutputSegmentCoordinator` 发布前编译；桌面直接接收 plan |
-| 延迟动作结果 | `DeferredMotionDelivery` -> `output.segment_motion` | Adapter 在延迟发送前编译；身份仍使用原 Turn/Message |
-| OLV 动作初始值及累计 revision | `IncrementalOutputSession.publish_motion_result` -> `watchStreamedExpression.ts` | Adapter 对完整累计前缀逐次编译并发 plan revision；保留原 segment 锚点、revision 顺序和终态 |
-| Pre-action | `runtime/pre_action.py` 发 intent -> `useModelEngine.startPreAction` 编译 | Provider/fallback intent 校验后，axis/sequence 意图由同一服务编译为 plan；已登记 `motion_resource_id` 仍走已有资源执行契约，不改造成参数轨迹。保留 request id 和 expiry |
-| Idle motion wire | `idleMotionProtocol.ts` 支持 `output.idle_motion` semantic intent；当前仓库未发现对应的一方 Adapter 发送点 | Phase 0 搜索确认实际生产者；有活动来源时必须在 Adapter 编译后发送 plan。若没有活动来源，Phase 6 删除未使用的 TS parser/observer，不为它新增 producer |
-| 本地 ambient 候选 | `ambientActionScheduler.ts::createLocalCandidate` 构造 intent，再由桌面编译 | 计时/候选生成迁至现有 Feature Runtime；Adapter 直接发送 plan，桌面只做实际接纳/释放 |
-| 对话段素材动作 | `OutputSegmentCoordinator._publish_material_recipe` 发有 Turn 的 `output.ambient_recipe` -> `useModelEngine.prepareInteractionMaterialRecipe` | 保留 Adapter 当前 recipe 选择；Adapter 立即组合/编译，并发有 Turn/原 message_id 的 `output.ambient_action`。桌面等原 Segment timeline 起播后接纳 |
-| 主动素材动作 | `passive_behavior.py` 的 AstrBot Provider 选 recipe -> 无 Turn 的 `output.ambient_recipe` -> `ambientActionScheduler` | 保留 AstrBot Provider 的 recipe 选择；Adapter Feature Runtime 负责接收、组合/编译和调度，发无 Turn 的 `output.ambient_action`。桌面 Director 只负责实际接纳/释放 |
-| Ambient 定时策略 | `ambientActionScheduler.ts` 的 timer/cooldown/候选选择 | 后续阶段迁入现有 `FeatureRuntimeManager` 的一个静态注册 feature；通过新 `system.ambient_action_state` 汇报 admitted/rejected/terminal 事实。不要在 Adapter 复制桌面动作 ledger |
-| Web Motion Lab / Profile tuning 预览 | `ControlPanelApp.vue` 发送原始 intent；轴调整预览在浏览器构造 `compiled_semantic_motion` | UI 将编辑值序列化为原始 `engine.motion_intent.v4.axis_values`/`motion_steps`，发送到现有 Adapter preview API；Adapter 校验 Profile 身份并调用统一 compiler，再通过现有 `system.motion_preview` 发送 parameter plan。只读 `compiled_semantic_motion` 可作为结果/样本 DTO，不作为执行输入 |
-| Speech-only motion | `useModelEngine.ts` 在时间线开始/时长就绪时确认该段无其他动作，再由 `speechOnlyMotion.ts` 构造并编译 | 完整文件路径由 Adapter 在发布段前为无动作段生成 speech-only plan。OLV 路径由桌面在 motion stream 完成且无 plan 后发送一次 `system.speech_only_motion_request`；Adapter 使用已登记段身份和当前 Profile 编译并返回对应 plan。该单次请求只用于 OLV 的无动作 fallback，不参与普通动作和每个 OLV revision |
-| 手工预编译参数计划 | 已有 `engine.parameter_plan.v3` | 只做 schema/Profile 身份校验后透传，不二次编译 |
-| 完整 Live2D Motion Resource | `resourceCatalog.ts` / `playMotionResource` | 仍走已有注册资源执行链；不是语义编译器，不得转换成第二套参数轨迹 |
+| 普通对话动作 | `OutputSegmentCoordinator` 在发送 `output.segment.v7` 前调用 MotionPlanService；桌面解析并按原 Segment 时间线执行 `engine.parameter_plan.v3` | 代码迁移完成；普通 TTS 和终态场景仍需桌面验收 |
+| 延迟动作 | Adapter 在 `output.segment_motion` 发送前编译；桌面按原 Turn/Message 身份接收并用本地时间线拒绝过期动作 | 代码迁移完成；迟到、打断和断连场景待实测 |
+| OLV | `IncrementalOutputSession` 编译每个累计前缀并发送 v2 parameter-plan revision；桌面只校验身份并追加前缀。无 plan 的已完成流最多请求一次 speech-only plan | 代码迁移完成；音频同步、迟到结果和清理待实测 |
+| Pre-action | `PreActionRuntime` 校验 intent 并调用 MotionPlanService；桌面校验 Profile、request identity 和 expiry 后执行 | 代码迁移完成；Provider、取消和过期响应待实测 |
+| 环境与素材动作 | Adapter Feature Runtime、AmbientMotionScheduler、MaterialMotionComposer 和 MotionPlanService 发送 `output.ambient_action`；桌面 `AmbientActionDirector` 经 `useModelEngine.startIdleMotion()` 将 plan 交给 `ActiveParameterRuntime` | 没有独立 `output.idle_motion` wire；`idle_motion` 只用于内部来源/owner 分类。准入、释放、模型/Profile 切换待实测 |
+| Web Motion Lab 预览 | Web 发送 raw intent/轴编辑值至 Adapter preview API；Adapter 编译后通过 `system.motion_preview` 交给桌面 | 源码和仓库内构建产物均已确认使用 raw intent 与 parameter plan；仍需在 AstrBot 重载后验证桌面实际播放 |
+| 调参样例 DTO | `motionTuningPayload` 与 Adapter tuning store 保存/校验 `compiled_semantic_motion`，供历史样例和诊断信息使用 | 保留数据读写与只读解析；不作为生产编译输入 |
+| 记录计划预览 | `previewRecordedParameterPlan()` 接收 `engine.parameter_plan.v3`，校验模型/Profile 身份后调用现有播放器 | 不重新编译；预览事件来源标记为 `recorded_parameter_plan_preview` |
+| Live2D Motion Resource | 已登记资源仍走 `resourceCatalog` 与原资源播放链 | 保持资源执行契约，不改成参数轨迹 |
 
-环境动作策略迁移要晚于计划下发链稳定。桌面保留 `AmbientActionDirector`，由它检查当下连接、模型加载、用户/语音输入、对话、预览、活动动作和过期时间，并拥有参数级渐出。Adapter Feature Runtime 只拥有周期、冷却、recipe、局部候选和下一次触发决策。
+Adapter 拥有候选生成、周期、冷却、素材组合与编译；桌面 `AmbientActionDirector` 只根据连接、模型、播放和交互状态准入或释放候选。桌面参数混合、实时执行和终态反馈继续由现有运行时拥有。
 
 ### 6.3 编译上下文与连续性
 
@@ -491,7 +487,7 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 实施要求：
 
 1. 在 `schema_manifest.json` 将 `output_segment` 更新到 `output.segment.v7`、`pre_action` 更新到 `olv.pre_action.v2`，新增 `incremental_output=olv.incremental_output.v2`、`audio_features=ag99.audio_features.v1`、`ambient_action=ag99.ambient_action.v1`、`motion_runtime_context=ag99.motion_runtime_context.v1`、`speech_only_motion=ag99.speech_only_motion.v1`。motion context 是单向事件；speech-only request/result 使用固定子类型和严格校验。
-2. `output.idle_motion` 有活动 producer 时，为直接承载计划的载荷登记 schema；没有 producer 时不要添加这个协议。
+2. 当前已核对的 Adapter 与 Stream Host 路径均无 `output.idle_motion` producer；不登记该 schema，环境动作统一使用 `output.ambient_action`。
 3. 更新 `schema_versions.py`、Adapter parser/constants、生成脚本中的 `EXPORT_NAMES` 和 `frontend/src/types/protocolSchema.generated.ts`。
 4. `output.segment.v7` 更新 `protocol.ts` slot 类型、`inboundPayloads.ts` 校验、`inboundOutputDispatcher.ts`、`deferredMotionProtocol.ts` 与 SessionStore material 类型。
 5. OLV v2 更新 Adapter writer/解析入口、`frontend/src/adapter-connection/inbound/incrementalOutputProtocol.ts`、运动流接收器及清理逻辑。保留现有文本/音频序号、AudioCredit 和 motion terminal 规则。
@@ -503,9 +499,9 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 
 ### Phase 0：盘点、门槛和契约冻结
 
-**状态：部分完成。**主要调用链和音频协议已在源码中；本地 CPU/延迟基线、真实 TTS 对照、目标桌面资源数据及嘴型观感验收记录尚未完成。
+**状态：源码调用点盘点完成，性能与现场基线未完成。**已核对 Adapter、桌面和当前部署的 Stream Host；未发现独立 `output.idle_motion` 协议生产者，环境动作使用 `output.ambient_action`。本地 CPU/延迟基线、真实 TTS 对照、目标桌面资源数据及嘴型观感验收记录尚未完成。
 
-1. 对照 §3 和 §6.2 搜索每个 TS 编译/组合调用点，补齐本规格遗漏的生产入口后再动代码；单独确认 OLV 无动作时 speech-only request 的时序和身份清理。
+1. **源码盘点完成：**已核对 TS 编译/组合入口和 OLV speech-only 路径；当前未发现遗漏的 TS 生产 compiler/composer，也未发现 `output.idle_motion` producer。真实 OLV 时序和身份清理仍需运行验收。
 2. 录制当前基线：固定 10 段覆盖静音、清晰普通话、快慢语速、轻声、笑声/叹气和不同音色的 TTS 文件；记录完整 TTS 与 OLV 首音延迟 p50/p95、Electron renderer CPU、Adapter CPU/内存、GPU 显存基线和嘴型观感。
 3. 在 Python CPU 上实现当前 DSP 的离线 WAV 与分块 PCM 对照；测持续流 real-time factor、第一批帧时间、队列高水位、输出时间戳偏差及并行运行向量化服务时的显存增量。
 4. 冻结 audio feature、motion context、speech-only request/result 和 plan delivery schemas；确认 late OLV、打断、配置/Profile 切换的身份与失效规则。motion context 不得包含音频时钟，也不得作为 OLV 编译前置条件。
@@ -549,12 +545,12 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 
 ### Phase 4：OLV、Pre-action、Idle 和 Preview
 
-**状态：生产入口迁移完成。**Adapter 在 OLV motion revision 发送前调用 MotionPlanService，Pre-action 发送 Adapter 编译结果；空且完成的 motion stream 可单次请求 speech-only plan。桌面没有 `output.idle_motion` 的 Adapter 生产者；Web Motion Lab raw intent 由 Adapter 编译，桌面只复核并执行计划。
+**状态：生产入口迁移完成。**Adapter 在 OLV motion revision 发送前调用 MotionPlanService，Pre-action 发送 Adapter 编译结果；空且完成的 motion stream 可单次请求 speech-only plan。环境动作统一经 `output.ambient_action`；Web Motion Lab raw intent 由 Adapter 编译，桌面只复核并执行计划。
 
 1. **已接通：**每个累计 motion prefix 由 Adapter 编译为 parameter plan revision；`IncrementalOutputSession` 保持 stream identity、revision、去重和 wire send。
 2. **已接通：**OLV motion stream completed 且从未发布 plan 时，Desktop 只发一次 speech-only request；Adapter 核验 writer/stream/Profile 后编译返回 plan。超时或桌面 Timeline 终态后拒绝结果，不触发 TS 编译。
 3. **已接通：**Pre-action provider/fallback 通过 MotionPlanService 生成计划；保留 request expiry 和取消生命周期。
-4. 对 Phase 0 确认仍有活动 producer 的 `output.idle_motion` 先在 Adapter 编译；没有活动 producer 时记录为删除项，不加新 sender。
+4. **已核对：**当前 Adapter 与已部署 Stream Host 均无 `output.idle_motion` producer，桌面源码也无对应 parser；环境动作统一使用 `output.ambient_action`，不新增另一条协议。
 5. **已接通：**Web Motion Lab/tuning UI 提交原始 intent/轴编辑 DTO 给 Adapter；Adapter 编译后通过现有 desktop preview request 执行。
 6. 对过期/离线 desktop/忙碌 preview 维持明确 rejection，不由 UI 本地偷偷编译绕过。
 
@@ -580,7 +576,8 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 2. **已完成：**删除 `frontend/src/model-engine/compiler/`、`composer/`、`runtime/speechOnlyMotion.ts` 与旧 ambient scheduler；历史 DTO parser 已移入 `model-engine/history/`。
 3. **已完成：**保留桌面侧 PlaybackTimeline、活动段身份、Director 准入/释放及 parameter mixer；这些不是编译实现。
 4. **已完成：**当前架构、状态、Adapter README 和协议说明已更新为 Python 计划生产边界。
-5. 本轮不部署；运行目录同步仍由用户后续按既有部署流程执行。
+5. `854e14e6` 的 post-commit hook 已部署当时的 Adapter。当前清理尚未提交或部署；本轮 Electron typecheck/production build、Python 3.9 compileall 和 protocol manifest 检查已通过。仓库内 Web Motion Lab 构建产物包含 raw `engine.motion_intent.v4` 输入与 `engine.parameter_plan.v3` 结果路径；AstrBot 重载和真实桌面播放仍未验收。Python 3.12 与 Ruff 当前不可用。
+6. **本轮清理完成：**删除 TS 与 Python 中均无引用的 `MAX_IDLE_MOTION_STEPS`，并修正记录参数计划预览的来源标签。保留 `compiled_semantic_motion` 调参样例/诊断 DTO；实际回放使用单独的 `engine.parameter_plan.v3`。
 
 **代码完成条件：**生产 TS 没有 motion compiler/composer 或 raw audio analyzer；Python 是唯一语义计划/特征生产者；TypeScript 负责校验、按时钟执行和渲染。该条件已满足。全计划最终验收仍需 TS/Python 行为 parity 证据、目标桌面嘴型诊断以及真实 TTS/OLV/打断场景记录。
 
@@ -621,7 +618,7 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 | 普通语义动作 | Adapter 输出 v7 的 `engine.parameter_plan.v3`；Electron 不调用 compiler |
 | 延迟动作/OLV revision | 原 segment identity、prefix/revision/anchor 保持；桌面用本地 timeline 拒绝过期结果，不查询 Adapter 播放时钟 |
 | Speech-only fallback | 完整文件 absent 段由 Adapter 在发布前编译；OLV 仅在无 plan 的 motion stream completed 后单次请求，超时不回退到 TS |
-| Pre-action/Ambient | Adapter 生成计划；桌面只对真实运行状态做 admission/mix/release。Idle motion 按 Phase 0 producer 盘点结果处理 |
+| Pre-action/Ambient | Adapter 生成计划；桌面只对真实运行状态做 admission/mix/release。环境动作使用 `output.ambient_action`，不依赖独立 idle-motion wire |
 | Preview/tuning | UI 发送原始输入到 Adapter；Adapter 生成计划；桌面执行同一计划 |
 | Profile/settings 更新 | 旧快照结果被丢弃；新计划只引用同一有效 model/Profile/settings revision |
 | 连续动作交接 | governor 使用桌面最近启动计划提供的有界 hint；桌面仍独立执行 continuity handoff，motion context 不携带音频 elapsed/duration |
@@ -630,7 +627,7 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 
 - Audio：`frontend/src/live2d/lipSyncTimelineSink.ts`、`frontend/src/live2d/WebSDK/src/speechsignalruntime.ts`、`frontend/src/live2d/WebSDK/src/activeparameterruntime.ts`、`frontend/src/playback-timeline/speechOutputRuntime.ts`、`frontend/src/app/conversationPlaybackAudioRuntime.ts`
 - Audio Adapter：`astrbot_plugin_ag99live_adapter/runtime/output_segment_coordinator.py`、`runtime/incremental_output.py`、`services/media_service.py`、`protocol/binary_audio.py`
-- Motion compiler/composer：`frontend/src/model-engine/compiler/`、`frontend/src/model-engine/composer/`、`frontend/src/model-engine/runtime/motionStart.ts`、`runtime/watchStreamedExpression.ts`、`ambient/ambientActionScheduler.ts`、`ambient/ambientActionDirector.ts`
+- Desktop motion execution：`frontend/src/model-engine/runtime/motionStart.ts`、`frontend/src/model-engine/runtime/motionRuntimeScheduler.ts`、`frontend/src/model-engine/ambient/ambientActionDirector.ts`、`frontend/src/adapter-connection/inbound/ambientActionProtocol.ts`、`frontend/src/live2d/WebSDK/src/parametermixer.ts`、`frontend/src/live2d/WebSDK/src/activeparameterruntime.ts`
 - Motion Adapter：`astrbot_plugin_ag99live_adapter/motion/`、`live2d/scanner/motion_scan.py`、`live2d/scanner/scan.py`、`runtime/state.py`、`runtime/output_segment_coordinator.py`、`runtime/deferred_motion.py`、`runtime/incremental_output.py`、`runtime/pre_action.py`、`runtime/passive_behavior.py`
 - Web preview：`astrbot_plugin_ag99live_adapter/web_control.py::preview_motion`、`platform_adapter.py::request_motion_preview`、`frontend/src/web-control/ControlPanelApp.vue`
 - Protocol：`astrbot_plugin_ag99live_adapter/protocol/schema_manifest.json`、`protocol/schema_versions.py`、`frontend/src/types/protocolSchema.generated.ts`、`scripts/check_protocol_schema_manifest.py`

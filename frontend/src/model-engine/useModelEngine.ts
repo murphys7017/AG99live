@@ -718,7 +718,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
         turnId: null,
         playbackTurnId: null,
         playbackOrigin: "manual_preview",
-        startReason: "compiled_semantic_motion_preview",
+        startReason: "recorded_parameter_plan_preview",
         queuedDelayMs: 0,
         payloadKind: "parameter_plan",
         executionKind: "parameter_plan",
@@ -734,7 +734,7 @@ export function useModelEngine(dependencies: ModelEngineDependencies) {
     });
     if (startResult.status === "rejected") {
       state.lastCompileReason = startResult.reason.trim()
-        || "compiled_semantic_motion_preview_start_failed";
+        || "recorded_parameter_plan_preview_start_failed";
       setState("failed", state.lastCompileReason, null);
       return false;
     }

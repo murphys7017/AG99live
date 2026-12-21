@@ -17,7 +17,6 @@ MAX_MOTION_DURATION_MS = 15000
 # Step budget for the timed provider. Weighted plans have millisecond resolution.
 MIN_MOTION_STEPS = 1
 MAX_MOTION_STEPS = 8
-MAX_IDLE_MOTION_STEPS = 4
 
 
 def resolve_selected_semantic_axis_profile(

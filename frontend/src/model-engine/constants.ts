@@ -7,7 +7,6 @@ export const MIN_MOTION_SEQUENCE_STEPS = 1;
 // Weighted foreground plans can use every representable millisecond.
 export const MAX_MOTION_SEQUENCE_STEPS = MAX_MOTION_DURATION_MS;
 export const MAX_TIMED_EXPRESSION_STEPS = 8;
-export const MAX_IDLE_MOTION_STEPS = 4;
 // This is the per-parameter track capacity, not the ambient admission limit.
 export const MIN_PARAMETER_KEYFRAME_COUNT = 2;
 export const MAX_PARAMETER_KEYFRAME_COUNT = MAX_MOTION_SEQUENCE_STEPS + 1; // Includes the initial activation point.
