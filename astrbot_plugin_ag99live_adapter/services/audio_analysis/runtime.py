@@ -41,7 +41,6 @@ class _AudioAnalysisStream:
         default_factory=lambda: asyncio.Queue(maxsize=MAX_PCM_QUEUE_CHUNKS + 1)
     )
     buffer_space_available: asyncio.Event = field(default_factory=asyncio.Event)
-    first_features: asyncio.Future[str] | None = None
     worker: asyncio.Task[None] | None = None
     producer: asyncio.Task[None] | None = None
     buffered_bytes: int = 0
@@ -269,7 +268,6 @@ class AudioAnalysisRuntime:
             processor=AudioDspProcessor(sample_rate, state=speech_state),
             state=speech_state,
             predecessor=predecessor,
-            first_features=asyncio.get_running_loop().create_future(),
         )
         return stream
 
@@ -413,8 +411,6 @@ class AudioAnalysisRuntime:
             await self._publish_unavailable(stream, stream.failure_reason)
         finally:
             stream.buffer_space_available.set()
-            if stream.first_features and not stream.first_features.done():
-                stream.first_features.set_result("unavailable")
             if stream.failure_reason:
                 stream.state.reset()
                 if stream.producer is not None and not stream.producer.done():
@@ -444,8 +440,6 @@ class AudioAnalysisRuntime:
             sent = False
         if not sent:
             stream.failure_reason = "audio_analysis_feature_send_failed"
-            if stream.first_features and not stream.first_features.done():
-                stream.first_features.set_result("unavailable")
             return False
         if frames:
             intensities = [frame.lip_sync_intensity for frame in frames]
@@ -478,8 +472,6 @@ class AudioAnalysisRuntime:
                 (time.monotonic() - stream.started_at) * 1000,
             )
         stream.feature_seq += 1
-        if stream.first_features and not stream.first_features.done():
-            stream.first_features.set_result("ready")
         if final:
             logger.info(
                 "Audio analysis completed: turn_id=%s message_id=%s sequence=%s "
@@ -515,8 +507,6 @@ class AudioAnalysisRuntime:
             stream.min_lip_sync_intensity,
             stream.max_lip_sync_intensity,
         )
-        if stream.feature_seq > 0 and stream.first_features and not stream.first_features.done():
-            stream.first_features.set_result("unavailable")
         envelope = build_output_audio_features(
             turn_id=stream.identity.turn_id,
             message_id=stream.identity.message_id,
@@ -532,8 +522,6 @@ class AudioAnalysisRuntime:
             await self._send_json(envelope)
         except Exception:  # noqa: BLE001
             pass
-        if stream.first_features and not stream.first_features.done():
-            stream.first_features.set_result("unavailable")
 
     def _enqueue_terminal(self, stream: _AudioAnalysisStream) -> None:
         try:

@@ -274,6 +274,30 @@ function cloneMotionPlaybackRecord(
         plan: null,
       } satisfies DesktopMotionPlaybackRecord;
     }
+    if (payloadKind === "parameter_plan") {
+      const plan = cloneSemanticParameterPlan(record.plan);
+      if (!plan) {
+        console.warn("[DesktopBridge] invalid parameter plan playback record ignored.", {
+          schemaVersion: isObject(record.plan)
+            ? normalizeText(record.plan.schema_version)
+            : "",
+        });
+        return null;
+      }
+      return {
+        ...(record as unknown as DesktopMotionPlaybackRecord),
+        payloadKind,
+        messageId: normalizeText(record.messageId),
+        playbackTurnId,
+        motionSource: normalizeOptionalText(record.motionSource),
+        emotionLabel: normalizeText(record.emotionLabel) || plan.emotion_label,
+        mode: plan.mode,
+        diagnostics: diagnostics as DesktopMotionPlaybackRecord["diagnostics"],
+        plan,
+        semanticMotion: null,
+        motion: null,
+      } satisfies DesktopMotionPlaybackRecord;
+    }
     if (
       payloadKind !== "semantic_intent"
       && payloadKind !== "speech_only"

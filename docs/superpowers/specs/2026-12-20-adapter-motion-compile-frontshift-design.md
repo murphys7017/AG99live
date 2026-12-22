@@ -20,12 +20,12 @@
 
 ## 1.1 当前进度快照
 
-当前源码基线：`main` 的代码 HEAD 为 `76db3730`，本地比 `origin/main` 多四个提交。最近提交继续修正音频分析背压/信用对齐/缓存分析排空，并把流式动作计划绑定到活动 Profile。源码更新本身不能证明 AstrBot 插件已重载或 Electron 进程已更新；现场测试应先确认 Adapter 与桌面端确实运行这一组匹配构建。磁盘配置选择 `Mk6_1.0`，但运行进程加载状态仍需在目标机器确认。源码实现状态与桌面实测状态必须分开记录。
+当前仓库 HEAD 为 `e1900988`，本地比 `origin/main` 多三个提交。迁移相关的最新代码提交为 `18c4d6b4`，修正音频分析突发队列容量；后续两个提交只涉及旧 C++ 渲染器，不属于本计划范围。源码更新本身不能证明 AstrBot 插件已重载或 Electron 进程已更新；现场测试应先确认 Adapter 与桌面端确实运行匹配构建。磁盘配置选择 `Mk6_1.0`，但运行进程加载状态仍需在目标机器确认。源码实现状态与桌面实测状态必须分开记录。
 
 | 工作流 | 当前实现 | 验收状态 |
 | --- | --- | --- |
-| 音频特征生产 | Adapter `AudioAnalysisRuntime` 已接入缓存 WAV 与 OLV PCM，输出 `ag99.audio_features.v1`；现在记录首批/总帧数及口型强度范围 | 用户桌面实测中 Live2D 嘴部始终闭合；源码有诊断，根因和修复效果仍待现场确认 |
-| Live2D 消费 | `lipSyncTimelineSink` 按 Turn/Segment 身份采样；`SpeechSignalRuntime`、`ActiveParameterRuntime` 和 `ActiveParameterMixer` 记录采样摘要与实际口型参数贡献 | 端到端代码路径和诊断点已核对；尚无目标桌面的特征帧、最终写入值和观感证据 |
+| 音频特征生产 | Adapter `AudioAnalysisRuntime` 已接入缓存 WAV 与 OLV PCM，输出 `ag99.audio_features.v1`；现在记录首批/总帧数及口型强度范围 | 先前桌面日志显示特征流中途进入 non-ready 终态；旧队列容量小于 PCM credit window，`18c4d6b4` 已对齐容量。远端重载后的复测仍待完成 |
+| Live2D 消费 | `lipSyncTimelineSink` 按 Turn/Segment 身份采样；`SpeechSignalRuntime`、`ActiveParameterRuntime` 和 `ActiveParameterMixer` 记录采样摘要与实际口型参数贡献 | 旧日志确认有口型参数帧提交，但一个约 5.84 秒的段仅采到 31 帧、缺失 319 帧；队列修复后的完整采样与视觉效果尚未复核 |
 | TypeScript 音频分析 | 当前 `frontend/src` 未发现 `AnalyserNode`、FFT/RMS 或口型特征推导实现；桌面链路消费 Adapter 特征 | 已从当前生产路径移出；Phase 6 不得重复删除不存在的分析器 |
 | Adapter MotionPlanService | 已支持单姿态、weighted/timed sequence、关系约束、性能预算、语音姿态和素材组合；普通段、OLV、Pre-action、speech-only 与 preview 已调用 | 生产路径唯一由 Python 编译；与旧 TS 实现的完整行为等价尚未通过固定样本或实测建立，不把静态接线当作 parity 证据 |
 | 普通段与延迟动作 | `OutputSegmentCoordinator` 在发布前编译 motion slot；晚到结果保留原段身份并使用已缓存音频时长或从缓存文件读取时长 | 生产编译已接通；迟到、TTS 失败和时序边界仍须在真实输出链验收 |
@@ -35,12 +35,17 @@
 | 环境动作执行 | 没有独立的 `output.idle_motion` wire；Adapter 发送 `output.ambient_action`，Electron `AmbientActionDirector` 做实时准入、释放并调用现有参数计划执行器 | Adapter 编译与桌面执行职责已分开；`idle_motion` 仅作为内部动作来源/owner 名称 |
 | Web Motion Lab | 浏览器提交 raw intent/轴编辑值到 Adapter preview API；Adapter 编译或校验保存的 parameter plan 后发送桌面预览 | 源码与仓库内控制页构建产物均使用 raw-intent -> Adapter -> parameter-plan 路径；真实桌面加载与播放仍待验收 |
 | Electron / bridge 预览 | `previewMotionIntent()` 只允许已由 Adapter 编译的动作资源；`previewRecordedParameterPlan()` 校验身份后重放计划 | Electron 不再编译 raw semantic intent 或历史 compiled semantic DTO |
+| 桌面动作记录快照 | DesktopBridge 对 `motionPlaybackRecords` 做严格联合类型克隆 | 已补齐 `parameter_plan` 记录分支，避免有效记录被按未知 payload 丢弃；此问题影响记录快照，不是实时动作播放或嘴型中断原因 |
 | 版本与运行证据 | Python 3.12 compileall、protocol manifest、完整 TypeScript typecheck、Adapter 控制页生产构建和 `git diff --check` 已通过；协议边界烟测接受合法上下文、拒绝旧 revision/未知字段。构建产物提交 raw `engine.motion_intent.v4`，不含旧 `compiled_semantic_motion` 编译输入 | 静态检查不覆盖真实 AstrBot、TTS、OLV、模型参数和嘴型观感 |
 | Mk6 模型口型声明 | Mk6 的 `.model3.json` 将 `ParamMouthOpenY` 放在 `LipSync` 组；Physics 将其作为输入驱动 `PhyMouth1/2` | 源码与 AstrBot 部署目录声明一致，磁盘配置选择 `Mk6_1.0`；运行进程加载状态和桌面观感尚未验收 |
 
 ### 当前嘴型故障判断
 
-已确认的是“测试时嘴部不动”，尚未确认根因。源码现在记录 Adapter 首批与总特征范围、前端接受/等待/播放采样摘要，以及 Cubism mixer 的口型参数贡献。采样源 ID 带有 Turn/Segment 身份，可用一组日志定位第一处断点；当前仓库仍没有用户桌面的这组运行记录，因此不能判定是 DSP 输出、事件身份、播放采样、模型配置还是参数混合造成。
+已有桌面日志把故障缩小到音频特征流。一个约 5.84 秒的 segment 记录了 `sampleCount=31`、`missingFrameCount=319`；同一段在 `featureSeq=27` 还有一条被接受的特征事件。当前 `useTurnPlaybackSessionStore` 只对首批或非 `ready` 状态记录这类事件，因此 `featureSeq=27` 是非 ready 终态，不是普通特征批次。另一段在首批等待处明确记录 `status=unavailable`。桌面因此会清空该段已缓存特征，后续播放时没有可采样帧。
+
+这组旧日志同时出现 `lipSyncContributionCount=1` 的参数提交，说明口型消费路径至少曾提交过信号；不能把故障简单归结为模型没有口型参数。现有浏览器导出折叠了 payload 字段，缺少 Adapter 的 `Audio analysis unavailable` 原因，因而无法仅凭附件确认终态的具体 reason。
+
+源码对照发现，旧 Adapter 分析队列容量为 8，而 OLV PCM credit window 允许 64 个 frame；队列满会终止分析并发布 unavailable。提交 `18c4d6b4` 将队列容量对齐至 `WINDOW_FRAMES`，并为 terminal marker 增加一个槽位，且增加了完整 credit window 的输入验证。附件日志早于该提交，现象与队列溢出路径吻合；因此队列溢出是当前最可能根因，但修复效果仍须在部署并重载新版本后现场确认。
 
 首批特征等待边界已经修正：Electron 在首批 PCM 预缓冲后最多等待 120 ms；超时只释放音频起播，不把当前特征轨标为 unavailable，后续仍可接收并采样迟到特征。缓存 WAV 由 Adapter 启动后台分析后立即发布输出段，分析完成后继续发送特征。两种路径仍需分别验证，不能把等待超时推断成所有 TTS 都会闭嘴。
 
@@ -609,8 +614,8 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 
 代码迁移阶段已经完成，不再安排新的 TS compiler/composer/scheduler 删除工作。下一步按以下顺序收尾；目标桌面实测由用户执行，源码和静态检查不能替代现场结果。
 
-1. **确认运行版本。**当前源码 HEAD 为 `76db3730`，本地比 `origin/main` 多四个提交。测试前确认 Adapter 与 Electron 均已更新到对应构建并完成重载，确认实际模型为 `Mk6_1.0`；不能用旧运行进程的结果判断这些提交。
-2. **先验收嘴型和音频时序。**分别测试完整 WAV 与 OLV，记录同一 Turn/Segment 身份下 Adapter 特征首批/总帧、桌面接收与采样、最终口型参数贡献及播放时序。重点确认嘴型是否持续跟随音频、特征迟到时音频是否照常播放、打断后是否清理。按 §1 的诊断顺序定位第一处断点。
+1. **确认运行版本。**当前仓库 HEAD 为 `e1900988`，本地比 `origin/main` 多三个提交；迁移相关代码基线为 `18c4d6b4`。测试前确认实际运行的 Adapter 已包含该队列修复且进程已重载，桌面端与 Adapter 协议版本匹配，并确认模型为 `Mk6_1.0`；不能用修复前日志判断当前效果。
+2. **先复测嘴型和音频时序。**分别测试完整 WAV 与 OLV。对同一 Turn/Segment 核对 Adapter 是否正常完成分析、是否出现 unavailable 及其 reason、桌面接收帧范围、采样数/缺失数、最终口型参数贡献和播放时序。重点确认长段特征没有在播放中途终止、嘴型持续跟随音频、打断后正确清理。附件中的折叠日志只作为修复前证据，不替代这次复测。
 3. **根据实测决定是否修代码。**只有现场日志或可复现输入指出明确失败边界时才修改；一次只处理已定位的问题，再由用户复验。不要以扩大测试数量、模拟整条播放链或静态配置检查代替嘴型结果。
 4. **功能稳定后再测资源收益。**记录当前 Electron renderer CPU、Adapter CPU/内存和从音频进入到特征可用的延迟；没有迁移前同场景基线时只报告当前值，不宣称性能提升。若音频/动作体验不稳定，先不做收益结论。
 5. **再审查是否还有计算值得迁移。**以职责和实测负载判断：需要本机设备/窗口权限、播放时钟、参数混合或 Cubism 状态的代码留在 Electron；可由 Adapter 依据模型/配置/媒体输入完成的语义计算才列候选。逐项说明受益和新增延迟后再排期，不按代码行数追求迁移比例。
