@@ -20,7 +20,7 @@
 
 ## 1.1 当前进度快照
 
-当前仓库 HEAD 为 `e1900988`，本地比 `origin/main` 多三个提交。迁移相关的最新代码提交为 `18c4d6b4`，修正音频分析突发队列容量；后续两个提交只涉及旧 C++ 渲染器，不属于本计划范围。源码更新本身不能证明 AstrBot 插件已重载或 Electron 进程已更新；现场测试应先确认 Adapter 与桌面端确实运行匹配构建。磁盘配置选择 `Mk6_1.0`，但运行进程加载状态仍需在目标机器确认。源码实现状态与桌面实测状态必须分开记录。
+当前仓库 HEAD 为 `2b020e46`。迁移相关代码基线仍包含 `18c4d6b4` 的音频分析队列容量修复；后续桌面动作记录快照修复和 Web 控制页状态拆分没有改变 Adapter/桌面协议。当前工作区继续拆分了 Web Motion Lab 与 Profile/样本状态，并重建了 AstrBot 实际加载的控制页 bundle。源码更新本身不能证明 AstrBot 插件已重载或 Electron 进程已更新；现场测试应先确认 Adapter 与桌面端确实运行匹配构建。磁盘配置选择 `Mk6_1.0`，但运行进程加载状态仍需在目标机器确认。源码实现状态与桌面实测状态必须分开记录。
 
 | 工作流 | 当前实现 | 验收状态 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@
 | Pre-action | Python `PreActionRuntime` 生成、校验 intent，通过 `MotionPlanService` 编译并发送 `olv.pre_action.v2` 参数计划 | Electron 校验计划与 Profile 身份、有效期后直接交给既有参数执行器；不再本地编译 |
 | 环境与素材动作 | Adapter `AmbientMotionScheduler`、`MaterialMotionComposer` 和 MotionPlanService 负责候选调度、曲线组合及编译；`OutputSegmentCoordinator` 处理回复段素材动作 | 生产链已改用 `output.ambient_action`；桌面 `AmbientActionDirector` 仍负责实时准入、释放和终态反馈 |
 | 环境动作执行 | 没有独立的 `output.idle_motion` wire；Adapter 发送 `output.ambient_action`，Electron `AmbientActionDirector` 做实时准入、释放并调用现有参数计划执行器 | Adapter 编译与桌面执行职责已分开；`idle_motion` 仅作为内部动作来源/owner 名称 |
-| Web Motion Lab | 浏览器提交 raw intent/轴编辑值到 Adapter preview API；Adapter 编译或校验保存的 parameter plan 后发送桌面预览 | 源码与仓库内控制页构建产物均使用 raw-intent -> Adapter -> parameter-plan 路径；真实桌面加载与播放仍待验收 |
+| Web Motion Lab | 浏览器提交 raw intent/轴编辑值到 Adapter preview API；Adapter 编译或校验保存的 parameter plan 后发送桌面预览 | 源码和刚重建的控制页 bundle 均使用 raw-intent -> Adapter -> parameter-plan 路径；SSE 生命周期、预览和实例身份状态已从页面装配层拆入 `useWebMotionLab`，Profile/样本请求拆入 `useWebMotionTuning`；真实桌面加载与播放仍待验收 |
 | Electron / bridge 预览 | `previewMotionIntent()` 只允许已由 Adapter 编译的动作资源；`previewRecordedParameterPlan()` 校验身份后重放计划 | Electron 不再编译 raw semantic intent 或历史 compiled semantic DTO |
 | 桌面动作记录快照 | DesktopBridge 对 `motionPlaybackRecords` 做严格联合类型克隆 | 已补齐 `parameter_plan` 记录分支，避免有效记录被按未知 payload 丢弃；此问题影响记录快照，不是实时动作播放或嘴型中断原因 |
 | 版本与运行证据 | Python 3.12 compileall、protocol manifest、完整 TypeScript typecheck、Adapter 控制页生产构建和 `git diff --check` 已通过；协议边界烟测接受合法上下文、拒绝旧 revision/未知字段。构建产物提交 raw `engine.motion_intent.v4`，不含旧 `compiled_semantic_motion` 编译输入 | 静态检查不覆盖真实 AstrBot、TTS、OLV、模型参数和嘴型观感 |
@@ -612,14 +612,25 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 
 ## 11. 当前收尾与下一步建议
 
-代码迁移阶段已经完成，不再安排新的 TS compiler/composer/scheduler 删除工作。下一步按以下顺序收尾；目标桌面实测由用户执行，源码和静态检查不能替代现场结果。
+Adapter 迁移生产代码和 TS 控制页职责拆分已完成。本轮按 Adapter 的普通输出、OLV、speech-only、Pre-action、环境动作、素材动作和 Web preview 调用链复核，没有发现需要新增 Adapter 迁移实现的静态缺口；不以静态检查宣称 Python/TS 行为 parity 或真实嘴型已验收。当前 TypeScript 源码与 AstrBot 控制页 bundle 已更新，服务端/桌面端现场联调由用户执行。
 
-1. **确认运行版本。**当前仓库 HEAD 为 `e1900988`，本地比 `origin/main` 多三个提交；迁移相关代码基线为 `18c4d6b4`。测试前确认实际运行的 Adapter 已包含该队列修复且进程已重载，桌面端与 Adapter 协议版本匹配，并确认模型为 `Mk6_1.0`；不能用修复前日志判断当前效果。
-2. **先复测嘴型和音频时序。**分别测试完整 WAV 与 OLV。对同一 Turn/Segment 核对 Adapter 是否正常完成分析、是否出现 unavailable 及其 reason、桌面接收帧范围、采样数/缺失数、最终口型参数贡献和播放时序。重点确认长段特征没有在播放中途终止、嘴型持续跟随音频、打断后正确清理。附件中的折叠日志只作为修复前证据，不替代这次复测。
-3. **根据实测决定是否修代码。**只有现场日志或可复现输入指出明确失败边界时才修改；一次只处理已定位的问题，再由用户复验。不要以扩大测试数量、模拟整条播放链或静态配置检查代替嘴型结果。
-4. **功能稳定后再测资源收益。**记录当前 Electron renderer CPU、Adapter CPU/内存和从音频进入到特征可用的延迟；没有迁移前同场景基线时只报告当前值，不宣称性能提升。若音频/动作体验不稳定，先不做收益结论。
-5. **再审查是否还有计算值得迁移。**以职责和实测负载判断：需要本机设备/窗口权限、播放时钟、参数混合或 Cubism 状态的代码留在 Electron；可由 Adapter 依据模型/配置/媒体输入完成的语义计算才列候选。逐项说明受益和新增延迟后再排期，不按代码行数追求迁移比例。
-6. **C++ 不进入以上任何一步。**旧 Native 协议、CTest、行为和能力不作为迁移约束；未来 C++ 重建另开计划，届时只审查 Cubism/D3D11 等底层资产。
+本轮静态检查结果：
+
+- `npm run typecheck`：通过，覆盖 renderer、WebSDK 和 Node 配置。
+- AstrBot 控制页 Vite 生产构建：通过；`views/control-panel/index.html` 已引用新 JS/CSS bundle。
+- `uv run --no-project --python 3.12 python -m compileall -q astrbot_plugin_ag99live_adapter`：通过。
+- 旧 TS 语义 compiler、素材 composer、环境 scheduler 和 `AnalyserNode` 生产实现仍未发现；Adapter 是唯一的音频特征与动作计划生产端。
+- 本轮没有修改 Adapter Python 代码、协议 schema 或桌面播放/渲染职责；没有运行服务器/客户端集成测试。
+
+接下来由用户按以下顺序完成现场验收：
+
+1. **确认运行版本。**部署并重载包含 `18c4d6b4` 队列修复的 Adapter，更新控制页与桌面端，确认协议版本匹配及实际加载模型。旧日志只能作为修复前证据。
+2. **验证控制页职责拆分。**打开动作实验室，检查 Motion Lab 事件连接；切换页面、切换桌宠实例、隐藏/恢复浏览器后确认订阅与状态归属正确。检查 Profile 加载/保存、样本同步/保存/删除及动作预览，确认旧实例迟到的请求不会覆盖当前界面。
+3. **复测音频特征与嘴型。**分别测试完整 WAV 与 OLV。沿同一 Turn/Segment 核对 Adapter 特征状态和范围、Electron 接收/采样数量及缺失数、最终口型参数贡献和音频播放时序；检查长段持续开合及打断清理。
+4. **验收动作生产路径。**覆盖普通动作、延迟动作、OLV revision、speech-only、Pre-action、ambient/material 和 Motion Lab preview；确认 Adapter 输出参数计划，桌面仍独占准入、播放时间线、混合和释放。
+5. **基于现场证据处理问题。**若出现失败，提供同一身份下的 Adapter 与桌面日志，按第一个失败边界修复；没有现场问题时不新增回退链路，也不把静态检查作为功能等价证明。
+6. **体验稳定后再测资源收益。**记录 Adapter CPU/内存、Electron renderer CPU 和首批特征延迟。缺少迁移前同场景基线时只报告当前数据，不宣称性能提升。
+7. **C++ 不进入以上任何一步。**旧 Native 协议、CTest、行为和能力不作为 TS/Adapter 迁移约束；未来 C++ 重建另开计划。
 
 ## 12. 最终验收矩阵
 

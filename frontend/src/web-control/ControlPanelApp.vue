@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import MotionLabActivityPanel from "../components/MotionLabActivityPanel.vue";
 import MotionTuningPanel from "../components/MotionTuningPanel.vue";
 import ReactionActionCatalogPanel from "../components/ReactionActionCatalogPanel.vue";
@@ -21,24 +21,11 @@ import {
   type SettingsSaveResponse,
 } from "./configSchema";
 import type {
-  DesktopMotionTuningSample,
-  DesktopMotionTuningSamplesStatus,
-  DesktopSemanticAxisProfileSaveResult,
-} from "../types/desktop";
-import {
-  extractMotionPlaybackRecords,
-  type MotionLabPreview,
-  type MotionLabRawEvent,
-} from "../types/motionLab.js";
-import type { SemanticAxisProfile } from "../types/semantic-axis-profile";
-import type {
   SemanticMotionIntent,
   SemanticParameterPlan,
 } from "../types/protocol";
-import {
-  normalizeMotionTuningSamplesStatePayload,
-  serializeMotionTuningSample,
-} from "../adapter-connection/features/motionTuningPayload.js";
+import { useWebMotionLab } from "./useWebMotionLab.js";
+import { useWebMotionTuning } from "./useWebMotionTuning.js";
 
 type ControlSection = "overview" | "features" | "settings" | "profile" | "action-lab" | "history" | "reading";
 type AdapterSummary = {
@@ -57,45 +44,21 @@ type AdapterSummary = {
   available_models: string[];
 };
 type OverviewResponse = { platforms: AdapterSummary[] };
-type ProfileResponse = {
-  model_name: string;
-  profile: SemanticAxisProfile;
-};
 const section = ref<ControlSection>("overview");
 const pageError = ref("");
 const pageNotice = ref("");
 const isLoading = ref(false);
-const isSaving = ref(false);
 const settingsSaving = ref(false);
 const overview = ref<OverviewResponse>({ platforms: [] });
 const featureRefreshKey = ref(0);
 const selectedPlatformId = ref("");
 const selectedModelName = ref("");
-const profile = ref<SemanticAxisProfile | null>(null);
-const profileSaveResult = ref<DesktopSemanticAxisProfileSaveResult | null>(null);
-const motionTuningSamples = ref<DesktopMotionTuningSample[]>([]);
-const motionLabEvents = ref<MotionLabRawEvent[]>([]);
-const motionLabStatus = ref("");
-const motionLabConnected = ref(false);
-const motionPreviewPending = ref(false);
-const motionPreviewStatus = ref("");
-const motionPlaybackRecords = computed(() => extractMotionPlaybackRecords(motionLabEvents.value));
-const motionTuningStatus = ref<DesktopMotionTuningSamplesStatus>({
-  rootError: "",
-  loadError: "",
-  diagnostics: [],
-  effectiveExamples: [],
-});
 const COMPANION_CONFIG_SECTIONS = new Set([
   "passive_behavior",
   "focus_companion",
   "weather",
 ]);
 let overviewLoadRevision = 0;
-let profileLoadRevision = 0;
-let samplesLoadRevision = 0;
-let motionLabSubscription: string | undefined;
-let motionLabSubscriptionGeneration = 0;
 const {
   excludedParameterKeywordsText,
   persistParameterExcludeKeywords,
@@ -175,10 +138,47 @@ function showError(error: unknown): void {
   pageNotice.value = "";
 }
 
+function showNotice(notice: string): void {
+  pageError.value = "";
+  pageNotice.value = notice;
+}
+
 function resetMessage(): void {
   pageError.value = "";
   pageNotice.value = "";
 }
+
+const motionTuning = useWebMotionTuning({
+  platformId: selectedPlatformId,
+  activeModelName: computed(() => activePlatform.value?.selected_model ?? ""),
+  selectedModelName,
+  api: { get: apiGet, post: apiPost },
+  callbacks: { showError, showNotice },
+});
+const {
+  deleteSample,
+  loadProfile,
+  loadSamples,
+  profile,
+  profileSaveResult,
+  samples: motionTuningSamples,
+  samplesStatus: motionTuningStatus,
+  saveProfile,
+  saveSample,
+} = motionTuning;
+const {
+  connected: motionLabConnected,
+  events: motionLabEvents,
+  playbackRecords: motionPlaybackRecords,
+  previewMotion,
+  previewPending: motionPreviewPending,
+  previewStatus: motionPreviewStatus,
+  status: motionLabStatus,
+} = useWebMotionLab({
+  platformId: selectedPlatformId,
+  active: computed(() => section.value === "action-lab"),
+  api: { post: apiPost },
+});
 
 async function loadOverview(): Promise<void> {
   const revision = ++overviewLoadRevision;
@@ -265,14 +265,6 @@ async function loadOverviewSummary(): Promise<void> {
   }
 }
 
-function onVisibilityChange(): void {
-  if (document.hidden) {
-    stopMotionLabSubscription();
-    return;
-  }
-  if (section.value === "action-lab") startMotionLabSubscription();
-}
-
 watch(section, () => {
   if (section.value === "action-lab") {
     const liveModelName = activePlatform.value?.selected_model;
@@ -281,271 +273,16 @@ watch(section, () => {
       profile.value = null;
       void loadProfile();
     }
-    startMotionLabSubscription();
-  } else {
-    stopMotionLabSubscription();
   }
 });
-
-onMounted(() => document.addEventListener("visibilitychange", onVisibilityChange));
-onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisibilityChange));
-
-function stopMotionLabSubscription(): void {
-  motionLabSubscriptionGeneration += 1;
-  if (motionLabSubscription) {
-    void window.AstrBotPluginView?.unsubscribeSSE(motionLabSubscription).catch(() => {});
-    motionLabSubscription = undefined;
-  }
-}
-
-function applyMotionLabSnapshot(response: {
-  connected: boolean;
-  events: MotionLabRawEvent[];
-}): void {
-  motionLabEvents.value = Array.isArray(response.events) ? response.events : [];
-  motionLabConnected.value = response.connected;
-  motionLabStatus.value = response.connected
-    ? "桌面端已连接，动作事件实时推送中。"
-    : "桌面端当前未连接，显示最近一次保存的事件。";
-}
-
-function mergeMotionLabEvent(event: MotionLabRawEvent): void {
-  if (!event || typeof event.id !== "string" || !event.id) return;
-  const events = new Map(motionLabEvents.value.map((item) => [item.id, item]));
-  events.set(event.id, event);
-  motionLabEvents.value = [...events.values()]
-    .sort((left, right) => right.created_at.localeCompare(left.created_at))
-    .slice(0, 160);
-}
-
-function startMotionLabSubscription(): void {
-  stopMotionLabSubscription();
-  const platformId = selectedPlatformId.value;
-  if (!platformId || section.value !== "action-lab" || document.hidden) return;
-  const generation = motionLabSubscriptionGeneration;
-  motionLabStatus.value = "正在连接动作事件流…";
-
-  void (async () => {
-    try {
-      const bridge = pageBridge();
-      await bridge.ready();
-      if (
-        generation !== motionLabSubscriptionGeneration
-        || selectedPlatformId.value !== platformId
-      ) return;
-      const subscription = await bridge.subscribeSSE("control/motion-lab/events", {
-        onMessage: (message) => {
-          if (
-            generation !== motionLabSubscriptionGeneration
-            || selectedPlatformId.value !== platformId
-          ) return;
-          const payload = message.parsed;
-          if (!payload || typeof payload !== "object") return;
-          const data = payload as Record<string, unknown>;
-          if (data.type === "snapshot") {
-            applyMotionLabSnapshot(data as { connected: boolean; events: MotionLabRawEvent[] });
-          } else if (data.type === "motion") {
-            mergeMotionLabEvent(data.event as MotionLabRawEvent);
-          } else if (data.type === "status" && typeof data.connected === "boolean") {
-            motionLabConnected.value = data.connected;
-            motionLabStatus.value = data.connected
-              ? "桌面端已连接，动作事件实时推送中。"
-              : "桌面端当前未连接，显示最近一次保存的事件。";
-          }
-        },
-        onError: () => {
-          if (generation === motionLabSubscriptionGeneration) {
-            motionLabStatus.value = "动作事件连接中断，请刷新页面重连。";
-          }
-        },
-        onClose: () => {
-          if (generation === motionLabSubscriptionGeneration) {
-            motionLabStatus.value = "动作事件连接已关闭，请刷新页面重连。";
-          }
-        },
-      }, { platform_id: platformId });
-      if (
-        generation !== motionLabSubscriptionGeneration
-        || selectedPlatformId.value !== platformId
-      ) {
-        await bridge.unsubscribeSSE(subscription);
-      } else {
-        motionLabSubscription = subscription;
-      }
-    } catch (error) {
-      if (generation !== motionLabSubscriptionGeneration) return;
-      motionLabConnected.value = false;
-      motionLabStatus.value = `动作事件连接失败：${error instanceof Error ? error.message : String(error)}`;
-    }
-  })();
-}
-
-onBeforeUnmount(stopMotionLabSubscription);
-
-async function loadProfile(): Promise<void> {
-  const platformId = selectedPlatformId.value;
-  if (!platformId) return;
-  const revision = ++profileLoadRevision;
-  const modelName = selectedModelName.value || activePlatform.value?.selected_model || "";
-  const isCurrent = () => revision === profileLoadRevision
-    && selectedPlatformId.value === platformId
-    && (selectedModelName.value || activePlatform.value?.selected_model || "") === modelName;
-  const query = {
-    platform_id: platformId,
-    model_name: modelName,
-  };
-  try {
-    const response = await apiGet<ProfileResponse>("control/profile", query);
-    if (!isCurrent()) return;
-    selectedModelName.value = response.model_name;
-    profile.value = response.profile;
-  } catch (error) {
-    if (!isCurrent()) return;
-    profile.value = null;
-    if (error instanceof Error && !error.message.includes("semantic_axis_profile_not_found")) {
-      showError(error);
-    }
-  }
-}
-
-async function saveProfile(payload: {
-  requestId: string;
-  modelName: string;
-  profileId: string;
-  expectedRevision: number;
-  profile: SemanticAxisProfile;
-}): Promise<void> {
-  const platformId = selectedPlatformId.value;
-  if (!platformId) return;
-  isSaving.value = true;
-  resetMessage();
-  try {
-    const result = await apiPost<DesktopSemanticAxisProfileSaveResult>(
-      "control/profile",
-      {
-        platform_id: platformId,
-        request_id: payload.requestId,
-        model_name: payload.modelName,
-        profile_id: payload.profileId,
-        expected_revision: payload.expectedRevision,
-        profile: payload.profile,
-      },
-    );
-    if (selectedPlatformId.value !== platformId) return;
-    profileSaveResult.value = result;
-    await loadProfile();
-    pageNotice.value = "Profile 已保存。";
-  } catch (error) {
-    if (selectedPlatformId.value !== platformId) return;
-    profileSaveResult.value = {
-      requestId: payload.requestId,
-      ok: false,
-      modelName: payload.modelName,
-      profileId: payload.profileId,
-      expectedRevision: payload.expectedRevision,
-      errorCode: "web_control_save_failed",
-      message: error instanceof Error ? error.message : String(error),
-      receivedAt: new Date().toISOString(),
-    };
-    showError(error);
-  } finally {
-    isSaving.value = false;
-  }
-}
-
-async function loadSamples(): Promise<void> {
-  const platformId = selectedPlatformId.value;
-  if (!platformId) return;
-  const revision = ++samplesLoadRevision;
-  try {
-    const response = await apiGet<unknown>("control/samples", {
-      platform_id: platformId,
-    });
-    if (revision !== samplesLoadRevision || selectedPlatformId.value !== platformId) return;
-    const normalized = normalizeMotionTuningSamplesStatePayload(response);
-    motionTuningSamples.value = normalized.samples;
-    motionTuningStatus.value = normalized.status;
-  } catch (error) {
-    if (revision === samplesLoadRevision && selectedPlatformId.value === platformId) showError(error);
-  }
-}
-
-async function saveSample(sample: DesktopMotionTuningSample): Promise<void> {
-  const platformId = selectedPlatformId.value;
-  if (!platformId) return;
-  try {
-    const response = await apiPost<unknown>("control/samples", {
-      platform_id: platformId,
-      sample: serializeMotionTuningSample(sample),
-    });
-    if (selectedPlatformId.value !== platformId) return;
-    samplesLoadRevision += 1;
-    const normalized = normalizeMotionTuningSamplesStatePayload(response);
-    motionTuningSamples.value = normalized.samples;
-    motionTuningStatus.value = normalized.status;
-    pageNotice.value = "动作样例已保存。";
-    pageError.value = "";
-  } catch (error) {
-    if (selectedPlatformId.value === platformId) showError(error);
-  }
-}
-
-async function deleteSample(sampleId: string): Promise<void> {
-  const platformId = selectedPlatformId.value;
-  if (!platformId) return;
-  try {
-    const response = await apiPost<unknown>("control/samples/delete", {
-      platform_id: platformId,
-      sample_id: sampleId,
-    });
-    if (selectedPlatformId.value !== platformId) return;
-    samplesLoadRevision += 1;
-    const normalized = normalizeMotionTuningSamplesStatePayload(response);
-    motionTuningSamples.value = normalized.samples;
-    motionTuningStatus.value = normalized.status;
-    pageNotice.value = "动作样例已删除。";
-    pageError.value = "";
-  } catch (error) {
-    if (selectedPlatformId.value === platformId) showError(error);
-  }
-}
 
 function previewSemanticMotionIntent(intent: SemanticMotionIntent): void {
   void previewMotion({ motion: { ...intent } });
 }
 
-async function previewMotion(preview: MotionLabPreview): Promise<void> {
-  const platformId = selectedPlatformId.value;
-  if (!platformId || motionPreviewPending.value) return;
-
-  motionPreviewPending.value = true;
-  motionPreviewStatus.value = "";
-  try {
-    const result = await apiPost<{ ok: boolean; reason: string }>("control/motion-lab/preview", {
-      platform_id: platformId,
-      ...preview,
-    });
-    if (selectedPlatformId.value !== platformId) return;
-    const reasons: Record<string, string> = {
-      desktop_client_offline: "桌面端已断开连接。",
-      motion_preview_desktop_busy: "桌面端正在对话、录音或执行动作，请稍后再试。",
-      motion_preview_busy: "已有一条播放请求正在处理。",
-      manual_preview_rejected_conversation_motion_active: "对话动作正在播放，请稍后再试。",
-      motion_preview_model_unavailable: "桌面端尚未加载模型。",
-      motion_preview_timeout: "桌面端未确认播放请求，请确认客户端已更新并重新连接。",
-      manual_preview_recorded_plan_profile_mismatch: "记录的模型参数与当前模型不匹配。",
-      motion_preview_motion_unsupported: "当前桌面端无法执行这条动作记录。",
-    };
-    motionPreviewStatus.value = result.ok
-      ? "桌面端已接受播放请求。"
-      : reasons[result.reason] ?? `动作播放失败（${result.reason}）。`;
-  } catch (error) {
-    if (selectedPlatformId.value === platformId) {
-      motionPreviewStatus.value = `动作播放请求失败：${error instanceof Error ? error.message : String(error)}`;
-    }
-  } finally {
-    motionPreviewPending.value = false;
-  }
+function handleSaveProfile(payload: Parameters<typeof saveProfile>[0]): void {
+  resetMessage();
+  void saveProfile(payload);
 }
 
 function previewReaction(template: ReactionActionTemplate): void {
@@ -564,22 +301,6 @@ function previewRecorded(plan: SemanticParameterPlan): void {
 
 watch(selectedPlatformId, async (next, previous) => {
   if (next === previous) return;
-  stopMotionLabSubscription();
-  profileLoadRevision += 1;
-  samplesLoadRevision += 1;
-  profile.value = null;
-  profileSaveResult.value = null;
-  motionTuningSamples.value = [];
-  motionLabEvents.value = [];
-  motionLabStatus.value = "";
-  motionLabConnected.value = false;
-  motionPreviewStatus.value = "";
-  motionTuningStatus.value = {
-    rootError: "",
-    loadError: "",
-    diagnostics: [],
-    effectiveExamples: [],
-  };
   if (!next) return;
   selectedModelName.value = activePlatform.value?.selected_model ?? "";
   await Promise.all([
@@ -587,7 +308,6 @@ watch(selectedPlatformId, async (next, previous) => {
     loadSamples(),
     loadDesktopSettings(),
   ]);
-  if (section.value === "action-lab") startMotionLabSubscription();
 });
 
 watch(selectedModelName, (next, previous) => {
@@ -742,7 +462,7 @@ onMounted(() => void loadOverview());
           :current-profile="profile"
           :selected-model-name="selectedModelName"
           :latest-save-result="profileSaveResult"
-          @save-semantic-axis-profile="saveProfile"
+          @save-semantic-axis-profile="handleSaveProfile"
         />
         <div v-else class="web-control-empty">当前模型没有可编辑的 Semantic Axis Profile。</div>
       </section>
