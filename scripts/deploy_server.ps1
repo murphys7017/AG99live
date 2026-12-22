@@ -193,9 +193,6 @@ try {
             Write-Verbose "Could not remove any remaining remote temporary deployment files."
         }
     }
-    if (Test-Path -LiteralPath $keyPath) {
-        Remove-Item -LiteralPath $keyPath -Force
-    }
     foreach ($path in @($archivePath, $manifestPath, $previousManifestPath)) {
         if (Test-Path -LiteralPath $path) {
             Remove-Item -LiteralPath $path -Force

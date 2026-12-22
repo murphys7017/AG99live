@@ -213,7 +213,7 @@ AG99 的 interaction/prompt API 不是当前官方版本的插件公共接口。
 | 逻辑输出段聚合、顺序、最终发布、增量 writer、音频信用 | `OutputSegmentCoordinator` | 消费 Provider/Persona 输出；发布后向 Orchestrator 记录只读段快照 | Turn 终止/连接重置时关闭队列、writer 和 credit 并清理段状态 |
 | Persona result、Persona segment 身份及其后台任务 | `PersonaTurnSessionRegistry`，由 `RuntimeState` 持有 | `main.py` hooks 与 `OutputSegmentCoordinator` 创建/引用结果及段身份 | Turn 取消/终止时取消任务并退休 session |
 | 输入音频 stream、VAD、ASR session 和 partial transcript | `SpeechIngressService`，由每连接的 `TurnCoordinator` 持有 | `TurnCoordinator` 路由音频协议并映射 capture Turn/VAD Turn | seal/end/interrupt、捕获失败和连接关闭时由 SpeechIngress 清理 stream |
-| 桌面真实播放时钟和播放 ledger | TypeScript 或 Native 桌面运行时 | Adapter 接收 `playback_finished` 等回执；段协调器管理发送队列和音频信用 | 桌面运行时产生播放终态；Adapter 不重建或接管播放时钟 |
+| 桌面真实播放时钟和播放 ledger | 当前 TypeScript/Electron 桌面运行时 | Adapter 接收 `playback_finished` 等回执；段协调器管理发送队列和音频信用 | 桌面运行时产生播放终态；Adapter 不重建或接管播放时钟 |
 | Platform 实例内组件装配与启动/关闭 | `OLVPetPlatformAdapter` | 创建 RuntimeState、TurnCoordinator、Provider bridge 和 Orchestrator | Platform 生命周期负责启动、断连和关闭；组件 factory 尚未抽出 |
 
 **Owner 判断：** 当前生产路径中，Turn 终态的唯一发布闸门在 `InteractionOrchestrator`，最终输出段的唯一聚合/发布 owner 在 `OutputSegmentCoordinator`。`InteractionOrchestrator` 里的 Segment 状态是 Provider 生命周期快照；`PersonaTurnSessionRegistry` 的 Segment 是 Persona 结果内部身份；桌面播放 ledger 则是实际播放事实。这三种 Segment/播放状态用途不同，不能仅凭字段重名合并，也不能相互替代。
@@ -344,7 +344,7 @@ git diff --check
 - 公开 API 已使用当前维护分支实际提供的导出；剩余 `astrbot.core` 调用均标注为宿主扩展、当前分支缺少公开替代品，或待单项迁移，不以静态归零为目标。
 - 中立 Provider contract 不携带完整宿主 event。
 - Turn/Segment 身份、事件顺序、失败状态与唯一终态保持当前协议语义。
-- 只有触及协议时才运行 `protocol/schema_manifest.json`、TypeScript/Native 对应契约检查；纯 Python 依赖收口不扩大成全仓测试。
+- 只有触及协议时才运行 `protocol/schema_manifest.json` 与 TypeScript 生成类型检查；旧版 Native 契约不是当前 Python/TS 改动的检查目标。
 - Platform 多实例、插件 reload、任务取消和资源关闭 owner 有明确源码路径与实际宿主证据。
 - 每个阶段的测试结果区分成功、失败、未运行；旧结果重跑后再作为当前基线。
 

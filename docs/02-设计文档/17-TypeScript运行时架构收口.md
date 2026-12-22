@@ -2,7 +2,7 @@
 
 ## 当前结论
 
-TypeScript 是 AG99live 的持续开发实现。当前版本已经把 Live2D 业务调用、播放身份和连接就绪状态收口到明确的组合根与端口边界。C++ 是版本冻结得到彻底确认后再评估编写的实验性高性能方案。
+TypeScript/Electron 与 Python Adapter 是 AG99live 当前唯一的持续开发实现和行为基线。当前版本已经把 Live2D 业务调用、播放身份和连接就绪状态收口到明确的组合根与端口边界。仓库中的 C++ Native Runtime 是旧版实现，不约束当前 TS/Adapter 的协议、架构或验收；未来若重建 C++ 发布端，应在现行契约稳定后另行设计。
 
 当前动作边界由 Python Adapter 生成音频特征与参数计划。Adapter 的 `MotionPlanService` 编译普通段、OLV、Pre-action、speech-only、Motion Lab 预览和环境动作；`MaterialMotionComposer` 在 Adapter 中读取动作曲线并生成素材计划。Electron 仅校验计划与模型/Profile 身份、绑定 PlaybackTimeline、执行资源和管理桌面生命周期。`AmbientMotionScheduler` 在 Adapter Feature Runtime 内负责环境候选来源与冷却；`AmbientActionDirector` 在桌面收口准入和渐出释放，`ActiveParameterMixer` 负责环境计划、思考随动和前景动作的参数级融合。
 

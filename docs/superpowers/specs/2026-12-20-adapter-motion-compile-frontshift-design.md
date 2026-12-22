@@ -1,7 +1,7 @@
 # TS 前端计算迁移到 Python Adapter 实施规格
 
 - 编写日期：2026-12-16
-- 状态：代码迁移阶段已完成；Python Adapter 负责音频特征、动作编译、素材组合和环境候选调度，前端旧 compiler/composer/scheduler 已删除。TS/Python 行为等价和目标桌面的嘴型、TTS/OLV 验收仍未完成
+- 状态：代码迁移阶段已完成；Python Adapter 负责音频特征、动作编译、素材组合和环境候选调度，TypeScript 桌面端负责播放时钟、动作执行、参数混合和 Live2D 渲染。当前剩余工作是迁移行为核对、目标桌面的嘴型/流式验收与资源测量
 - 目标执行者：6.2 SOL
 - 范围：把音频特征分析、动作素材组合和语义动作编译迁入 Python Adapter；桌面端保留 UI、播放时钟、动作执行和 Live2D 渲染
 - 基线：当前 Adapter `protocol/schema_manifest.json`、当前 Electron/TypeScript 调用链
@@ -20,7 +20,7 @@
 
 ## 1.1 当前进度快照
 
-审阅基线：2026-12-16，AG99live `main` 的 HEAD 为 `39b484c3`，本地领先 `origin/main` 两个提交。该提交的 post-commit hook 已部署 Adapter，AstrBot 插件重载与 Electron 运行进程更新状态仍待确认。Electron 生产构建已通过；AstrBot 磁盘配置选择 `Mk6_1.0`。源码实现状态与桌面实测状态必须分开记录。
+当前源码基线：`main` 的代码 HEAD 为 `76db3730`，本地比 `origin/main` 多四个提交。最近提交继续修正音频分析背压/信用对齐/缓存分析排空，并把流式动作计划绑定到活动 Profile。源码更新本身不能证明 AstrBot 插件已重载或 Electron 进程已更新；现场测试应先确认 Adapter 与桌面端确实运行这一组匹配构建。磁盘配置选择 `Mk6_1.0`，但运行进程加载状态仍需在目标机器确认。源码实现状态与桌面实测状态必须分开记录。
 
 | 工作流 | 当前实现 | 验收状态 |
 | --- | --- | --- |
@@ -56,6 +56,13 @@ Mk6 源码与 AstrBot 部署目录中的模型都声明 `ParamMouthOpenY`，当�
 6. 同一模型分别验收完整 TTS 和 OLV：嘴型确实开合、与音频同步；打断后特征和口型状态清理；无口型参数模型仍能正常播放。
 
 诊断结果应使用同一段身份串起 Adapter、Electron track、播放采样与 Cubism 参数记录。若问题依赖桌面现场信息，保留 Phase 1 为未验收状态，不把未验证假设写成根因；Phase 2 静态迁移可以继续。
+
+## 1.2 C++ 与当前迁移的边界
+
+- C++ Native Runtime 是旧版实现；其协议和运行时行为不是当前 TS/Adapter 的规范。
+- 本计划只覆盖 Python Adapter 与 TypeScript/Electron。TS/Adapter 开发无需维护旧 C++ 协议兼容、双轨路径或 TS/C++ 行为一致性，也不以 C++ 构建、CTest 或 Native 实机结果作为本计划门槛。
+- 当前有效契约以 Adapter `protocol/schema_manifest.json`、生成的 TypeScript 类型和实际生产调用链为准。TypeScript 与 Python 之间的行为迁移仍需核对；这和 C++ 无关。
+- 未来若进入 C++ 发布实现，应在 TS/Adapter 契约稳定后另立计划，从当前契约重新设计 Native runtime；只把 Cubism/D3D11 等底层视为候选资产，逐项检查耦合后再决定复用。
 
 ## 2. 迁移边界
 
@@ -492,7 +499,7 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 4. `output.segment.v7` 更新 `protocol.ts` slot 类型、`inboundPayloads.ts` 校验、`inboundOutputDispatcher.ts`、`deferredMotionProtocol.ts` 与 SessionStore material 类型。
 5. OLV v2 更新 Adapter writer/解析入口、`frontend/src/adapter-connection/inbound/incrementalOutputProtocol.ts`、运动流接收器及清理逻辑。保留现有文本/音频序号、AudioCredit 和 motion terminal 规则。
 6. `output.ambient_action`、pre-action v2、motion runtime context、speech-only request/result 和 feature-track 事件必须各自有严格键、大小和数值边界校验；身份以 WebSocket 信封和 payload 一致性检查为准。
-7. 当前 `scripts/check_protocol_schema_manifest.py` 还包含旧 runtime-core/C++ 检查。本任务将该脚本收窄到 Adapter manifest 与 TypeScript 生成文件；不为它修改或新增任何 C++ 协议代码。
+7. **已完成：**`scripts/check_protocol_schema_manifest.py` 只检查 Adapter manifest 与 TypeScript 生成类型；旧 runtime-core/C++ 协议不属于当前脚本或迁移范围。
 8. `engine.parameter_plan.v3` 的字段语义本身不变；只有外层消息 slot/OLV/feature contracts 变更。`output.speech.cues` 继续原样表示语义 cue。
 
 ## 8. 分阶段实施顺序
@@ -594,18 +601,20 @@ result payload 使用严格联合 DTO：两种状态都含 `schema_version`、`r
 - 不迁移 PlaybackTimeline、音频输出、音频/动作设备控制、Turn/Segment ledger、`playback_finished`、打断/暂停/恢复处理。
 - 不迁移 `ActiveParameterMixer`、`AmbientActionDirector` 的实际播放准入与释放、Cubism 参数提交、Physics、Pose、Expression、Blink、渲染帧循环。
 - 不把模型资源执行改造成参数计划；不改 Live2D 模型格式或增加 3D/其他 renderer 工作。
-- 不把麦克风 ASR/VAD、输入 PCM、C++ Native Runtime 或废弃协议纳入本计划。C++ 不作为当前实现、行为基线、回退方案或本次验收对象。
+- 不把麦克风 ASR/VAD、输入 PCM、旧 C++ Native Runtime 或旧协议纳入本计划。当前 TS/Adapter 工作不为 C++ 保留兼容、回退或双实现路径；C++ 也不是本计划的行为基线或验收对象。
 - 不通过 Base64 上传/转发音频；不调用通用对话模型分析每个音频块；本次不新增神经网络、CUDA 推理依赖或远程音频分析服务。
 - 不新增第二个 ambient timer manager、第二个 playback clock、第二个 profile/config store、TS/Adapter 长期双编译分支。
 
-## 11. 6.2 SOL 执行清单
+## 11. 当前收尾与下一步建议
 
-1. **定位嘴型闭合根因。**诊断代码已按 Turn/Segment 串联 Adapter 特征、前端采样与 Cubism 贡献；确认 Electron/Adapter 运行版本和实际模型后，分别跑一条完整 TTS 与一条 OLV，记录第一处断点。
-2. 根据现场证据修复已确认的边界；继续保持有界摘要日志，不记录 PCM 或完整特征正文。源码配置修正或构建成功均不代表桌面嘴型验收通过。
-3. 完成 Phase 1 的同步、资源与清理验收；补齐 Phase 0 尚缺的对照基线和生产调用点清单。Phase 2 可以并行实现，但不得以静态检查替代 Phase 1 验收。
-4. **代码阶段已完成：**MotionPlanService、raw preview、普通/延迟/OLV/Pre-action/speech-only、素材组合和 ambient policy 已切换至 Adapter。
-5. **代码阶段已完成：**删除无生产引用的 TS compiler/composer/scheduler，并更新架构与协议说明。
-6. 余下工作为行为 parity 取证和目标机器的 TTS/OLV/嘴型实测；没有真实证据时明确保持未验收，不用 mock 替代。
+代码迁移阶段已经完成，不再安排新的 TS compiler/composer/scheduler 删除工作。下一步按以下顺序收尾；目标桌面实测由用户执行，源码和静态检查不能替代现场结果。
+
+1. **确认运行版本。**当前源码 HEAD 为 `76db3730`，本地比 `origin/main` 多四个提交。测试前确认 Adapter 与 Electron 均已更新到对应构建并完成重载，确认实际模型为 `Mk6_1.0`；不能用旧运行进程的结果判断这些提交。
+2. **先验收嘴型和音频时序。**分别测试完整 WAV 与 OLV，记录同一 Turn/Segment 身份下 Adapter 特征首批/总帧、桌面接收与采样、最终口型参数贡献及播放时序。重点确认嘴型是否持续跟随音频、特征迟到时音频是否照常播放、打断后是否清理。按 §1 的诊断顺序定位第一处断点。
+3. **根据实测决定是否修代码。**只有现场日志或可复现输入指出明确失败边界时才修改；一次只处理已定位的问题，再由用户复验。不要以扩大测试数量、模拟整条播放链或静态配置检查代替嘴型结果。
+4. **功能稳定后再测资源收益。**记录当前 Electron renderer CPU、Adapter CPU/内存和从音频进入到特征可用的延迟；没有迁移前同场景基线时只报告当前值，不宣称性能提升。若音频/动作体验不稳定，先不做收益结论。
+5. **再审查是否还有计算值得迁移。**以职责和实测负载判断：需要本机设备/窗口权限、播放时钟、参数混合或 Cubism 状态的代码留在 Electron；可由 Adapter 依据模型/配置/媒体输入完成的语义计算才列候选。逐项说明受益和新增延迟后再排期，不按代码行数追求迁移比例。
+6. **C++ 不进入以上任何一步。**旧 Native 协议、CTest、行为和能力不作为迁移约束；未来 C++ 重建另开计划，届时只审查 Cubism/D3D11 等底层资产。
 
 ## 12. 最终验收矩阵
 

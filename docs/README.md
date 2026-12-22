@@ -22,9 +22,9 @@ AG99 是以桌面体验为中心的智能体主应用；AG99live 是连接智能
 | 参数计划 | Schema manifest | `engine.parameter_plan.v3` |
 | 动作模型基线 | Hugging Face 模型标签 | `v7-20261102` |
 
-当前动作素材阶段已经完成 Adapter 侧 `motion_material_catalog.v1` 索引同步、前端 TypeScript 组合器、环境动作自动调度、按需读取动作曲线并编译为参数计划，以及 AstrBot 小模型配方选择到桌面组合器的源码接线。生成的曲线关键帧仍经 Profile 校验和统一参数混合器执行；Mk6 等真实模型与真实 Provider 的运行验收仍待完成，状态见[第 18 号动作计划](02-设计文档/18-动作素材组合与三层动作体系计划/README.md)。
+当前动作素材生产路径已迁入 Python Adapter：Adapter 维护 `motion_material_catalog.v1`、读取动作曲线、组合素材并编译参数计划，也负责环境动作候选和冷却。TypeScript 桌面端负责 Profile/身份校验、准入、执行与参数混合。Mk6 等真实模型与真实 Provider 的专项运行验收仍待完成，状态见[第 18 号动作计划](02-设计文档/18-动作素材组合与三层动作体系计划/README.md)。
 
-TypeScript 是持续开发和表现迭代实现。C++ 是版本冻结得到彻底确认后再评估编写的实验性高性能方案，不属于当前版本收尾工作。
+TypeScript/Electron 与 Python Adapter 是当前唯一的持续开发基线，功能行为以这条链路为准。仓库中的 C++ Native Runtime 属于旧版实现，其协议和运行时行为不约束 TS/Adapter 开发；当前工作不维护 C++ 兼容分支，也不以 TS/C++ 一致性作为验收门槛。未来若重建 C++ 发布实现，应在 TS/Adapter 契约稳定后独立开展，并逐项审查可复用的 Cubism/D3D11 底层。
 
 ## 从这里开始
 
@@ -71,7 +71,8 @@ TypeScript 是持续开发和表现迭代实现。C++ 是版本冻结得到彻�
 | AG99live 与 AG99 的边界和实施路线 | [AG99live 与 AG99 联合边界与扩展路线](02-设计文档/07-AG99live与AG99联合边界与扩展路线.md) |
 | Adapter、Interaction Orchestrator 与 Provider 重构计划 | [Adapter、Interaction Orchestrator 与 Provider 重构计划](02-设计文档/15-Adapter-Orchestrator-Provider重构计划.md) |
 | AG99live 插件当前架构差距、宿主兼容审阅和分阶段优化路线 | [AG99live 插件架构审阅与优化路线](02-设计文档/21-AG99live插件架构审阅与优化路线.md) |
-| C++ Native Runtime 的整体模块、线程、所有权和迁移顺序 | [C++ Native Runtime 整体架构重设计](02-设计文档/16-C++原生运行时整体架构重设计.md) |
+| 旧版 C++ Native Runtime 的历史结构记录（已取代，不是当前实施计划） | [C++ Native Runtime 整体架构重设计](02-设计文档/16-C++原生运行时整体架构重设计.md) |
+| C++ 发行版 Live2D 渲染核心重新审查与设计方案 | [C++ 发行版 Live2D 渲染核心重新审查与设计方案](superpowers/specs/2026-12-22-cpp-release-renderer-review-and-design.md) |
 | TypeScript 运行时的端口、身份、终态和连接就绪边界 | [TypeScript 运行时架构收口](02-设计文档/17-TypeScript运行时架构收口.md) |
 | AG99 桌面主应用与身体接入计划 | AG99 仓库 `docs/Yakumo/dev/desktop-application-and-body-integration-plan.md` |
 | 千问表情数据导出与 VTS 候选筛选 | [当前导出入口](../experiments/README.md) |

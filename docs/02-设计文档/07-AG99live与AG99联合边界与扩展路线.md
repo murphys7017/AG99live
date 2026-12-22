@@ -2,6 +2,8 @@
 
 > **状态：源码对照完成；产品定位与命名已确认，能力拆分顺序待定。**
 >
+> **C++ 边界更新：**本文中 Native/C++ 作为可选当前运行时、TS 对齐实现或迁移目标的描述均已过时。旧 C++ 不参与当前 TS/Electron 与 Python Adapter 的设计、兼容和验收；未来若重建 C++ 发布实现，另以稳定后的 TS/Adapter 契约制定方案。
+>
 > 本文是三份相关文档中的主文档：它记录两个仓库的真实职责、所有权边界和建议顺序。产品定位与名称归属见 [AG99 与 AG99live 产品定位与项目职责](11-产品定位与项目职责.md)；参考项目的抽象原则见 [参考项目与能力契约](08-参考项目与能力契约.md)，N.E.K.O 的产品功能见 [N.E.K.O 功能学习与 AG99live 边界扩展](06-N.E.K.O功能学习与AG99live边界扩展.md)。
 >
 > 本文中 “AG99” 指以桌面体验为中心的智能体主应用及其内部运行时；AstrBot 是上游来源。代码标识如 `astrbot` 包、`astrbot_plugin_` 前缀仍保留原样。
@@ -12,7 +14,7 @@
 AG99 = 以桌面端为重心的智能体主应用，内含宿主、模型和对话运行时
 AG99live Adapter = AG99 与桌面身体之间的协议和业务能力层
 AG99live Desktop = 播放、Live2D、音频和桌面 bridge 运行时
-Native Runtime = 可独立选择的高性能协议/渲染实现
+Native Runtime = 已停止作为当前路线维护的旧版 C++ 实现
 ```
 
 AG99live 是身体项目的仓库名与产品名；AG99 的产品重心转向桌面端，AG99live 承担身体能力。此方向不代表主应用入口整合已经完成，也不要求另设 “AG99 Desktop” 项目名称。
@@ -53,24 +55,24 @@ WebSocketTransport / DesktopSettingsBroker / TurnCoordinator
 
 它应继续负责实例级组合和所有权结算，但具体能力可以逐步通过静态 registry/provider 注入。Adapter 不应下沉成 Live2D 播放器，也不应复制 AG99 的 LLM 生命周期。
 
-### 2.3 Desktop 与 Native：两个可选实现
+### 2.3 当前 TypeScript Desktop 与旧版 Native
 
 TypeScript 的 `usePetDesktopRuntime` 是 Vue 进程内的组合根，负责组装 Adapter 连接、PlaybackTimeline、ModelEngine、音频、桌面设置和 desktop bridge。窗口对象和窗口管理属于 Electron main process，不由这个 composable 直接持有。
 
-`runtime-core` 是 Native 协议/运行时库，`render-core` 是完整的 Native 渲染宿主。TypeScript Desktop 与 `render-core` 可以分别直连 Adapter，用户手动选择运行哪一个；Adapter 当前只允许一个 WebSocket 客户端，因此两个运行时不能同时抢占同一连接。现阶段不需要先做 TS 到 C++ 的内部 IPC。
+`runtime-core` 和 `render-core` 保留了旧版 Native 协议/运行时及渲染宿主源码。当前产品开发和验收只以 TypeScript Desktop + Python Adapter 为准，不要求两个运行时互通、共享协议或同时维护。未来若重建 C++ 发布端，应在 TS/Adapter 契约稳定后独立设计。
 
 ## 3. 所有权边界
 
-| 状态或能力 | 唯一事实来源 | Adapter 可以做什么 | Desktop / Native 可以做什么 |
+| 状态或能力 | 唯一事实来源 | Adapter 可以做什么 | TypeScript Desktop（现行）可以做什么 |
 | --- | --- | --- | --- |
 | AG99 事件、LLM、TTS、会话历史 | AG99 | 提交输入、读取结果、桥接历史 | 不直接访问 AG99 内部对象 |
 | 协议版本和消息身份 | `protocol/schema_manifest.json` 与生成类型 | 校验、规范化、构造 envelope | 解析并执行，不私自改写身份 |
 | Turn/Segment 终态 | Adapter TurnCoordinator + 桌面回执 | 结算输出、取消和失败 | 发送播放完成和中断回执 |
-| 动作语义和参数计划 | TypeScript ModelEngine 规则；Native 以协议/样本对齐 | 传递受检验的动作语义 | 编译、调度和应用参数计划 |
+| 动作语义和参数计划 | Adapter `MotionPlanService` 与当前 Profile/config 快照 | 编译并下发参数计划 | 校验身份与计划，管理播放时钟、准入和参数执行 |
 | 播放时钟和 Timeline | 当前桌面运行时 | 不创建第二套播放时钟 | 管理音频、字幕、动作同步 |
-| Live2D 模型和渲染资源 | Desktop / Native Host | 提供扫描、profile 和静态资源 | 加载、渲染、卸载和帧级状态 |
+| Live2D 模型和渲染资源 | TypeScript/Electron Live2D runtime | 提供扫描、Profile 和静态资源 | 加载、渲染、卸载和帧级状态 |
 | Web 配置和插件 API | AG99 Context + AG99live Web API | 暴露受控查询和 action | 通过 bridge/broker 读写桌面拥有的设置 |
-| 窗口、麦克风、Spout、ESP32 | Electron 或 Native Host | 发送命令和接收结果 | 持有设备句柄和资源生命周期 |
+| 窗口、麦克风、Spout、ESP32 | Electron 主进程、preload 与桌面 bridge | 通过受控消息交互 | 持有窗口和设备句柄及其资源生命周期 |
 
 出现新功能时，先回答“它写入哪个事实来源、由谁停止、由谁发送终态”，再决定放在哪个仓库。没有 owner 的共享状态不能成为插件接口。
 
@@ -89,8 +91,8 @@ TypeScript 的 `usePetDesktopRuntime` 是 Vue 进程内的组合根，负责组�
 | `ag99live.turn` | Adapter runtime | Turn/Segment 身份、输出聚合和终态 |
 | `ag99live.media` | Adapter services | 音频、图片、缓存和资源 URL |
 | `ag99live.motion` | Adapter + Desktop | 动作语义、profile、参数计划 |
-| `ag99live.desktop.playback` | Desktop / Native | Timeline、音频、字幕、动作终态 |
-| `ag99live.desktop.model` | Desktop / Native | 模型发现、加载和卸载 |
+| `ag99live.desktop.playback` | TypeScript Desktop | Timeline、音频、字幕、动作终态 |
+| `ag99live.desktop.model` | TypeScript Desktop | 模型发现、加载和卸载 |
 | `ag99live.scene` | Adapter + Desktop（候选） | 统一场景能力仍是目标。桌面截图和 Presence 已通过现有采集协议进入 Core `SnapshotHub`，桌面感知插件据此提交 `desktop_changed`、`desktop_returned`；触摸、桌面忙闲等场景尚未接入 |
 | `ag99live.surface` | AG99 Web + Desktop bridge | snapshot、action 和最小权限 |
 
@@ -136,7 +138,7 @@ desktop_busy_or_available
 ### Phase 0：确认三个边界
 
 1. AG99 是宿主插件平台，AG99live 只做内部静态 capability registry；
-2. TypeScript ModelEngine 是参考实现，Native 通过协议和黄金样本对齐；
+2. TypeScript/Electron 与 Python Adapter 是现行实现；不维护旧 Native 的协议或行为对齐；
 3. 动态第三方插件不是当前产品前置条件。
 
 ### Phase 1：建立内部契约
@@ -155,7 +157,7 @@ desktop_busy_or_available
 2. 将 TurnCoordinator 的事实事件和投影拆开，保持现有回执顺序；
 3. 将桌面 transport、domain port、snapshot projection 分开；
 4. 将 Web 路由、system message 和入站分发改成静态 registry；
-5. 统一 manifest 到 Python、TypeScript、Native 的生成和检查。
+5. 统一 Adapter manifest 与 Python、TypeScript 生成类型的检查；旧 Native 不纳入该检查。
 
 ### Phase 4：按真实场景决定是否动态化
 
@@ -167,7 +169,7 @@ desktop_busy_or_available
 - 不增加第二条桌面 WebSocket 或第二个播放时钟；
 - 不让 Adapter 生成第二套动作编译规则；
 - 不把 N.E.K.O 的完整记忆服务、多 Avatar 平台、插件市场和电脑控制 Agent 作为 Live2D 扩展前置条件；
-- 不因为 C++ 性能较好就改变 TS 与 Native 的独立运行选择。
+- 不因旧 C++ 代码存在而给 TS/Adapter 增加兼容层或并行运行约束。
 
 ## 9. 当前验收边界
 
@@ -175,7 +177,7 @@ desktop_busy_or_available
 
 - AG99 负责插件、平台实例、Provider、Conversation、Web API 和插件重载；
 - AG99live Adapter 负责协议、Turn/Segment、媒体、桌面设置 broker 和控制页业务；
-- TypeScript Desktop 与 C++ Native 是两个独立的播放/渲染实现；
+- 当前播放/渲染实现是 TypeScript Desktop；旧 C++ Native 不属于当前能力基线；
 - 现有未提交的 Adapter 兼容改动和参考文档应保留。
 
 仍需后续实现和真实运行验收：
@@ -184,5 +186,4 @@ desktop_busy_or_available
 - 触摸互动、桌面忙闲等新增场景事实的来源、共享状态或 Observation 接入方式；
 - 本地即时开口准入与 AG99 主动策略的行为边界及终态收口；
 - 插件重载与存活平台实例之间的完整清理/重绑定行为；
-- TypeScript 与 Native 对同一组协议样本的行为一致性；
-- Web 控制页、Electron 和 Native 的真实端到端行为。
+- TS/Electron 与 Python Adapter 的目标环境真实端到端行为。

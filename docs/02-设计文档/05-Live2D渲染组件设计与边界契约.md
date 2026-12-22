@@ -1,11 +1,13 @@
 # Live2D 渲染组件设计与边界契约
 
+> **Native 部分已过时：**本文中“已经进入 C++”及 TS/C++ 等价、轨迹对齐、协议支持等结论描述的是旧版 Native Runtime。它们不是当前 TS/Adapter 的行为依据或验收门槛。未来 C++ 重建时，只能把本文涉及的 Cubism/D3D11 代码作为待审查的候选资产。
+
 状态:V1 代码基线设计与后续演进边界 · 复核日期:2026-12-06 · 范围:原生侧 Live2D 运行时组件化与 TypeScript 参考实现关系
 
-方向澄清（2026-12-06）：本文早期关于 C++ 稳定产品实现的描述已过时。C++ 只在版本冻结得到彻底确认后再评估为实验方案；当前版本的持续开发和表现验收以 TypeScript 为准。
-性质:**边界契约与迁移方案;D3D11/Cubism、参数混音、语音随动、交互贡献、参数计划执行和增量音频路径已经进入 C++;宿主拆分已完成，完整 TypeScript 编译器等价和真实设备验收仍属后续工作。**
+方向更新：C++ Native Runtime 已归类为旧版实现；本文中的 TS/C++ 对照和移植任务不再是当前路线。当前功能开发与表现验收以 TypeScript/Electron 和 Python Adapter 为准，未来 C++ 重建另行立项。
+历史记录性质：本文曾记录 D3D11/Cubism、参数混音、语音随动、交互贡献和参数计划执行进入旧版 C++ 的情况；这些实现状态不代表当前产品能力。
 
-当前 Adapter 的 `output.segment.payload.speech` slot 固定为 `absent`；本文对 Native speech cues 的解析与渲染讨论属于协议能力/Native 设计边界，不表示当前 AG99 Persona `segments[].speech` 会作为该 slot 发送。Persona 分段与逐段动作/TTS 关联见[动作生成与 Persona 分段关联](../01-架构与结构/07-动作生成与Persona分段关联.md)。TypeScript 是持续开发实现；C++ 仅在版本冻结得到确认后再评估是否作为实验性高性能方案推进。
+当前 Adapter 的 `output.segment.payload.speech` slot 固定为 `absent`；本文对 Native speech cues 的解析与渲染讨论属于旧版协议/Native 设计记录，不表示当前 AG99 Persona `segments[].speech` 会作为该 slot 发送。Persona 分段与逐段动作/TTS 关联见[动作生成与 Persona 分段关联](../01-架构与结构/07-动作生成与Persona分段关联.md)。
 
 ---
 

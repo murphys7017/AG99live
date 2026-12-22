@@ -7,7 +7,7 @@
 
 这组文档规划三类动作来源的统一实现：本地简单动作、基于扫描素材重新组合的动作、Persona 或大模型生成的动作。
 
-三类动作共用动作意图、状态准入和参数编译，但环境动作不占用对话 PlaybackTimeline。正式 Persona 动作仍由对话播放链路记录；本地动作和素材组合动作由 `AmbientActionDirector` 管理，并通过 Motion Lab raw event 记录开始、释放、拒绝及素材来源元数据。素材扫描、组合和播放属于 AG99live 的 TypeScript 能力；AG99 Adapter 的小模型只选择白名单配方，不生成参数动作。C++ 实验方案不属于本计划的当前实施范围。
+三类动作共用动作意图、状态准入和参数编译，但环境动作不占用对话 PlaybackTimeline。正式 Persona 动作仍由对话播放链路记录；本地动作和素材组合动作由 `AmbientActionDirector` 管理，并通过 Motion Lab raw event 记录开始、释放、拒绝及素材来源元数据。素材扫描、组合和动作计划编译由 AG99live Python Adapter 负责；TypeScript 桌面端负责计划校验、准入和执行。旧版 C++ 不属于本计划的实现或验收范围。
 
 ## 文档目录
 

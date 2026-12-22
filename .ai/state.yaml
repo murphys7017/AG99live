@@ -49,7 +49,7 @@ proactive_output_followup_20261118:
 
 state_meta:
   schema_version: 3
-  updated_at: '2026-12-19'
+  updated_at: '2026-12-22'
   purpose: 当前架构计划、所有权边界、不变量和验收缺口。历史里程碑保留在 Git 历史，不在此重复。
   baseline: AG99live 1.0.0
   code_checkpoint: 337aa0b5
@@ -57,10 +57,14 @@ state_meta:
 
 architecture:
   product:
-    typescript_desktop: 持续开发和表现参考实现
-    native_desktop: 版本冻结得到彻底确认后再评估编写的实验性高性能方案
+    typescript_desktop: 当前唯一的桌面持续开发实现与行为基线
+    native_desktop: 旧版 C++ 实现，不是 TS/Adapter 的参考或兼容目标；未来若重建发布端，需基于稳定后的 TS/Adapter 契约独立设计
     adapter: 唯一持久化配置源和单桌面 WebSocket 对端
-    runtime_selection: TS 与 Native 手动择一连接 Adapter，不并行连接
+    runtime_selection: 当前开发与验收聚焦 TS/Electron；旧 Native 源码不构成并行一致性要求
+  legacy_native_scope: >-
+    Following native_runtime ownership, status, local-validation and acceptance entries
+    describe retained legacy C++ source only; they are not current TS/Adapter tasks
+    or release gates.
   planned_model_runtime_switching:
     status: 已记录计划，未进入实现排期
     direction: 在 AG99live TypeScript 桌面端保留 2D/Cubism 并新增可切换的 3D 模型运行时
@@ -221,7 +225,7 @@ architecture:
       - Native host process/window startup observation
 
   explicit_boundaries:
-    - full TypeScript PerformanceSchedule/compiler equivalence remains a reference-implementation migration, not a V1 replacement gate
+    - C++/Native 与 TypeScript 的行为等价、黄金样本和旧协议兼容都不是当前 TS/Adapter 开发或验收门槛
     - Native microphone VAD and FFT speech emphasis remain outside the current stable slice
     - D3D device-loss recovery is not implemented
     - desktop screenshot and Presence capture remain AG99live capabilities; desktop-change comparison, returned-event admission, Observation submission and Personal Policy remain AG99 plugin/Core responsibilities
@@ -229,6 +233,7 @@ architecture:
     - PTT/ESP32 remain TS/Electron-owned features unless a Native owner is added deliberately
 
 live_acceptance:
+  scope: 旧版 Native/C++ 自身的历史验收清单，不是当前 TS/Adapter 的开发或发布门槛
   required:
     - Adapter canonical settings replay and Native reconnect
     - visible Mk6 model, motion, Physics and lip-sync quality
@@ -394,3 +399,37 @@ adapter_companion_feature_runtime_20261218:
     the system's current wall clock instead of retaining the UTC offset captured
     at startup; this avoids stale offsets across daylight-saving transitions.
   design_document: docs/02-设计文档/22-Adapter桌面陪伴功能运行时架构.md
+
+cpp_release_renderer_20261222:
+  class: architecture_and_release_design
+  risk: high
+  status: static_review_and_design_documented_no_source_migration
+  scope: >-
+    Re-evaluate the legacy C++ Live2D/D3D11 implementation for a future stable
+    release. TypeScript/Electron plus Python Adapter remains the behavior
+    baseline; the retained Native Runtime, old protocol and old business
+    modules are not compatibility targets.
+  baseline: TypeScript/Electron + Python Adapter
+  decisions:
+    - first rebuild only a pure C++ Live2D render window
+    - keep D3D11 plus DirectComposition for the first release slice
+    - keep Adapter transport, Future features, semantic motion compilation, audio analysis and Turn terminals outside the render core
+    - introduce RenderDevice, RenderSurface, RenderWindow, FrameScheduler, ProjectionPolicy, ModelAsset, ParameterRuntime, RenderDiagnostics and RenderOutputConsumer boundaries
+    - use a local Render IPC from the TS desktop runtime during the transition
+    - do not reuse runtime-core, NativeModel or the old Native protocol as the new architecture
+  findings:
+    - premultiplied-alpha contract is inconsistent between the C++ swap chain, texture loading and Cubism renderer
+    - Present/Resize/BeginFrame failures have no device-loss recovery state machine
+    - C++ projection and resize behavior is not equivalent to the TS logical viewport
+    - Cubism D3D11 device resources are entered and released through global static APIs
+    - NativeModel still chooses Idle motions, polls cursor gaze and owns old runtime/business state
+    - synchronous readback is exposed by the base composition surface
+    - the external Cubism SDK path is not pinned by commit or hash in CMake
+  design_document: docs/superpowers/specs/2026-12-22-cpp-release-renderer-review-and-design.md
+  validation: >-
+    Static source review covered the D3D11 composition surface, renderer,
+    NativeModel, NativeHost, main frame loop, CMake dependency boundary and
+    the current TypeScript Live2D viewport/update path. Official Live2D,
+    DirectComposition, device-removal and DPI documentation was checked.
+    No C++ source migration, SDK-backed build, GPU-device test or live
+    renderer acceptance was run.
