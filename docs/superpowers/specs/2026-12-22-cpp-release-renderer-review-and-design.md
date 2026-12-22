@@ -13,8 +13,9 @@
 - 已在 Windows x64 Release 下完整编译该目标。当前构建目录为 `render-core/build-r5`，可执行文件位于 `render-core/build-r5/Release/ag99-live2d-static-preview.exe`。
 - 本机 Cubism Native SDK、DirectXTK、`nlohmann/json` 和构建产物都位于 `render-core/_deps/` 或 `render-core/build-r5/`，由 `.gitignore` 排除，不进入源码提交。
 - SDK 包为 Cubism Native `5-r.5`。原始压缩包 SHA-256 为 `7FF3A4BBC19C0A8728965AA522AB77EB11B252916453E68A8A78D3B71188BB12`；SDK 自带 `cubism-info.yml` 记录 Core、Framework 和 Samples 的版本哈希。Cubism D3D11 样例脚本指定 DirectXTK `dec2023`。
+- Alpha 静态审查修正了原先的缺陷判断：TS 和 Native 使用不同的输入纹理预乘路径，但当前源码表明两边都会生成预乘的合成输出；还需要画面验收才能判断模型边缘和遮罩结果是否一致。
 - 尚未完成窗口可视验收。因此不能据此确认模型位置和缩放、预乘 Alpha、遮罩边缘、DPI 行为或持续帧循环正确。预览当前只画首帧，不用于帧率和性能判断。
-- 下一步先完成 Mk6 静态画面的可视检查并记录基线，再按 Alpha、投影、DPI、帧调度顺序实现新渲染边界；不把本次编译通过当作产品验收。
+- 下一步先完成 Mk6 静态画面的可视检查并记录基线；Alpha 先验证等价性，确认差异后再决定是否改动，然后按投影、DPI、帧调度顺序实现新渲染边界。不把本次编译通过当作产品验收。
 
 ## 1. 结论
 
@@ -104,42 +105,18 @@ Windows Visual layer / Windows.UI.Composition 可以作为未来输入窗口和�
 
 以下是基于当前源码的静态审查结果。严重等级是针对未来发行版的阻塞程度，不等同于当前 TS 产品的线上故障等级。
 
-### 3.1 P1：预乘 Alpha 管线不一致
+### 3.1 P2：TS 与 Native 使用不同 Alpha 输入路径，视觉等价待验收
 
-当前交换链声明为：
+两端的配置不同，但仅凭配置不同不能判定最终合成格式不一致：
 
-```text
-DXGI_ALPHA_MODE_PREMULTIPLIED
-```
+- C++ WIC 纹理加载路径没有执行显式预乘，Cubism renderer 设置 `IsPremultipliedAlpha(false)`。
+- Cubism Native R5 的 `Framework/src/Rendering/D3D11/Shaders/CubismEffect.fx` 中 `PixelNormal` 会执行 `color.xyz *= color.w`；`CubismRenderState_D3D11.cpp` 的 Normal blend 使用 `ONE` 和 `INV_SRC_ALPHA`。因此该路径仍会产出预乘的帧缓冲颜色。
+- TS 上传 PNG 时使用 `UNPACK_PREMULTIPLY_ALPHA_WEBGL`，Cubism renderer 设置 premultiplied alpha，WebGL context 也启用预乘 Alpha。
+- C++ composition swap chain 声明 `DXGI_ALPHA_MODE_PREMULTIPLIED`。
 
-位置：`render-core/src/d3d11_composition_surface.cpp`
+所以现有静态代码没有证明 C++ 交换链收到的是 straight-alpha 输出；先前将其定为 P1 管线缺陷的判断不成立。当前真正未确认的是两种纹理输入路径在 Mk6 的半透明边缘、遮罩以及 Multiply/Screen drawable 上能否得到与 TS 一致的可见结果。
 
-但 C++ Cubism renderer 初始化时又执行：
-
-```text
-renderer->IsPremultipliedAlpha(false);
-```
-
-位置：`render-core/src/d3d11_renderer.cpp`
-
-当前 TypeScript 运行时则使用：
-
-- WebGL context：`premultipliedAlpha: true`
-- PNG texture loader：`usePremultiply = true`
-- Cubism renderer：`setIsPremultipliedAlpha(true)`
-
-这意味着现有 C++ 的纹理、Cubism shader 输出和 Windows composition 目标没有形成同一条 Alpha 约定。它可能表现为透明边缘发黑、白边、半透明区域颜色不对或不同模型表现不一致。
-
-发行版必须选择并贯穿一条明确的管线。当前建议是：
-
-```text
-PNG 原始纹理
-  → 统一预乘
-  → Cubism renderer 使用 premultiplied alpha
-  → BGRA8 premultiplied composition swap chain
-```
-
-不能只把 `IsPremultipliedAlpha(false)` 改成 `true`，因为纹理数据本身也必须经过确认。需要建立透明边缘样本，分别验证直线、半透明头发、眼睫毛和遮罩区域。
+发行版应明确区分纹理输入 Alpha 模式和最终 Surface 输出 Alpha 模式，并根据实际模型资源选择 Cubism shader 路径。完成 Mk6 在透明、黑色和浅色背景上的截图对比之前，不更改 `IsPremultipliedAlpha(false)`，也不把 Alpha 作为已证实的运行时故障。
 
 ### 3.2 P1：当前 C++ 没有 GPU 设备丢失恢复
 
@@ -592,7 +569,7 @@ Live2D Render Core
 - 从现有 `d3d11_composition_surface.*` 和 `d3d11_renderer.*` 提取可复用底层；
 - 新建 `RenderDevice`、`RenderSurface`、`RenderWindow`；
 - 新建 `ProjectionPolicy`，让模型矩阵和 framebuffer 尺寸使用同一套输入；
-- 统一预乘 Alpha；
+- 明确纹理输入 Alpha 模式与 Surface 输出 Alpha 模式，并通过 Mk6 截图验证 TS/Native 等价性后再统一具体路径；
 - 删除渲染核心对旧 `NativeModel`、`runtime-core` 和 Adapter 的依赖；
 - 先实现本地模型加载和静态绘制；
 - 加入窗口隐藏、恢复、Resize 和 DPI 处理。
@@ -708,6 +685,6 @@ Live2D Render Core
 5. 参数计划、音频特征和动作语义继续由 Python Adapter 生成。
 6. C++ 只负责本地模型、参数执行、效果更新、窗口和绘制。
 7. `ProjectionPolicy`、设备生命周期和渲染输出消费者是发行版的基础边界，不能继续由 `NativeModel` 或 `D3D11CompositionSurface` 隐式承担。
-8. 先解决 Alpha、投影、帧率、设备恢复、DPI 和 readback，再讨论图形 API 替换。
+8. 先验证 Alpha 等价性，再解决投影、帧率、设备恢复、DPI 和 readback，之后再讨论图形 API 替换。
 9. 旧 C++ 协议、旧动作编译器、旧 Idle 选择器和旧业务模块不作为发行版基础。
 
