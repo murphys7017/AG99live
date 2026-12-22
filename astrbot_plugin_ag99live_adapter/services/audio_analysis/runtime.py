@@ -15,11 +15,12 @@ import numpy as np
 
 from ...protocol.audio_features import build_output_audio_features
 from ...protocol.binary_audio import MAX_OUTPUT_AUDIO_BYTES
+from ...runtime.audio_credit import WINDOW_FRAMES
 from .contracts import AudioFeatureFrame, AudioStreamIdentity
 from .dsp import AudioDspProcessor, SpeechSignalState
 
 SendJson = Callable[[dict[str, Any]], Awaitable[bool]]
-MAX_PCM_QUEUE_CHUNKS = 8
+MAX_PCM_QUEUE_CHUNKS = WINDOW_FRAMES
 MAX_PCM_QUEUE_DURATION_MS = 500
 MAX_PCM_STREAM_BUFFER_BYTES = MAX_OUTPUT_AUDIO_BYTES * 2
 PCM_ANALYSIS_CHUNK_FRAMES = 4096
@@ -35,8 +36,9 @@ class _AudioAnalysisStream:
     processor: AudioDspProcessor
     state: SpeechSignalState
     predecessor: _AudioAnalysisStream | None = None
+    # Keep one extra slot for the terminal marker after a full credit window.
     queue: asyncio.Queue[bytes | None] = field(
-        default_factory=lambda: asyncio.Queue(maxsize=MAX_PCM_QUEUE_CHUNKS)
+        default_factory=lambda: asyncio.Queue(maxsize=MAX_PCM_QUEUE_CHUNKS + 1)
     )
     buffer_space_available: asyncio.Event = field(default_factory=asyncio.Event)
     first_features: asyncio.Future[str] | None = None
