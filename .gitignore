@@ -28,5 +28,8 @@ deploy_adapter.ps1
 /promo-video/
 runtime-core/build/
 render-core/build/
+/render-core/_deps/
+/render-core/build-r5/
+/render-core/build-r5-stale-cache/
 /render-core/build-symbols/
 /render-core-window.png

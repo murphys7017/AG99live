@@ -1,11 +1,20 @@
 # C++ 发行版 Live2D 渲染核心重新审查与设计方案
 
-> 状态：已完成静态审查与官方资料复核，未进入源码迁移  
+> 状态：已完成静态预览纵向切片并通过 Release 编译；真实画面验收待完成
 > 日期：2026-12-22  
 > 适用范围：AG99live C++ 发行版的 Live2D 渲染窗口和渲染核心  
 > 当前行为基线：TypeScript/Electron + Python Adapter
 
 本文重新审查仓库中保留的 C++ Live2D/D3D11 实现，并为后续发行版建立新的渲染边界。本文不把现有 `runtime-core`、旧 Native 协议或当前 `NativeModel` 视为可以直接继承的产品架构。
+
+## 当前进度（2026-12-22）
+
+- 已新增 `ag99-live2d-static-preview`，从本地 Mk6 的 `model3.json` 加载 MOC3、纹理和 Cubism shader，并绘制一帧。它复用现有 D3D11 Composition Surface 与 Cubism renderer，只验证静态加载和提交路径，不代表新的动态渲染架构已经完成。
+- 已在 Windows x64 Release 下完整编译该目标。当前构建目录为 `render-core/build-r5`，可执行文件位于 `render-core/build-r5/Release/ag99-live2d-static-preview.exe`。
+- 本机 Cubism Native SDK、DirectXTK、`nlohmann/json` 和构建产物都位于 `render-core/_deps/` 或 `render-core/build-r5/`，由 `.gitignore` 排除，不进入源码提交。
+- SDK 包为 Cubism Native `5-r.5`。原始压缩包 SHA-256 为 `7FF3A4BBC19C0A8728965AA522AB77EB11B252916453E68A8A78D3B71188BB12`；SDK 自带 `cubism-info.yml` 记录 Core、Framework 和 Samples 的版本哈希。Cubism D3D11 样例脚本指定 DirectXTK `dec2023`。
+- 尚未完成窗口可视验收。因此不能据此确认模型位置和缩放、预乘 Alpha、遮罩边缘、DPI 行为或持续帧循环正确。预览当前只画首帧，不用于帧率和性能判断。
+- 下一步先完成 Mk6 静态画面的可视检查并记录基线，再按 Alpha、投影、DPI、帧调度顺序实现新渲染边界；不把本次编译通过当作产品验收。
 
 ## 1. 结论
 
@@ -71,7 +80,7 @@ Windows Visual layer / Windows.UI.Composition 可以作为未来输入窗口和�
 
 ### 2.3 固定 Cubism Native SDK 的版本和资源来源
 
-当前 `render-core/CMakeLists.txt` 要求使用 `CubismSdkForNative-5-r.5`，但实际只检查若干头文件、DirectXTK 目录和 shader 文件是否存在。它没有记录 SDK 的 Git tag、commit 或压缩包哈希，因此同一个构建配置可能因为外部 SDK 目录被替换而产生不同的渲染结果。
+当前 `render-core/CMakeLists.txt` 要求使用 `CubismSdkForNative-5-r.5`，但配置时只检查若干头文件、DirectXTK 目录和 shader 文件是否存在，不会验证 SDK 内容。当前本机使用包的 SHA-256 和 SDK 自带的 Core、Framework、Samples 哈希已在上面的进度记录；这些哈希尚未成为构建时的强制校验。
 
 这对新发行版尤其危险。Cubism Native R5 已经改变了 motion calculation order、shader 初始化和部分 D3D11 资源管理方式；R5 beta2 还引入了多设备支持。发行版必须把 Native Framework、Native Samples、Core 二进制和 shader 作为同一组可复现依赖固定下来，至少在仓库中记录：
 

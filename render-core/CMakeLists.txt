@@ -164,6 +164,36 @@ target_link_libraries(ag99_live2d_renderer_core PUBLIC
   dxgi
 )
 
+add_executable(ag99-live2d-static-preview WIN32
+  src/static_preview_main.cpp
+)
+target_compile_definitions(ag99-live2d-static-preview PRIVATE
+  UNICODE
+  _UNICODE
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+  AG99_CUBISM_SHADER_DIR="${CUBISM_SHADER_PATH}"
+)
+target_include_directories(ag99-live2d-static-preview PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  "${CUBISM_CORE_PATH}/include"
+  "${CUBISM_FRAMEWORK_PATH}/src"
+  "${DIRECTXTK_PATH}/Inc"
+)
+target_link_libraries(ag99-live2d-static-preview PRIVATE
+  ag99_live2d_renderer_core
+  shell32
+  ole32
+  windowscodecs
+)
+add_custom_command(TARGET ag99-live2d-static-preview POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory
+    "$<TARGET_FILE_DIR:ag99-live2d-static-preview>/FrameworkShaders"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "${CUBISM_SHADER_PATH}"
+    "$<TARGET_FILE_DIR:ag99-live2d-static-preview>/FrameworkShaders"
+  COMMENT "Copying Cubism D3D11 shaders for the static preview")
+
 target_compile_definitions(ag99-render-host PRIVATE
   UNICODE
   _UNICODE
