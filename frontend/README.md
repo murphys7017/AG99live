@@ -63,3 +63,7 @@ npm run package:win
 类型检查和编译测试覆盖协议与实现边界。真实播放需要在 AG99、TTS、Electron、真实 Live2D 模型和 OBS 中确认音频起播、口型、参数收势、快速中断、窗口切换和透明输出。
 
 深入设计见[文档中心](../docs/README.md)。
+
+## 许可
+
+AG99live 前端自有代码按 MITNC-1.0 许可，见 [LICENSE](LICENSE)。Live2D Cubism、Spout 和其他第三方组件仍遵循各自的许可条款。

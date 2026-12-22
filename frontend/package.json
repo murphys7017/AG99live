@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "AG99live Live2D desktop client",
   "author": "AG99live",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "main": "./out/main/index.cjs",
   "scripts": {

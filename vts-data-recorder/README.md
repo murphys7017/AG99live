@@ -101,3 +101,7 @@ python -m ag99_vts_recorder --reauthorize discover
 
 - [动作小模型训练前置条件与职责边界](../docs/05-小模型训练/01-动作小模型训练前置条件与职责边界.md)
 - [独立 VTube Studio 原始参数录制架构](../docs/05-小模型训练/03-独立VTS原始参数录制架构.md)
+
+## 许可
+
+本工具自有代码按 MITNC-1.0 许可，见 [LICENSE](LICENSE)。第三方依赖仍遵循各自的许可条款。
