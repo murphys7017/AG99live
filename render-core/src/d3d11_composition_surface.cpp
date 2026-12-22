@@ -214,6 +214,19 @@ HRESULT D3D11CompositionSurface::ReadbackRgba(
   }
   D3D11_TEXTURE2D_DESC description{};
   source->GetDesc(&description);
+  if (_impl->staging_texture) {
+    D3D11_TEXTURE2D_DESC staging_description{};
+    _impl->staging_texture->GetDesc(&staging_description);
+    if (staging_description.Width != description.Width
+        || staging_description.Height != description.Height
+        || staging_description.Format != description.Format
+        || staging_description.ArraySize != description.ArraySize
+        || staging_description.MipLevels != description.MipLevels
+        || staging_description.SampleDesc.Count != description.SampleDesc.Count
+        || staging_description.SampleDesc.Quality != description.SampleDesc.Quality) {
+      _impl->staging_texture.Reset();
+    }
+  }
   if (!_impl->staging_texture) {
     description.Usage = D3D11_USAGE_STAGING;
     description.BindFlags = 0;

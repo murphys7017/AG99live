@@ -1,11 +1,14 @@
 #include "ag99/live2d/d3d11_renderer.hpp"
 
 #include <CubismModelSettingJson.hpp>
+#include <Math/CubismMatrix44.hpp>
 #include <Model/CubismUserModel.hpp>
 #include <Rendering/D3D11/CubismDeviceInfo_D3D11.hpp>
 #include <Rendering/D3D11/CubismRenderer_D3D11.hpp>
 #include <WICTextureLoader.h>
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <vector>
 
@@ -27,6 +30,7 @@ struct D3D11Renderer::Impl {
   ID3D11DeviceContext* context = nullptr;
   UINT width = 0;
   UINT height = 0;
+  ProjectionSettings projection_settings;
   bool renderer_created = false;
   std::vector<TextureResource> textures;
 
@@ -143,24 +147,30 @@ void D3D11Renderer::Draw() {
   }
 
   const auto* model = _impl->model->GetModel();
-  renderer->StartFrame(_impl->context);
+  auto* model_matrix = _impl->model->GetModelMatrix();
+  if (!model_matrix) {
+    return;
+  }
+
+  std::array<float, 16> model_matrix_values{};
+  std::copy_n(
+      model_matrix->GetArray(),
+      model_matrix_values.size(),
+      model_matrix_values.begin());
+  std::array<float, 16> mvp_values{};
+  if (!ProjectionPolicy::BuildMvp(
+          _impl->width,
+          _impl->height,
+          model->GetCanvasWidth(),
+          model_matrix_values,
+          _impl->projection_settings,
+          mvp_values)) {
+    return;
+  }
 
   CubismMatrix44 matrix;
-  matrix.LoadIdentity();
-  if (_impl->width > 0 && _impl->height > 0) {
-    if (model->GetCanvasWidth() > 1.0f && _impl->width < _impl->height) {
-      matrix.Scale(
-          1.0f,
-          static_cast<csmFloat32>(_impl->width)
-              / static_cast<csmFloat32>(_impl->height));
-    } else {
-      matrix.Scale(
-          static_cast<csmFloat32>(_impl->height)
-              / static_cast<csmFloat32>(_impl->width),
-          1.0f);
-    }
-  }
-  matrix.MultiplyByMatrix(_impl->model->GetModelMatrix());
+  matrix.SetMatrix(mvp_values.data());
+  renderer->StartFrame(_impl->context);
   renderer->SetMvpMatrix(&matrix);
   renderer->DrawModel();
   renderer->EndFrame();
@@ -170,7 +180,21 @@ void D3D11Renderer::Resize(UINT width, UINT height) noexcept {
   if (_impl && width > 0 && height > 0) {
     _impl->width = width;
     _impl->height = height;
+    if (_impl->model) {
+      _impl->model->SetRenderTargetSize(width, height);
+    }
   }
+}
+
+bool D3D11Renderer::SetProjectionSettings(
+    ProjectionSettings settings) noexcept {
+  if (!_impl || !std::isfinite(settings.scale)
+      || !std::isfinite(settings.offset_x)
+      || !std::isfinite(settings.offset_y)) {
+    return false;
+  }
+  _impl->projection_settings = settings;
+  return true;
 }
 
 void D3D11Renderer::Shutdown() {

@@ -2,6 +2,8 @@
 
 #include <d3d11.h>
 
+#include "ag99/live2d/projection_policy.hpp"
+
 #include <filesystem>
 #include <memory>
 
@@ -36,6 +38,7 @@ public:
       UINT width,
       UINT height);
   void Resize(UINT width, UINT height) noexcept;
+  bool SetProjectionSettings(ProjectionSettings settings) noexcept;
   void Draw();
   void Shutdown();
 

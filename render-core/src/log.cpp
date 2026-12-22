@@ -19,8 +19,6 @@ namespace {
 
 constexpr std::size_t kMaxFileBytes = 4u * 1024u * 1024u;
 constexpr int kKeptFiles = 3;
-constexpr std::wstring_view kLogName = L"ag99-render-host.log";
-
 std::mutex g_mutex;
 std::atomic<LogLevel> g_level{LogLevel::Info};
 std::filesystem::path g_directory;
@@ -179,7 +177,7 @@ LogLevel LogGetLevel() {
   return g_level.load(std::memory_order_relaxed);
 }
 
-void LogInitialize() {
+void LogInitialize(std::wstring_view log_file_name) {
   std::scoped_lock lock(g_mutex);
 
   if (const char* configured = std::getenv("AG99_LOG_LEVEL")) {
@@ -196,7 +194,7 @@ void LogInitialize() {
     return;
   }
   g_directory = std::filesystem::path(base + L"\\logs");
-  g_file = g_directory / kLogName;
+  g_file = g_directory / std::wstring(log_file_name);
   OpenFileLocked();
 }
 

@@ -17,7 +17,8 @@ enum class LogLevel {
 // The host is a WIN32 subsystem binary, so stderr is not attached when it is
 // started from Explorer or a shortcut. Logs therefore always go to a file next
 // to the executable, and mirror to stderr only when one exists.
-void LogInitialize();
+void LogInitialize(
+    std::wstring_view log_file_name = L"ag99-render-host.log");
 
 // Redirects std::cerr into the log so existing output, including the Cubism
 // SDK's own diagnostics, reaches the log file without touching those call

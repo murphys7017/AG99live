@@ -403,7 +403,7 @@ adapter_companion_feature_runtime_20261218:
 cpp_release_renderer_20261222:
   class: architecture_and_release_design
   risk: high
-  status: static_review_and_design_documented_no_source_migration
+  status: projection_policy_and_resizable_preview_built_pending_visual_acceptance
   scope: >-
     Re-evaluate the legacy C++ Live2D/D3D11 implementation for a future stable
     release. TypeScript/Electron plus Python Adapter remains the behavior
@@ -418,9 +418,8 @@ cpp_release_renderer_20261222:
     - use a local Render IPC from the TS desktop runtime during the transition
     - do not reuse runtime-core, NativeModel or the old Native protocol as the new architecture
   findings:
-    - premultiplied-alpha contract is inconsistent between the C++ swap chain, texture loading and Cubism renderer
     - Present/Resize/BeginFrame failures have no device-loss recovery state machine
-    - C++ projection and resize behavior is not equivalent to the TS logical viewport
+    - TS/C++ alpha and projection visual equivalence is not yet verified against Mk6 screenshots
     - Cubism D3D11 device resources are entered and released through global static APIs
     - NativeModel still chooses Idle motions, polls cursor gaze and owns old runtime/business state
     - synchronous readback is exposed by the base composition surface
@@ -431,5 +430,11 @@ cpp_release_renderer_20261222:
     NativeModel, NativeHost, main frame loop, CMake dependency boundary and
     the current TypeScript Live2D viewport/update path. Official Live2D,
     DirectComposition, device-removal and DPI documentation was checked.
-    No C++ source migration, SDK-backed build, GPU-device test or live
-    renderer acceptance was run.
+    Added ProjectionPolicy matching the TS landscape and wide-canvas portrait
+    projection branches, plus a resizable Mk6 static preview with optional
+    model Layout loading and render-target resize updates. The preview shows
+    its HWND before synchronous model/8192px texture loading and writes to a
+    dedicated log. Windows x64 Release builds succeeded, and the HWND/title
+    were observed. The screenshot capture did not provide reliable model pixel
+    evidence. No TS/C++ GPU screenshot comparison, cross-monitor DPI test,
+    sustained frame-loop test or device-loss recovery test was run.

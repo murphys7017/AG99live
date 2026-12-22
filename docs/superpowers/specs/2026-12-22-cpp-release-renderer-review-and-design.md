@@ -9,13 +9,17 @@
 
 ## 当前进度（2026-12-22）
 
-- 已新增 `ag99-live2d-static-preview`，从本地 Mk6 的 `model3.json` 加载 MOC3、纹理和 Cubism shader，并绘制一帧。它复用现有 D3D11 Composition Surface 与 Cubism renderer，只验证静态加载和提交路径，不代表新的动态渲染架构已经完成。
+- 已新增 `ag99-live2d-static-preview`，从本地 Mk6 的 `model3.json` 加载 MOC3、纹理和 Cubism shader。它复用 D3D11 Composition Surface 与 Cubism renderer，当前仍是静态模型预览，不代表完整动态渲染架构已经完成。
+- 已新增独立 `ProjectionPolicy`，按 TS 当前规则组合视口、模型矩阵和用户缩放/偏移，并覆盖宽画布模型放入竖向窗口时的宽度归一化。可选的 `model3.json` Layout 也由预览加载；Mk6 当前没有 Layout 字段，因此其默认模型矩阵不变。
+- 静态预览现在使用可调整大小、可被系统识别的应用窗口。窗口变化会重建 Composition swap-chain buffers、更新 Cubism render-target size 并重绘；Resize 失败会关闭预览并报告 HRESULT。已加入 `WM_DPICHANGED` 建议窗口矩形处理，但进程 DPI awareness 和跨屏验证仍未完成。C++ 预览目前使用默认缩放 `1.0` 和零偏移，尚未接入设置存储或 Render IPC。
+- 预览在同步加载 Mk6 模型和两张 8192 纹理前显示窗口，并将启动阶段日志写入独立的 `logs/ag99-live2d-preview.log`，避免与正式宿主日志混写。
 - 已在 Windows x64 Release 下完整编译该目标。当前构建目录为 `render-core/build-r5`，可执行文件位于 `render-core/build-r5/Release/ag99-live2d-static-preview.exe`。
 - 本机 Cubism Native SDK、DirectXTK、`nlohmann/json` 和构建产物都位于 `render-core/_deps/` 或 `render-core/build-r5/`，由 `.gitignore` 排除，不进入源码提交。
 - SDK 包为 Cubism Native `5-r.5`。原始压缩包 SHA-256 为 `7FF3A4BBC19C0A8728965AA522AB77EB11B252916453E68A8A78D3B71188BB12`；SDK 自带 `cubism-info.yml` 记录 Core、Framework 和 Samples 的版本哈希。Cubism D3D11 样例脚本指定 DirectXTK `dec2023`。
 - Alpha 静态审查修正了原先的缺陷判断：TS 和 Native 使用不同的输入纹理预乘路径，但当前源码表明两边都会生成预乘的合成输出；还需要画面验收才能判断模型边缘和遮罩结果是否一致。
-- 尚未完成窗口可视验收。因此不能据此确认模型位置和缩放、预乘 Alpha、遮罩边缘、DPI 行为或持续帧循环正确。预览当前只画首帧，不用于帧率和性能判断。
-- 下一步先完成 Mk6 静态画面的可视检查并记录基线；Alpha 先验证等价性，确认差异后再决定是否改动，然后按投影、DPI、帧调度顺序实现新渲染边界。不把本次编译通过当作产品验收。
+- 尚未完成窗口可视验收。因此不能据此确认模型位置和缩放、预乘 Alpha、遮罩边缘或 DPI 行为正确。当前预览仅在显示和尺寸变化时绘制，不用于帧率或性能判断。
+- 已确认预览进程可创建 HWND，系统窗口枚举能读取标题；此前未发现窗口是因为旧窗口使用 tool window 扩展样式。当前截图捕获没有得到可用于确认模型像素内容的可靠画面，因此首帧、模型位置、遮罩和 Alpha 仍待人工验收。
+- 下一步记录 Mk6 与 TS 的静态画面对比；根据真实差异修正投影或 Alpha，然后实现并验证 Per-monitor DPI 和持续帧调度。不把本次编译通过当作产品验收。
 
 ## 1. 结论
 
@@ -336,21 +340,15 @@ if model path contains "DeepSeek"
 
 发行版至少需要把设备信息写入启动日志，并保留可关闭的性能诊断开关。开发版可以启用 D3D11 debug layer，发行版默认关闭。
 
-### 3.10 P1：C++ 投影矩阵和 TS 逻辑视口不是同一套规则
+### 3.10 P1：投影对齐已实现首轮修正，视觉验收待完成
 
-当前 `D3D11Renderer::Draw()` 只根据窗口宽高和模型 canvas 宽度做一次横纵向缩放，然后乘上 `CubismModelMatrix`。`Resize()` 只更新宽高，不重新计算模型的逻辑视口、缩放边界和偏移。
+旧的 `D3D11Renderer::Draw()` 只根据窗口宽高做缩放，然后乘上 `CubismModelMatrix`；`Resize()` 也只记录新宽高。它没有对应 TS 的逻辑屏幕边界、用户缩放/偏移约束以及宽画布模型在竖向窗口中的归一化处理。
 
-TS 端的路径不同。`LAppView::initialize()` 会根据 canvas 宽高计算逻辑屏幕矩形，应用用户缩放和偏移，并在尺寸变化时重新初始化视口；模型渲染使用的是这套逻辑视口与模型矩阵的组合。两边即使加载同一个 `model3.json`，也不能因为都调用了 `SetMvpMatrix` 就认为位置、比例和裁剪范围一致。
+TS 端由 `LAppView::initialize()` 根据 canvas 宽高计算逻辑屏幕矩形，设置视图缩放并约束平移；`LAppLive2DManager::onUpdate()` 负责宽画布模型的竖窗修正和投影矩阵组合。TS 还会在模型加载时应用可选的 `model3.json` Layout。
 
-这会在以下场景产生发行版差异：
+当前 C++ `ProjectionPolicy` 已按同一套规则生成 MVP，并在模型加载时应用可选 Layout。设置存储和 Render IPC 尚未接入，因此 C++ 预览使用默认缩放 `1.0`、零偏移。视图矩阵使用 framebuffer 的宽高比；Per-monitor DPI 感知和 logical-to-physical 窗口尺寸仍归 `RenderWindow`，尚未实现。
 
-- Mk6 竖屏窗口和横向窗口之间切换；
-- 用户设置模型缩放或偏移后调整窗口；
-- 窗口移动到不同 DPI 的显示器；
-- 模型 canvas 宽高不是标准比例；
-- 高精度遮罩模型的边缘刚好接近裁剪范围。
-
-新实现需要抽出 `ProjectionPolicy`，明确保存 logical size、physical framebuffer size、DPI、模型 canvas、用户缩放和偏移。TS 和 C++ 不需要共享实现代码，但必须共享同一份投影输入和可观察结果，先用 Mk6 记录的黄金截图校准，再开始迁移参数和动作。
+仍需通过 Mk6 的竖向/横向窗口和 TS 画面对比检查模型位置、缩放及裁剪范围。源码对应只能证明采用了相同规则，不能证明最终像素结果一致。
 
 ### 3.11 P1：Cubism D3D11 设备资源仍是全局静态所有权
 
@@ -379,9 +377,9 @@ Cubism Native R5 已经把部分渲染器资源从单例方向改为设备信息
 
 C++ 可以保留窗口级鼠标采样，因为窗口必须处理拖拽和命中；但采样结果只能成为局部 `RenderCommand`，不能在渲染核心里自行决定动作、发起对话或维护 Turn。
 
-### 3.13 P2：尺寸变化、Present 失败和设备丢失没有统一状态机
+### 3.13 P2：正式宿主的尺寸变化、Present 失败和设备丢失仍没有统一状态机
 
-当前 `WM_SIZE` 回调直接调用 `ResizeBuffers()`，调用失败后只返回；`BeginFrame()` 或 `Present()` 失败则由主循环直接结束进程。这样把三种不同情况混在了一起：
+旧正式宿主的 `WM_SIZE` 回调直接调用 `ResizeBuffers()`，失败后只返回；`BeginFrame()` 或 `Present()` 失败也没有统一恢复流程。新的静态预览已单独处理 Resize 失败并关闭预览，但它还没有覆盖设备丢失恢复。当前问题仍包括：
 
 1. 窗口正在调整尺寸，当前帧暂时不能提交；
 2. 交换链需要重建，但设备仍然有效；
@@ -564,6 +562,8 @@ Live2D Render Core
 - 建立普通空闲、口型、眼睛、头部、Physics 和打断后的可见样本；
 - 明确 Alpha、DPI、帧率和设备丢失验收标准。
 
+状态：SDK 和本地模型资源已固定；TS/C++ 黄金截图和运行时样本仍待采集。
+
 ### Phase 1：重建纯渲染宿主
 
 - 从现有 `d3d11_composition_surface.*` 和 `d3d11_renderer.*` 提取可复用底层；
@@ -573,6 +573,8 @@ Live2D Render Core
 - 删除渲染核心对旧 `NativeModel`、`runtime-core` 和 Adapter 的依赖；
 - 先实现本地模型加载和静态绘制；
 - 加入窗口隐藏、恢复、Resize 和 DPI 处理。
+
+状态：独立投影策略、Mk6 静态加载、可调整大小预览、Resize 重绘及独立启动日志已实现并通过 Release 编译；Alpha/DPI 视觉验收及正式宿主拆分仍未完成。
 
 ### Phase 2：完成设备生命周期和渲染诊断
 
@@ -685,6 +687,6 @@ Live2D Render Core
 5. 参数计划、音频特征和动作语义继续由 Python Adapter 生成。
 6. C++ 只负责本地模型、参数执行、效果更新、窗口和绘制。
 7. `ProjectionPolicy`、设备生命周期和渲染输出消费者是发行版的基础边界，不能继续由 `NativeModel` 或 `D3D11CompositionSurface` 隐式承担。
-8. 先验证 Alpha 等价性，再解决投影、帧率、设备恢复、DPI 和 readback，之后再讨论图形 API 替换。
+8. 静态投影策略已按 TS 的投影分支修正并完成首轮实现；先用 Mk6 画面对比验证投影和 Alpha，再完成 DPI、帧调度、设备恢复和 readback，之后再讨论图形 API 替换。
 9. 旧 C++ 协议、旧动作编译器、旧 Idle 选择器和旧业务模块不作为发行版基础。
 
