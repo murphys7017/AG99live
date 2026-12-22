@@ -14,21 +14,10 @@ import DesktopSettingsPanel from "./DesktopSettingsPanel.vue";
 import HistoryPanel from "./HistoryPanel.vue";
 import ReadingPanel from "./ReadingPanel.vue";
 import { useWebHistory } from "./useWebHistory";
+import { useWebControlSettings } from "./useWebControlSettings";
+import { useWebDesktopSettings } from "./useWebDesktopSettings";
 import { useParameterExcludeKeywords } from "../action-lab/parameterExcludeKeywords";
 import {
-  desktopErrorMessage,
-  type DesktopSettingsQueryResponse,
-  type DesktopSettingsState,
-} from "./desktopSettings";
-import {
-  CONFIG_ERROR_FALLBACKS,
-  isFieldVisible,
-  writeField,
-  type ConfigField,
-  type ConfigSection,
-  type ConfigSchemaResponse,
-  type ConfigValues,
-  type ProviderOption,
   type SettingsSaveResponse,
 } from "./configSchema";
 import type {
@@ -97,35 +86,16 @@ const motionTuningStatus = ref<DesktopMotionTuningSamplesStatus>({
   diagnostics: [],
   effectiveExamples: [],
 });
-const settings = ref<ConfigValues>({});
-const savedSettings = ref<ConfigValues>({});
-const configSections = ref<ConfigSection[]>([]);
-const configDefaults = ref<ConfigValues>({});
-const configProviders = ref<ProviderOption[]>([]);
-const sttProviders = ref<ProviderOption[]>([]);
-const settingsFieldError = ref("");
-const settingsFieldErrorCode = ref("");
 const COMPANION_CONFIG_SECTIONS = new Set([
   "passive_behavior",
   "focus_companion",
   "weather",
 ]);
-const desktopSettings = ref<DesktopSettingsState>({
-  connected: false,
-  connectionRevision: 0,
-  platformId: "",
-  settings: {},
-});
-const desktopBusyCount = ref(0);
-const desktopBusy = computed(() => desktopBusyCount.value > 0);
-const desktopError = ref("");
 let overviewLoadRevision = 0;
 let profileLoadRevision = 0;
 let samplesLoadRevision = 0;
 let motionLabSubscription: string | undefined;
 let motionLabSubscriptionGeneration = 0;
-const desktopRefreshes = new Map<string, Promise<void>>();
-const desktopWriteQueues = new Map<string, Promise<void>>();
 const {
   excludedParameterKeywordsText,
   persistParameterExcludeKeywords,
@@ -169,6 +139,33 @@ async function apiPost<T>(path: string, body: unknown): Promise<T> {
   return bridge.apiPost<T>(path, body);
 }
 
+const {
+  settings,
+  savedSettings,
+  configSections,
+  configProviders,
+  sttProviders,
+  settingsFieldError,
+  settingsFieldErrorCode,
+  settingsPatch,
+  settingsDirty,
+  loadConfigSchema,
+  loadSettings,
+  applyFieldChange,
+  message,
+  labelFor,
+  descriptionFor,
+} = useWebControlSettings({ get: apiGet });
+const {
+  desktopSettings,
+  desktopSettingEntries,
+  desktopBusy,
+  desktopError,
+  loadDesktopSettings,
+  refreshDesktopSettings,
+  queueDesktopWrite,
+} = useWebDesktopSettings(selectedPlatformId, section, { get: apiGet, post: apiPost });
+
 const history = useWebHistory(selectedPlatformId, computed(() => section.value === "history"), {
   get: apiGet,
 });
@@ -194,9 +191,9 @@ async function loadOverview(): Promise<void> {
     if (!overview.value.platforms.some((item) => item.platform_id === selectedPlatformId.value)) {
       selectedPlatformId.value = overview.value.platforms[0]?.platform_id ?? "";
     }
-    await loadConfigSchema(revision);
+    await loadConfigSchema(() => revision === overviewLoadRevision);
     if (revision !== overviewLoadRevision) return;
-    await loadSettings(revision);
+    await loadSettings(() => revision === overviewLoadRevision);
     if (revision !== overviewLoadRevision) return;
     await loadDesktopSettings();
     if (revision !== overviewLoadRevision) return;
@@ -217,52 +214,6 @@ function refreshCurrentPage(): void {
   featureRefreshKey.value += 1;
   void loadOverview();
 }
-async function loadConfigSchema(revision?: number): Promise<void> {
-  const response = await apiGet<ConfigSchemaResponse>("control/config/schema");
-  if (revision !== undefined && revision !== overviewLoadRevision) return;
-  configSections.value = response.sections;
-  configDefaults.value = response.defaults;
-  configProviders.value = response.providers;
-  sttProviders.value = response.sttProviders ?? [];
-}
-
-async function loadSettings(revision?: number): Promise<void> {
-  const response = await apiGet<{ settings: ConfigValues }>("control/settings");
-  if (revision !== undefined && revision !== overviewLoadRevision) return;
-  const next: ConfigValues = JSON.parse(JSON.stringify(configDefaults.value));
-  for (const [section, fields] of Object.entries(response.settings)) {
-    next[section] = { ...(next[section] ?? {}), ...fields };
-  }
-  settings.value = next;
-  savedSettings.value = JSON.parse(JSON.stringify(next));
-  settingsFieldError.value = "";
-  settingsFieldErrorCode.value = "";
-}
-
-function applyFieldChange(path: string, value: string | number | boolean): void {
-  writeField(settings.value, path, value);
-  if (settingsFieldError.value) {
-    settingsFieldError.value = "";
-    settingsFieldErrorCode.value = "";
-  }
-}
-
-const settingsPatch = computed<ConfigValues>(() => {
-  const patch: ConfigValues = {};
-  for (const section of configSections.value) {
-    const current = settings.value[section.key];
-    const saved = savedSettings.value[section.key];
-    for (const field of section.fields) {
-      const value = current?.[field.key];
-      if (value !== undefined && value !== saved?.[field.key] && isFieldVisible(field, current)) {
-        writeField(patch, `${section.key}.${field.key}`, value);
-      }
-    }
-  }
-  return patch;
-});
-
-const settingsDirty = computed(() => Object.keys(settingsPatch.value).length > 0);
 
 async function saveSettings(): Promise<void> {
   settingsSaving.value = true;
@@ -314,252 +265,15 @@ async function loadOverviewSummary(): Promise<void> {
   }
 }
 
-function message(key: string, fallback: string): string {
-  const bridge = window.AstrBotPluginView;
-  const short = key.startsWith("errors.") ? key.slice("errors.".length) : key;
-  const localized = bridge ? bridge.t(key, "") : "";
-  if (localized) return localized;
-  return CONFIG_ERROR_FALLBACKS[short] ?? fallback;
-}
-
-function labelFor(field: ConfigField): string {
-  const bridge = window.AstrBotPluginView;
-  const localized = bridge ? bridge.t(`views.control-panel.fields.${field.key}`, "") : "";
-  return localized || field.label;
-}
-
-function descriptionFor(field: ConfigField): string {
-  const bridge = window.AstrBotPluginView;
-  const localized = bridge ? bridge.t(`views.control-panel.fields.${field.key}.hint`, "") : "";
-  return localized || field.description;
-}
-
-const desktopSettingEntries = computed(() =>
-  Object.values(desktopSettings.value.settings).sort((a, b) => a.order - b.order),
-);
-
-async function loadDesktopSettings(): Promise<void> {
-  desktopError.value = "";
-  if (!selectedPlatformId.value) {
-    desktopSettings.value = {
-      connected: false,
-      connectionRevision: 0,
-      platformId: "",
-      settings: {},
-    };
-    return;
-  }
-  const platformId = selectedPlatformId.value;
-  try {
-    const next = await apiGet<DesktopSettingsState>("control/desktop/settings", {
-      platform_id: platformId,
-    });
-    if (selectedPlatformId.value !== platformId) return;
-    const current = desktopSettings.value;
-    const samePlatform = current.platformId === platformId;
-    const useObservedConnection = !samePlatform
-      || next.connectionRevision >= current.connectionRevision;
-    desktopSettings.value = {
-      connected: useObservedConnection ? next.connected : current.connected,
-      connectionRevision: samePlatform
-        ? Math.max(current.connectionRevision, next.connectionRevision)
-        : next.connectionRevision,
-      platformId,
-      settings: mergeDesktopSettings(next.settings, platformId),
-    };
-  } catch (error) {
-    if (selectedPlatformId.value === platformId) {
-      desktopError.value = desktopErrorMessage(error instanceof Error ? error.message : "");
-    }
-  }
-}
-
-async function listDesktopSettings(platformId = selectedPlatformId.value): Promise<void> {
-  if (!platformId || selectedPlatformId.value !== platformId) return;
-  const currentRequest = desktopRefreshes.get(platformId);
-  if (currentRequest) return currentRequest;
-
-  const request = (async () => {
-    try {
-      const next = await apiPost<DesktopSettingsState>("control/desktop/settings/list", {
-        platform_id: platformId,
-      });
-      if (selectedPlatformId.value !== platformId) return;
-      const current = desktopSettings.value;
-      const samePlatform = current.platformId === platformId;
-      const useObservedConnection = !samePlatform || next.connectionRevision >= current.connectionRevision;
-      desktopSettings.value = {
-        connected: useObservedConnection ? next.connected : current.connected,
-        connectionRevision: samePlatform
-          ? Math.max(current.connectionRevision, next.connectionRevision)
-          : next.connectionRevision,
-        platformId,
-        settings: mergeDesktopSettings(next.settings, platformId),
-      };
-    } catch (error) {
-      if (selectedPlatformId.value === platformId) {
-        desktopError.value = desktopErrorMessage(error instanceof Error ? error.message : "");
-      }
-    }
-  })();
-  desktopRefreshes.set(platformId, request);
-  try {
-    await request;
-  } finally {
-    if (desktopRefreshes.get(platformId) === request) desktopRefreshes.delete(platformId);
-  }
-}
-
-async function queryDesktopSetting(
-  key: string,
-  action: "list" | "set",
-  value?: string,
-  platformId = selectedPlatformId.value,
-): Promise<void> {
-  if (!platformId) return;
-  desktopBusyCount.value += 1;
-  if (selectedPlatformId.value === platformId) desktopError.value = "";
-  let rejectedError = "";
-  let relatedKey = "";
-  try {
-    const response = await apiPost<DesktopSettingsQueryResponse>(
-      "control/desktop/settings",
-      { platform_id: platformId, key, action, value },
-    );
-    if (selectedPlatformId.value !== platformId) return;
-    const current = desktopSettings.value;
-    const samePlatform = current.platformId === platformId;
-    const useObservedConnection = !samePlatform
-      || response.connectionRevision >= current.connectionRevision;
-    desktopSettings.value = {
-      connected: useObservedConnection ? response.connected : current.connected,
-      connectionRevision: samePlatform
-        ? Math.max(current.connectionRevision, response.connectionRevision)
-        : response.connectionRevision,
-      platformId,
-      settings: mergeDesktopSettings(
-        response.key && response.settings?.[response.key]
-          ? { [response.key]: response.settings[response.key] }
-          : response.settings ?? desktopSettings.value.settings,
-      ),
-    };
-    if (!response.ok) {
-      rejectedError = desktopErrorMessage(response.error?.code);
-      desktopError.value = rejectedError;
-    } else if (action === "set") {
-      relatedKey = relatedDesktopSettingKey(key);
-    }
-  } catch (error) {
-    if (selectedPlatformId.value === platformId) {
-      desktopError.value = error instanceof Error ? error.message : String(error);
-    }
-  } finally {
-    desktopBusyCount.value -= 1;
-  }
-  if (rejectedError && action === "set" && selectedPlatformId.value === platformId) {
-    await refreshDesktopSettings(platformId);
-    desktopError.value = rejectedError;
-  } else if (relatedKey && selectedPlatformId.value === platformId) {
-    await queryDesktopSettingForPlatform(relatedKey, "list", platformId);
-  }
-}
-
-function relatedDesktopSettingKey(key: string): string {
-  switch (key) {
-    case "esp32_display_crop_x": return "esp32_display_crop_w";
-    case "esp32_display_crop_y": return "esp32_display_crop_h";
-    case "esp32_display_crop_w": return "esp32_display_crop_x";
-    case "esp32_display_crop_h": return "esp32_display_crop_y";
-    default: return "";
-  }
-}
-
-function queueDesktopWrite(key: string, value: string): void {
-  const platformId = selectedPlatformId.value;
-  if (!platformId) return;
-  const queueKey = JSON.stringify([platformId, key]);
-  const previous = desktopWriteQueues.get(queueKey) ?? Promise.resolve();
-  const next = previous
-    .catch(() => undefined)
-    .then(() => queryDesktopSetting(key, "set", value, platformId))
-    .finally(() => {
-      if (desktopWriteQueues.get(queueKey) === next) desktopWriteQueues.delete(queueKey);
-    });
-  desktopWriteQueues.set(queueKey, next);
-}
-
-async function refreshDesktopSettings(platformId = selectedPlatformId.value): Promise<void> {
-  if (!platformId || selectedPlatformId.value !== platformId) return;
-  await listDesktopSettings(platformId);
-}
-
-async function queryDesktopSettingForPlatform(
-  key: string,
-  action: "list" | "set",
-  platformId: string,
-  value?: string,
-): Promise<void> {
-  if (selectedPlatformId.value !== platformId) return;
-  await queryDesktopSetting(key, action, value, platformId);
-}
-
-function mergeDesktopSettings(
-  nextSettings: DesktopSettingsState["settings"],
-  platformId = selectedPlatformId.value,
-): DesktopSettingsState["settings"] {
-  if (desktopSettings.value.platformId !== platformId) return { ...nextSettings };
-  const merged = { ...desktopSettings.value.settings };
-  for (const [key, next] of Object.entries(nextSettings)) {
-    const current = merged[key];
-    const nextTime = Date.parse(next.reportedAt);
-    const currentTime = current ? Date.parse(current.reportedAt) : Number.NaN;
-    if (
-      !current
-      || (Number.isFinite(nextTime)
-        && (!Number.isFinite(currentTime) || nextTime >= currentTime))
-    ) {
-      merged[key] = next;
-    }
-  }
-  return merged;
-}
-
-// Poll the cached snapshot for desktop connection changes. Full device reads
-// remain an explicit refresh because they query every setting over WebSocket.
-const DESKTOP_STATE_POLL_MS = 8000;
-let desktopPollTimer: ReturnType<typeof setInterval> | null = null;
-
-function stopDesktopPolling(): void {
-  if (desktopPollTimer !== null) {
-    clearInterval(desktopPollTimer);
-    desktopPollTimer = null;
-  }
-}
-
-function startDesktopPolling(): void {
-  stopDesktopPolling();
-  if (section.value !== "settings" || document.hidden || desktopBusy.value) return;
-  desktopPollTimer = setInterval(() => {
-    if (!document.hidden && !desktopBusy.value) void loadDesktopSettings();
-  }, DESKTOP_STATE_POLL_MS);
-}
-
 function onVisibilityChange(): void {
   if (document.hidden) {
-    stopDesktopPolling();
     stopMotionLabSubscription();
     return;
-  }
-  if (section.value === "settings") {
-    void loadDesktopSettings();
-    startDesktopPolling();
   }
   if (section.value === "action-lab") startMotionLabSubscription();
 }
 
 watch(section, () => {
-  if (section.value === "settings") void loadDesktopSettings();
-  startDesktopPolling();
   if (section.value === "action-lab") {
     const liveModelName = activePlatform.value?.selected_model;
     if (liveModelName && liveModelName !== selectedModelName.value) {
@@ -573,7 +287,6 @@ watch(section, () => {
   }
 });
 
-onBeforeUnmount(stopDesktopPolling);
 onMounted(() => document.addEventListener("visibilitychange", onVisibilityChange));
 onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisibilityChange));
 
