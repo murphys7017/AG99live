@@ -24,19 +24,16 @@ from vts_recording import (
     iter_segment_frames,
     select_keyframes,
 )
+from timed_protocol import (
+    TRAINING_PROTOCOL,
+    TIMED_SYSTEM_PROMPT,
+    convert_motion_target,
+    training_axes_from_context,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 AXES_MARKER = "\n可用轴："
-PROMPT = (
-    "为桌宠设计跟随当前台词的连续表情，优先表达面部情绪。只输出1至8步的JSON数组。"
-    "每步ms表示到达目标姿态的正整数毫秒，总计至多15000毫秒。"
-    "轴名和ms并列，仅写变化的轴，省略的轴保持，只有ms表示停留。"
-    "每个有表情变化的点要同时考虑相互配合的面部轴，笑意通常同时使用眼睛、嘴角和眉形，"
-    "惊讶通常同时使用睁眼、眉形和视线，疑惑、悲伤、愤怒和眨眼也要使用对应的多轴组合。"
-    "头部和身体只作为面部表情的辅助，除非台词明确要求姿态变化，不要用身体动作替代表情。"
-    "按短语和重音安排变化，保留停留点和回到自然状态的收束点。"
-    "达到最后一步后立即结束并闭合数组，不要重复已有步骤，不要输出第9步。"
-)
+PROMPT = TIMED_SYSTEM_PROMPT
 
 
 def compact(value):
@@ -76,19 +73,40 @@ def validate(points, axes):
 
 
 class Candidates:
-    def __init__(self, records, manifest):
+    def __init__(self, records, manifest, quarantine):
         self.database = ""
         self.records = records
         self.manifest = manifest
+        self.quarantine = quarantine
         self.sample_ids = set()
         self.counts = Counter()
+        self.providers = Counter()
+        self.source_shapes = Counter()
+        self.conversion_statuses = Counter()
         self.skipped = Counter()
+        self.recoveries = Counter()
+        self.quarantine_count = 0
+
+    def skip(self, reason, provenance=None, source_record=None):
+        self.skipped[reason] += 1
+        self.quarantine_count += 1
+        row = {
+            **(provenance or {}),
+            "database": self.database,
+            "reason": reason,
+        }
+        if source_record is not None:
+            row["source_record"] = source_record
+        self.quarantine.write(compact(row) + "\n")
 
     def add(self, provenance, user, segment, axes, points):
         validate(points, axes)
         sample_id = provenance["sample_id"]
         if sample_id in self.sample_ids:
-            self.skipped["duplicate_sample_id"] += 1
+            self.skip(
+                "duplicate_sample_id",
+                provenance,
+            )
             return
         messages = [
             {"role": "system", "content": PROMPT + AXES_MARKER + compact(axes)},
@@ -102,15 +120,21 @@ class Candidates:
             "line": len(self.sample_ids) + 1,
             "record_sha256": digest(row),
             "review_status": "needs_review",
+            "training_protocol": TRAINING_PROTOCOL,
+            "target_shape": "timed_ms_array",
             "motion_ms": sum(p["ms"] for p in points),
         })
         self.records.write(row + "\n")
         self.manifest.write(manifest_row + "\n")
         self.sample_ids.add(sample_id)
         self.counts[provenance["source"]] += 1
+        if provenance.get("provider"):
+            self.providers[provenance["provider"]] += 1
+        self.source_shapes[provenance.get("source_shape", "unknown")] += 1
+        self.conversion_statuses[provenance.get("conversion_status", "unknown")] += 1
 
 
-def teacher_candidates(db, output, provider_ids):
+def teacher_candidates(db, output, provider_ids=None):
     # A retried sample has one authoritative final result, even if it failed.
     rows = db.execute("""
         WITH finals AS (
@@ -130,80 +154,215 @@ def teacher_candidates(db, output, provider_ids):
     """)
     for row in rows:
         event = json.loads(row["raw_json"])
-        motion = event["motion"]
+        if not isinstance(event, dict):
+            output.skip("event_not_object")
+            continue
+        motion = event.get("motion")
+        if not isinstance(motion, dict):
+            output.skip(
+                "motion_record_missing",
+                {"source": "motion_lab", "sample_id": event.get("sample_id")},
+                event,
+            )
+            continue
         provider = motion.get("provider_id") or ""
-        if provider not in provider_ids:
+        if provider_ids is not None and provider not in provider_ids:
             output.skipped["other_provider"] += 1
             continue
+        sample_id = event.get("sample_id")
+        provenance = {
+            "source": "motion_lab",
+            "sample_id": f"motion:{sample_id}" if sample_id else None,
+            "provider": provider,
+            "created_at": row["created_at"],
+            "source_route": row["source_route"],
+            "profile_hash": row["profile_hash"],
+            "transform_version": row["transform_version"],
+        }
         accepted = motion.get("accepted_payload")
         if motion.get("status") != "provider_normalized" or not isinstance(
             accepted, dict
         ):
-            output.skipped["generation_failed"] += 1
+            output.skip("generation_failed", provenance, event)
             continue
-        try:
-            raw_output = motion.get("raw_output")
-            if not isinstance(raw_output, dict):
-                raise ValueError("legacy_or_missing_timed_array")
-            points = json.loads(raw_output.get("provider_text") or "null")
-            if not isinstance(points, list):
-                raise ValueError("legacy_or_missing_timed_array")
-            request = event["input"]["motion_request"]
-            system = request["system_prompt"]
-            axes = request.get("training_axes")
-            if axes is None:
-                if AXES_MARKER not in system:
-                    raise ValueError("missing_recorded_axes")
-                axes, _ = json.JSONDecoder().raw_decode(
-                    system.split(AXES_MARKER, 1)[1].lstrip()
-                )
-            prompt = json.loads(request["prompt"])
-            segment = {
-                k: prompt["segment"][k]
-                for k in ("speech", "actions", "tendency", "estimated_speech_ms")
-                if k in prompt["segment"]
-            }
+        raw_output = motion.get("raw_output")
+        raw_target = None
+        raw_error = None
+        source_raw_provider_text = None
+        if isinstance(raw_output, dict):
+            provider_text = raw_output.get("provider_text")
+            source_raw_provider_text = provider_text
+            if isinstance(provider_text, (dict, list)):
+                raw_target = provider_text
+            elif isinstance(provider_text, str) and provider_text.strip():
+                try:
+                    raw_target = json.loads(provider_text)
+                except json.JSONDecodeError:
+                    raw_error = "provider_output_json_invalid"
+            else:
+                raw_error = "provider_output_missing"
+        else:
+            raw_error = "missing_provider_output"
+        source_raw_target = raw_target
+
+        input_record = event.get("input")
+        request = (
+            input_record.get("motion_request")
+            if isinstance(input_record, dict)
+            else None
+        )
+        if not isinstance(request, dict):
+            output.skip("motion_request_missing", provenance, event)
+            continue
+        system = request.get("system_prompt")
+        if not isinstance(system, str):
+            output.skip("system_prompt_missing", provenance, event)
+            continue
+
+        raw_points = None
+        raw_shape = None
+        raw_status = None
+        raw_duration_source = "raw_target"
+        if isinstance(raw_target, dict):
+            raw_duration = raw_target.get("duration_hint_ms")
+            accepted_duration = accepted.get("duration_hint_ms")
             if (
-                not isinstance(segment.get("speech"), str)
-                or not segment["speech"].strip()
+                type(raw_duration) is not int
+                or not 1 <= raw_duration <= MAX_DURATION_MS
+            ) and (
+                type(accepted_duration) is int
+                and 1 <= accepted_duration <= MAX_DURATION_MS
             ):
-                raise ValueError("missing_speech")
-            if not event.get("sample_id"):
-                raise ValueError("missing_sample_id")
-            accepted_steps = accepted.get("motion_steps")
-            if not isinstance(accepted_steps, list) or not all(
-                isinstance(step, dict)
-                and set(step) == {"ms", "axis_values"}
-                and isinstance(step["axis_values"], dict)
-                for step in accepted_steps
-            ):
-                raise ValueError("missing_accepted_timing")
-            if points != [
-                {"ms": step["ms"], **step["axis_values"]} for step in accepted_steps
-            ]:
-                raise ValueError("accepted_steps_differ")
-            output.add(
+                raw_target = {**raw_target, "duration_hint_ms": accepted_duration}
+                raw_duration_source = "accepted_payload.duration_hint_ms"
+        axes = request.get("training_axes")
+        if raw_error is None:
+            try:
+                raw_points, raw_shape, raw_status = convert_motion_target(
+                    raw_target,
+                    system_prompt=system,
+                    axes=axes,
+                )
+            except ValueError as exc:
+                raw_error = str(exc)
+
+        try:
+            accepted_points, accepted_shape, accepted_status = convert_motion_target(
+                accepted,
+                system_prompt=system,
+                axes=axes,
+            )
+        except ValueError as exc:
+            output.skip(
+                f"accepted_conversion:{exc}",
+                provenance,
                 {
-                    "source": "deepseek",
-                    "sample_id": "motion:" + event["sample_id"],
-                    "provider": provider,
-                    "created_at": row["created_at"],
-                    "identity": event["identity"],
-                    "source_route": row["source_route"],
-                    "prompt_sha256": digest(system),
-                    "profile_id": accepted.get("profile_id"),
-                    "profile_revision": accepted.get("profile_revision"),
-                    "profile_hash": row["profile_hash"],
-                    "transform_version": row["transform_version"],
+                    "input": input_record,
+                    "motion": motion,
+                    "identity": event.get("identity"),
+                    "persona_segment": event.get("persona_segment"),
                 },
+            )
+            continue
+
+        matches_accepted = raw_points == accepted_points
+        if matches_accepted:
+            points = raw_points
+            source_shape = raw_shape
+            conversion_status = raw_status
+            if raw_error is not None:
+                conversion_status = accepted_status
+        else:
+            points = accepted_points
+            source_shape = raw_shape or "provider_raw_unconvertible"
+            conversion_status = f"accepted_payload_{accepted_status}"
+            output.recoveries["accepted_payload_used"] += 1
+
+        prompt_source = request.get("prompt")
+        try:
+            prompt = json.loads(prompt_source) if isinstance(prompt_source, str) else None
+        except json.JSONDecodeError:
+            prompt = None
+        if not isinstance(prompt, dict):
+            output.skip(
+                "prompt_json_invalid",
+                provenance,
+                {"input": input_record, "motion": motion},
+            )
+            continue
+        prompt_segment = prompt.get("segment")
+        if not isinstance(prompt_segment, dict):
+            output.skip(
+                "prompt_segment_missing",
+                provenance,
+                {"input": input_record, "motion": motion},
+            )
+            continue
+        segment = {
+            key: prompt_segment[key]
+            for key in ("speech", "actions", "tendency", "estimated_speech_ms")
+            if key in prompt_segment
+        }
+        if (
+            not isinstance(segment.get("speech"), str)
+            or not segment["speech"].strip()
+        ):
+            output.skip(
+                "missing_speech",
+                provenance,
+                {"input": input_record, "motion": motion},
+            )
+            continue
+        if not sample_id:
+            output.skip("missing_sample_id", provenance, event)
+            continue
+
+        observed_axis_ids = {
+            axis_id
+            for point in points
+            for axis_id in point
+            if axis_id != "ms"
+        }
+        training_axes, axes_source = training_axes_from_context(
+            system,
+            axes,
+            observed_axis_ids=observed_axis_ids,
+        )
+        if raw_error is not None:
+            output.recoveries[f"raw_conversion:{raw_error}"] += 1
+        if raw_duration_source != "raw_target":
+            output.recoveries["accepted_duration_hint_used"] += 1
+        sample_provenance = {
+            **provenance,
+            "identity": event.get("identity"),
+            "prompt_sha256": digest(system),
+            "profile_id": accepted.get("profile_id"),
+            "profile_revision": accepted.get("profile_revision"),
+            "source_shape": source_shape,
+            "conversion_status": conversion_status,
+            "raw_target": source_raw_target,
+            "raw_provider_text": source_raw_provider_text,
+            "accepted_source_shape": accepted_shape,
+            "accepted_conversion_status": accepted_status,
+            "raw_conversion_error": raw_error,
+            "raw_accepted_match": matches_accepted,
+            "duration_source": raw_duration_source,
+            "training_axes_source": axes_source,
+        }
+        try:
+            output.add(
+                sample_provenance,
                 prompt.get("user", ""),
                 segment,
-                axes,
+                training_axes,
                 points,
             )
-        except (ValueError, TypeError, KeyError) as exc:
-            reason = str(exc) if type(exc) is ValueError else "malformed_teacher_record"
-            output.skipped[reason] += 1
+        except (TypeError, ValueError) as exc:
+            output.skip(
+                f"candidate_validation:{exc}",
+                sample_provenance,
+                {"input": input_record, "motion": motion},
+            )
 
 
 def timed_curve(segment, frames, bindings, hz):
@@ -293,35 +452,54 @@ def vts_candidates(
         for segment, frames in iter_segment_frames(
             db, take_id, "live2d_parameter", segments, bindings, "received_offset_ns"
         ):
+            recording = f"{take['started_at_utc']}:{take_id}"
+            provenance = {
+                "source": "vts",
+                "sample_id": (
+                    f"vts:{recording}:{segment.start_ns}:{segment.end_ns}"
+                ),
+                "recording": recording,
+                "take_status": take["status"],
+                "vts_model_id": take["initial_model_id"],
+                "profile_id": profile["profile_id"],
+                "profile_revision": profile["revision"],
+                "profile_hash": profile_hash,
+                "segment_no": segment.segment_no,
+                "frame_count": len(frames),
+                "audio_start_ns": segment.start_ns,
+                "audio_end_ns": segment.end_ns,
+                "asr_sequences": segment.source_sequences,
+                "asr_rewritten": segment.rewrite_detected,
+                "mapping_warnings": segment.mapping_warnings,
+                "source_shape": "vts_parameter_frames",
+                "conversion_status": (
+                    "vts_to_timed_ms_with_mapping_warnings"
+                    if segment.mapping_warnings
+                    else "vts_to_timed_ms"
+                ),
+                "quality_tier": (
+                    "mapping_warning" if segment.mapping_warnings else "vts_frames"
+                ),
+            }
             try:
-                if segment.mapping_warnings:
-                    raise ValueError("vts_mapping_warning")
                 points = timed_curve(segment, frames, bindings, hz)
-                recording = f"{take['started_at_utc']}:{take_id}"
                 output.add(
-                    {
-                        "source": "vts",
-                        "sample_id": f"vts:{recording}:{segment.start_ns}:{segment.end_ns}",
-                        "recording": recording,
-                        "take_status": take["status"],
-                        "vts_model_id": take["initial_model_id"],
-                        "profile_id": profile["profile_id"],
-                        "profile_revision": profile["revision"],
-                        "profile_hash": profile_hash,
-                        "segment_no": segment.segment_no,
-                        "frame_count": len(frames),
-                        "audio_start_ns": segment.start_ns,
-                        "audio_end_ns": segment.end_ns,
-                        "asr_sequences": segment.source_sequences,
-                        "asr_rewritten": segment.rewrite_detected,
-                    },
+                    provenance,
                     "",
                     {"speech": segment.clean_text, "actions": [], "tendency": {}},
                     axes,
                     points,
                 )
-            except ValueError as exc:
-                output.skipped[str(exc)] += 1
+            except (TypeError, ValueError) as exc:
+                output.skip(
+                    str(exc),
+                    provenance,
+                    {
+                        "speech": segment.clean_text,
+                        "raw_text": segment.raw_text,
+                        "mapping_warnings": segment.mapping_warnings,
+                    },
+                )
 
 
 def snapshot(path):
@@ -335,7 +513,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--motion-db", type=Path)
     parser.add_argument(
-        "--provider-id", action="append", help="Exact teacher provider ID (repeatable)"
+        "--provider-id",
+        action="append",
+        help="Exact Provider ID to include; repeatable. Defaults to all Providers.",
     )
     parser.add_argument("--vts-db", action="append", type=Path, default=[])
     parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE)
@@ -359,10 +539,7 @@ def main():
     if destination.exists():
         parser.error(f"snapshot already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    providers = args.provider_id or [
-        "deepseek-nothink/deepseek-flash",
-        "deepseek-nothink/deepseek-v4-flash",
-    ]
+    providers = args.provider_id
     with TemporaryDirectory(dir=destination.parent) as temporary:
         folder = Path(temporary) / "snapshot"
         folder.mkdir()
@@ -374,8 +551,11 @@ def main():
             (folder / "manifest.jsonl").open(
                 "w", encoding="utf-8", newline="\n"
             ) as manifest,
+            (folder / "quarantine.jsonl").open(
+                "w", encoding="utf-8", newline="\n"
+            ) as quarantine,
         ):
-            output = Candidates(records, manifest)
+            output = Candidates(records, manifest, quarantine)
             if args.motion_db:
                 output.database = str(args.motion_db.resolve())
                 with closing(snapshot(args.motion_db)) as db:
@@ -402,10 +582,16 @@ def main():
                         )
                     sources.append(str(path.resolve()))
         report = {
-            "schema": "timed_expression_candidates.v1",
+            "schema": "timed_expression_candidates.v3",
+            "training_protocol": TRAINING_PROTOCOL,
             "sources": sources,
             "candidates": output.counts,
+            "providers": output.providers,
+            "source_shapes": output.source_shapes,
+            "conversion_statuses": output.conversion_statuses,
             "skipped": output.skipped,
+            "recoveries": output.recoveries,
+            "quarantine_records": output.quarantine_count,
         }
         (folder / "report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
