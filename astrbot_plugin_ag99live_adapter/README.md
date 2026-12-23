@@ -27,6 +27,8 @@ WebSocket 和静态资源 HTTP 服务绑定 `0.0.0.0`，以支持桌面端连接
 
 字幕服务默认监听 `0.0.0.0:18765`。服务器部署时，客户端和 OBS 应使用 AstrBot 服务器的内网 IP，例如 `http://192.168.1.3:18765/subtitle/`；文本共读控制页会按当前访问控制台所用的主机名生成共读展示地址。确保服务器防火墙允许内网访问字幕端口。修改 `subtitle_port` 时，防火墙和访问地址也要使用对应端口；多个 Adapter 实例应使用不同端口。
 
+打开 `/subtitle/editor` 可以直接调整普通字幕和文本共读的字号、最大宽度、最小高度，也可以继续编辑 CSS。尺寸设置保存在字幕服务数据目录中，服务重启后仍会保留。
+
 端口由 AstrBot 平台启动配置的 `port` 和 `http_port` 设置。其他根配置包括 `speaker_name` 和 `auto_start_mic`，属于启动级设置。Adapter 运行设置统一在 AG99live Web 控制台编辑；AstrBot 插件配置文件由 Adapter 用作持久化，不再提供第二套插件设置表单。桌面运行设置也由 Adapter 保存每个桌宠实例的 canonical snapshot，Web 页面通过 broker 修改当前桌面端，客户端重连时自动重新应用同一份配置。
 
 ### 身份字段

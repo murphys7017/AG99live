@@ -7,6 +7,11 @@
   --subtitle-accent: #704fa0;
   --subtitle-font: Arial, "Microsoft YaHei", sans-serif;
   --subtitle-font-size: clamp(24px, 5vw, 60px);
+  --subtitle-max-width: 1200px;
+  --subtitle-min-height: 0px;
+  --reading-max-width: 960px;
+  --reading-min-height: 0px;
+  --reading-font-size: clamp(22px, 2.4vw, 30px);
   --subtitle-radius: 16px;
 }
 * { box-sizing: border-box; }
@@ -29,6 +34,7 @@ body:where(:has(> .reading-card[hidden])) {
 .subtitle-brand { font-size: 12px; color: var(--subtitle-muted); line-height: 18px; }
 .subtitle-wave { opacity: .95; }
 .subtitle-card {
+  min-height: var(--subtitle-min-height, 0px);
   padding: 10px clamp(12px, 2vw, 24px);
   border: 1px solid var(--subtitle-border);
   border-radius: var(--subtitle-radius);
@@ -48,7 +54,8 @@ body:where(:has(> .reading-card[hidden])) {
 }
 .subtitle-footer { color: var(--subtitle-muted); font-size: 13px; line-height: 18px; }
 .reading-card {
-  width: 100%; max-width: var(--subtitle-max-width, 960px); margin-bottom: 10px;
+  width: 100%; max-width: min(100%, var(--reading-max-width, 960px));
+  min-height: var(--reading-min-height, 0px); margin-bottom: 10px;
   padding: 18px 22px; border: 1px solid var(--subtitle-border);
   border-radius: var(--subtitle-radius); background: var(--subtitle-background);
   color: var(--subtitle-color);

@@ -24,6 +24,9 @@ type ActiveReading = {
   output_status: string;
   pending_position: number | null;
   display_url: string;
+  display_editor_url?: string;
+  display_backend: "obs" | "subtitle";
+  obs_rendered?: boolean;
 };
 type ReadingView = ActiveReading | { phase: "empty" | "unavailable"; error?: string };
 type ReadingCommand = "start" | "pause" | "previous" | "next" | "comment" | "end" | "retry_persistence";
@@ -38,6 +41,7 @@ const passages = ref<string[]>([]);
 const auto = ref(false);
 const hold = ref(25);
 const gap = ref(3);
+const displayBackend = ref<ActiveReading["display_backend"]>("obs");
 const busy = ref(false);
 const error = ref("");
 const notice = ref("");
@@ -55,9 +59,9 @@ const outputLabels: Record<string, string> = {
   presentation_session_mismatch: "直播配置与桌面端会话不一致",
 };
 const activityLabels: Record<string, string> = {
-  audience: "等待观众活动 · 已留书签", obs: "等待 OBS 展示当前段",
+  audience: "等待观众活动 · 已留书签",
   conversation: "正在闲聊 · 已留书签", discussion: "正在聊这一段",
-  reading: "OBS 已展示 · 阅读中",
+  reading: "阅读中",
 };
 const locked = computed(() => !props.platformId || busy.value || view.value?.phase === "unavailable");
 let generation = 0;
@@ -77,6 +81,9 @@ function applyView(next: ReadingView) {
     if (!sameSession || auto.value === previous?.auto_advance) auto.value = next.auto_advance;
     if (!sameSession || hold.value === previous?.hold_seconds) hold.value = next.hold_seconds;
     if (!sameSession || gap.value === previous?.interaction_seconds) gap.value = next.interaction_seconds;
+    if (!sameSession || displayBackend.value === previous?.display_backend) {
+      displayBackend.value = next.display_backend || "obs";
+    }
   }
   view.value = next;
 }
@@ -193,6 +200,9 @@ async function command(action: ReadingCommand) {
   const next = await perform<ReadingView>("control/reading/command", {
     session_id: session.session_id, revision: session.revision, action,
     ...rhythm,
+    ...(action === "start" && displayBackend.value !== session.display_backend
+      ? { display_backend: displayBackend.value }
+      : {}),
   });
   if (next) applyView(next);
 }
@@ -202,7 +212,7 @@ async function copyUrl() {
   if (!url) return;
   try {
     await navigator.clipboard.writeText(url);
-    notice.value = "已复制 OBS 共读地址。";
+    notice.value = "已复制共读展示地址。";
   } catch {
     urlInput.value?.select();
     notice.value = "按 Ctrl+C 复制选中的地址。";
@@ -242,16 +252,31 @@ async function copyUrl() {
         </div>
         <p class="reading-original">{{ current.text }}</p>
         <p v-if="current.comment" class="reading-comment">{{ current.comment }}</p>
-        <p role="status">{{ activityLabels[current.activity || ""] || (current.phase === "running" ? (current.rendered ? "OBS 已展示" : "等待 OBS 展示当前段") : phaseLabels[current.phase]) }}<template v-if="current.comment_status !== 'pending'"> · {{ commentLabels[current.comment_status] || current.comment_status }}</template></p>
+        <p role="status">{{ activityLabels[current.activity || ""] || (current.phase === "running" ? "当前段落已发布" : phaseLabels[current.phase]) }}<template v-if="current.comment_status !== 'pending'"> · {{ commentLabels[current.comment_status] || current.comment_status }}</template></p>
         <p v-if="current.pending_position">本轮结束后切到第 {{ current.pending_position }} 段。</p>
         <p v-if="current.error" class="reading-error" role="alert">{{ current.error === "playback_receipt_unconfirmed" ? "播放回执缺失，本轮结果待确认。" : current.error }}</p>
         <p v-if="current.comment_status === 'unknown' && current.delivery_turn_id">播放轮次 <code>{{ current.delivery_turn_id }}</code></p>
-        <label>OBS 共读地址
+        <label>{{ current.display_backend === "subtitle" ? "字幕页地址（可直接用浏览器打开）" : "OBS / 字幕共读地址" }}
           <div class="reading-row">
             <input ref="urlInput" :value="current.display_url" readonly @focus="urlInput?.select()">
             <button type="button" :disabled="!current.display_url" @click="copyUrl">复制</button>
           </div>
         </label>
+        <div class="reading-row reading-options">
+          <label>展示方式
+            <select v-model="displayBackend" :disabled="locked">
+              <option value="obs">OBS 浏览器源</option>
+              <option value="subtitle">直接浏览器字幕页</option>
+            </select>
+          </label>
+          <a
+            v-if="current.display_editor_url"
+            :href="current.display_editor_url"
+            target="_blank"
+            rel="noopener"
+          >调整字幕字号、宽度和高度</a>
+        </div>
+        <p class="reading-help">两种方式使用同一个共读地址；选择只记录当前展示方式，阅读节奏不依赖 OBS 展示回执。</p>
         <div class="reading-row reading-options">
           <label><input v-model="auto" type="checkbox" :disabled="locked"> 自动共读</label>
           <label>最短阅读时间 <input v-model.number="hold" type="number" min="5" max="300" :disabled="locked"> 秒</label>
@@ -279,6 +304,8 @@ async function copyUrl() {
 .reading-panel summary { margin-bottom: 12px; cursor: pointer; }
 .reading-panel label { display: grid; gap: 6px; }
 .reading-panel input:not([type="checkbox"]), .reading-panel textarea { width: 100%; }
+.reading-panel select { min-width: 180px; }
+.reading-help { margin: 0; color: #b9b1cc; font-size: 13px; line-height: 1.5; }
 .reading-panel textarea { resize: vertical; }
 .reading-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .reading-row > input { flex: 1 1 260px; }

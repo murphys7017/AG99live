@@ -659,6 +659,18 @@ class OLVPetPlatformAdapter(Platform):
             f"/subtitle/#reading={key}"
         )
 
+    def reading_display_editor_url(self) -> str:
+        try:
+            from quart import request
+
+            host = urlsplit(f"//{request.host}").hostname
+        except (RuntimeError, ValueError):
+            host = None
+        if not host:
+            host = "127.0.0.1"
+        netloc_host = f"[{host}]" if ":" in host else host
+        return f"http://{netloc_host}:{self.subtitle_web.port}/subtitle/editor"
+
     @property
     def plugin_commentary_presentation_effects(self) -> tuple[tuple[str, str], ...]:
         from .middleware.interaction_motion.shared import (

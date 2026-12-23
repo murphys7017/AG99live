@@ -28,6 +28,22 @@ READING_SOURCE = "ag99live.stream_host"
 RENDERED_KIND = "ag99live_reading_rendered"
 RENDERED_SOURCE = "ag99live.subtitle"
 RENDER_RECEIPT_TTL_SECONDS = 10
+DEFAULT_DISPLAY_SETTINGS = {
+    "subtitle_font_size": 60,
+    "subtitle_width": 1200,
+    "subtitle_height": 0,
+    "reading_font_size": 30,
+    "reading_width": 960,
+    "reading_height": 0,
+}
+DISPLAY_SETTING_LIMITS = {
+    "subtitle_font_size": (16, 160),
+    "subtitle_width": (320, 2400),
+    "subtitle_height": (0, 1200),
+    "reading_font_size": (16, 120),
+    "reading_width": (320, 2400),
+    "reading_height": (0, 1200),
+}
 
 
 @dataclass(eq=False, slots=True)
@@ -58,7 +74,11 @@ class SubtitleWebService:
         self._revision = 0
         self._css = ""
         self._css_revision = 0
+        self._settings_path = css_path.with_name("settings.json")
+        self._settings = dict(DEFAULT_DISPLAY_SETTINGS)
+        self._settings_revision = 0
         self._css_lock = asyncio.Lock()
+        self._settings_lock = asyncio.Lock()
         self._caption = self._empty_caption()
         self._hub = snapshot_hub
         self._reading_scope = reading_scope
@@ -76,12 +96,15 @@ class SubtitleWebService:
 
     def snapshot(self) -> dict[str, Any]:
         return {"revision": self._revision, "css_revision": self._css_revision,
+                "settings_revision": self._settings_revision,
+                "settings": dict(self._settings),
                 "caption": dict(self._caption)}
 
     async def start(self) -> None:
         if self._runner is not None:
             return
         await asyncio.to_thread(self.css_path.parent.mkdir, parents=True, exist_ok=True)
+        await self._load_settings()
         if not self.css_path.exists():
             await asyncio.to_thread(self.css_path.write_text, "/* Custom OBS subtitle CSS. */\n", encoding="utf-8")
         await self._reload_css()
@@ -93,6 +116,8 @@ class SubtitleWebService:
         app.router.add_post("/subtitle/reading/rendered", self._acknowledge_reading)
         app.router.add_get("/subtitle/custom.css", self._custom_css)
         app.router.add_get("/subtitle/config", self._config)
+        app.router.add_get("/subtitle/settings", self._get_settings)
+        app.router.add_put("/subtitle/settings", self._save_settings_request)
         app.router.add_put("/subtitle/custom.css", self._save_css)
         app.router.add_static("/subtitle/assets/", self.assets_dir)
         app.on_shutdown.append(self._shutdown_subscribers)
@@ -178,6 +203,50 @@ class SubtitleWebService:
         except (OSError, UnicodeError, ValueError) as exc:
             logger.warning("OBS subtitle CSS could not be loaded: %s", exc)
 
+    @staticmethod
+    def _normalize_settings(value: Any) -> dict[str, int]:
+        if not isinstance(value, dict):
+            raise ValueError("subtitle_settings_invalid")
+        result = dict(DEFAULT_DISPLAY_SETTINGS)
+        for key, raw in value.items():
+            if key not in DISPLAY_SETTING_LIMITS:
+                raise ValueError(f"subtitle_setting_unknown:{key}")
+            if type(raw) is not int:
+                raise ValueError(f"subtitle_setting_integer_required:{key}")
+            minimum, maximum = DISPLAY_SETTING_LIMITS[key]
+            if not minimum <= raw <= maximum:
+                raise ValueError(f"subtitle_setting_out_of_range:{key}")
+            result[key] = raw
+        return result
+
+    async def _load_settings(self) -> None:
+        try:
+            if not self._settings_path.exists():
+                return
+            raw = await asyncio.to_thread(
+                self._settings_path.read_text, encoding="utf-8"
+            )
+            self._settings = self._normalize_settings(json.loads(raw))
+        except (OSError, UnicodeError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            logger.warning("Subtitle display settings could not be loaded: %s", exc)
+            self._settings = dict(DEFAULT_DISPLAY_SETTINGS)
+
+    async def _save_settings(self, settings: dict[str, int]) -> None:
+        temporary = self._settings_path.with_suffix(".json.tmp")
+        payload = json.dumps(settings, ensure_ascii=False, indent=2) + "\n"
+        await asyncio.to_thread(temporary.write_text, payload, encoding="utf-8")
+        await asyncio.to_thread(temporary.replace, self._settings_path)
+
+    async def update_settings(self, value: Any) -> dict[str, int]:
+        settings = self._normalize_settings(value)
+        async with self._settings_lock:
+            await self._save_settings(settings)
+            if settings != self._settings:
+                self._settings = settings
+                self._settings_revision += 1
+                self._broadcast()
+        return dict(self._settings)
+
     async def _watch_css(self) -> None:
         previous = None
         while True:
@@ -207,8 +276,36 @@ class SubtitleWebService:
         return web.Response(text=self._css, content_type="text/css", headers={"Cache-Control": "no-store"})
 
     async def _config(self, request: web.Request) -> web.Response:
-        return web.json_response({"css": self._css, "css_path": str(self.css_path)},
+        return web.json_response({
+            "css": self._css,
+            "css_path": str(self.css_path),
+            "settings": dict(self._settings),
+            "settings_revision": self._settings_revision,
+        },
                                  headers={"Cache-Control": "no-store"})
+
+    async def _get_settings(self, request: web.Request) -> web.Response:
+        return web.json_response({
+            "settings": dict(self._settings),
+            "settings_revision": self._settings_revision,
+        }, headers={"Cache-Control": "no-store"})
+
+    async def _save_settings_request(self, request: web.Request) -> web.Response:
+        if request.headers.get("Origin") != f"{request.scheme}://{request.host}":
+            raise web.HTTPForbidden(text="Open the local subtitle editor to save settings.")
+        try:
+            body = await request.json()
+        except (ValueError, TypeError) as exc:
+            raise web.HTTPBadRequest() from exc
+        try:
+            settings = await self.update_settings(body)
+        except ValueError as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from exc
+        return web.json_response({
+            "ok": True,
+            "settings": settings,
+            "settings_revision": self._settings_revision,
+        })
 
     async def _save_css(self, request: web.Request) -> web.Response:
         # Only the local editor may mutate styles. No cross-origin writes.

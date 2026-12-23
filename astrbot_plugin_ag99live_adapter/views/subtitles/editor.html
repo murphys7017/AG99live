@@ -10,6 +10,17 @@
   <main>
     <header><div><p class="eyebrow">AG99live · LIVE SUBTITLES</p><h1>OBS 字幕样式</h1></div><a href="/subtitle/?preview=1" target="_blank" rel="noopener">打开预览 ↗</a></header>
     <section class="preview-panel" aria-label="字幕预览"><iframe id="preview" title="字幕样式预览" src="/subtitle/?preview=1"></iframe></section>
+    <section class="settings-panel">
+      <div class="panel-heading"><div><h2>尺寸设置</h2><p>这些设置会同时作用于普通字幕和文本共读；保存后已打开的页面会自动更新。</p></div><button id="save-settings" type="button" disabled>保存尺寸</button></div>
+      <div class="settings-grid">
+        <label>字幕字号（px）<input id="subtitle-font-size" type="number" min="16" max="160" step="1"></label>
+        <label>字幕最大宽度（px）<input id="subtitle-width" type="number" min="320" max="2400" step="10"></label>
+        <label>字幕最小高度（px）<input id="subtitle-height" type="number" min="0" max="1200" step="10"></label>
+        <label>共读字号（px）<input id="reading-font-size" type="number" min="16" max="120" step="1"></label>
+        <label>共读最大宽度（px）<input id="reading-width" type="number" min="320" max="2400" step="10"></label>
+        <label>共读最小高度（px）<input id="reading-height" type="number" min="0" max="1200" step="10"></label>
+      </div>
+    </section>
     <section class="editor-panel">
       <div class="panel-heading"><div><h2>自定义 CSS</h2><p>输入时预览，保存后同步到所有已打开的 OBS 字幕页。</p></div><button id="save" type="button" disabled>保存并应用</button></div>
       <label for="css">在默认样式之后覆盖</label>

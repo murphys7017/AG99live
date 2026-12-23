@@ -24,6 +24,21 @@
   let layout = "";
   if (readingKey) document.body.classList.add("co-reading");
 
+  function applySettings(settings) {
+    if (!settings || typeof settings !== "object") return;
+    const root = document.documentElement.style;
+    const px = (key, fallback) => {
+      const value = Number(settings[key]);
+      return Number.isFinite(value) ? `${value}px` : fallback;
+    };
+    root.setProperty("--subtitle-font-size", px("subtitle_font_size", ""));
+    root.setProperty("--subtitle-max-width", px("subtitle_width", ""));
+    root.setProperty("--subtitle-min-height", px("subtitle_height", "0px"));
+    root.setProperty("--reading-font-size", px("reading_font_size", ""));
+    root.setProperty("--reading-max-width", px("reading_width", ""));
+    root.setProperty("--reading-min-height", px("reading_height", "0px"));
+  }
+
   // Measure using the OBS source's actual font, custom CSS and viewport.
   function pageOf(node, value, height) {
     const characters = Array.from(value);
@@ -205,6 +220,7 @@
         cssRevision = snapshot.css_revision;
         customCss.href = `/subtitle/custom.css?v=${cssRevision}&t=${Date.now()}`;
       }
+      applySettings(snapshot.settings);
       if (!preview) display(snapshot.caption);
       if (readingKey) displayReading(snapshot.reading);
     } catch (error) { console.error("Subtitle update rejected", error); if (!preview) hide(); }
@@ -215,11 +231,15 @@
   };
   // The editor previews drafts locally. They never affect an OBS source until saved.
   window.addEventListener("message", (event) => {
-    if (!preview || event.origin !== location.origin || event.source !== window.parent || event.data?.type !== "subtitle.css-preview") return;
-    customCss.disabled = true;
-    let draft = document.getElementById("draft-css");
-    if (!draft) { draft = document.createElement("style"); draft.id = "draft-css"; document.head.append(draft); }
-    draft.textContent = String(event.data.css || "");
+    if (!preview || event.origin !== location.origin || event.source !== window.parent) return;
+    if (event.data?.type === "subtitle.css-preview") {
+      customCss.disabled = true;
+      let draft = document.getElementById("draft-css");
+      if (!draft) { draft = document.createElement("style"); draft.id = "draft-css"; document.head.append(draft); }
+      draft.textContent = String(event.data.css || "");
+    } else if (event.data?.type === "subtitle.settings-preview") {
+      applySettings(event.data.settings);
+    }
   });
   window.addEventListener("pagehide", () => {
     void acknowledgeReading(true);
