@@ -145,14 +145,54 @@ class AudioAnalysisRuntime:
         stream.submitted_samples += len(pcm16le) // 2
         return True
 
+    async def wait_for_pcm_capacity(
+        self,
+        identity: AudioStreamIdentity,
+        *,
+        pcm_bytes: int,
+    ) -> bool:
+        """Wait until the analysis stream can accept the next PCM block.
+
+        Streaming audio is the source of truth for the playback clock.  If the
+        DSP worker briefly falls behind, waiting here keeps the audio and
+        feature timelines aligned instead of terminating the feature track with
+        ``audio_analysis_queue_overflow``.
+        """
+        stream = self._streams.get(self._stream_key(identity))
+        if stream is None or stream.closed or stream.failure_reason:
+            return False
+        if type(pcm_bytes) is not int or pcm_bytes <= 0 or pcm_bytes % 2:
+            return False
+        if pcm_bytes > stream.max_buffered_bytes:
+            self._fail_without_wait(stream, "audio_analysis_queue_overflow")
+            return False
+
+        while True:
+            if stream.closed or stream.failure_reason:
+                return False
+            if (
+                not stream.queue.full()
+                and stream.buffered_bytes + pcm_bytes <= stream.max_buffered_bytes
+            ):
+                return True
+            stream.buffer_space_available.clear()
+            if (
+                not stream.queue.full()
+                and stream.buffered_bytes + pcm_bytes <= stream.max_buffered_bytes
+            ):
+                return True
+            await stream.buffer_space_available.wait()
+
     def finish_pcm_stream(self, identity: AudioStreamIdentity) -> None:
         stream = self._streams.get(self._stream_key(identity))
         if stream is None or stream.closed:
             return
         if stream.failure_reason:
+            stream.buffer_space_available.set()
             self._enqueue_terminal(stream)
             return
         stream.closed = True
+        stream.buffer_space_available.set()
         self._enqueue_terminal(stream)
 
     async def start_cached_wav(
@@ -213,6 +253,7 @@ class AudioAnalysisRuntime:
             return
         stream.failure_reason = reason
         stream.closed = True
+        stream.buffer_space_available.set()
         if self._speech_streams.get(identity.turn_id) is stream:
             self._speech_streams.pop(identity.turn_id, None)
         for task in (stream.producer, stream.worker):

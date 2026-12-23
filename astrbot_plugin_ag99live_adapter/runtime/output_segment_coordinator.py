@@ -361,6 +361,29 @@ class OutputSegmentCoordinator:
                     return None, result.reason or "motion_compile_failed"
                 return dict(result.plan), ""
 
+            async def submit_audio_chunk(
+                index: int,
+                message_id: str,
+                stream_id: str,
+                sample_offset: int,
+                pcm: bytes,
+            ) -> bool:
+                identity = AudioStreamIdentity(
+                    turn_id=turn_id,
+                    message_id=message_id,
+                    sequence=index,
+                    stream_id=stream_id,
+                )
+                await self.audio_analysis.wait_for_pcm_capacity(
+                    identity,
+                    pcm_bytes=len(pcm),
+                )
+                return self.audio_analysis.submit_pcm16le(
+                    identity,
+                    sample_offset=sample_offset,
+                    pcm16le=pcm,
+                )
+
             writer = IncrementalOutputSession(
                 turn_id=turn_id, core_turn_id=core_turn_id,
                 persona_result_id=persona_result_id, lock=self._get_turn_lock(turn_id),
@@ -381,18 +404,7 @@ class OutputSegmentCoordinator:
                         stream_id=stream_id,
                     )
                 ),
-                on_audio_chunk=lambda index, message_id, stream_id, sample_offset, pcm: (
-                    self.audio_analysis.submit_pcm16le(
-                        AudioStreamIdentity(
-                            turn_id=turn_id,
-                            message_id=message_id,
-                            sequence=index,
-                            stream_id=stream_id,
-                        ),
-                        sample_offset=sample_offset,
-                        pcm16le=pcm,
-                    )
-                ),
+                on_audio_chunk=submit_audio_chunk,
                 on_audio_stream_ended=lambda index, message_id, stream_id, status, reason: (
                     self._end_audio_analysis_stream(
                         turn_id=turn_id,

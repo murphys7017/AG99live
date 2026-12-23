@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from time import perf_counter, time_ns
@@ -75,7 +76,9 @@ class IncrementalOutputSession:
         on_text_complete: Callable[[str], None],
         on_audio_sent: Callable[[], None] | None = None,
         on_audio_stream_started: Callable[[int, str, str], None] | None = None,
-        on_audio_chunk: Callable[[int, str, str, int, bytes], None] | None = None,
+        on_audio_chunk: (
+            Callable[[int, str, str, int, bytes], Awaitable[bool] | bool] | None
+        ) = None,
         on_audio_stream_ended: Callable[[int, str, str, str, str], None] | None = None,
         on_motion_started: Callable[[int, str], None] | None = None,
         compile_motion_payload: Callable[
@@ -374,7 +377,19 @@ class IncrementalOutputSession:
                 raise ValueError("incremental_output_audio_chunk_invalid")
             for offset in range(0, len(pcm), MAX_OUTPUT_AUDIO_BYTES):
                 block = pcm[offset : offset + MAX_OUTPUT_AUDIO_BYTES]
+                block_sample_offset = sample_offset + offset // 2
                 await self._audio_credit.reserve(len(block))
+                if self._on_audio_chunk is not None:
+                    accepted = self._on_audio_chunk(
+                        segment_index,
+                        segment.message_id,
+                        stream.stream_id,
+                        block_sample_offset,
+                        block,
+                    )
+                    if inspect.isawaitable(accepted):
+                        await accepted
+
                 lock_wait_started = perf_counter()
                 async with self._lock:
                     lock_wait_ms = (perf_counter() - lock_wait_started) * 1000
@@ -389,19 +404,13 @@ class IncrementalOutputSession:
                         )
                     self._require_open()
                     segment, stream = self._stream("audio", segment_index)
+                    if stream.samples != block_sample_offset:
+                        raise RuntimeError("incremental_output_audio_offset_invalid")
                     payload = self._payload(segment_index, segment, stream)
                     payload.update(
                         turn_id=self.turn_id, sample_offset=stream.samples,
                         encoding="pcm16le", sample_rate=32000, channels=1,
                     )
-                    if self._on_audio_chunk is not None:
-                        self._on_audio_chunk(
-                            segment_index,
-                            segment.message_id,
-                            stream.stream_id,
-                            stream.samples,
-                            block,
-                        )
                     await self._send_once(build_output_audio_frame(payload, block))
                     first_pcm_frame = "pcm" not in self._observed_resources
                     self._observe_first("pcm", segment_index, segment.message_id)
@@ -577,6 +586,12 @@ class IncrementalOutputSession:
                     await self._end_stream_locked(
                         resource, segment_index, status=status, reason=reason
                     )
+            return
+        if resource == "audio":
+            async with self._audio_lock, self._lock:
+                await self._end_stream_locked(
+                    resource, segment_index, status=status, reason=reason
+                )
             return
         async with self._lock:
             await self._end_stream_locked(
