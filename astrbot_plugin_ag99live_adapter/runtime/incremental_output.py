@@ -110,6 +110,10 @@ class IncrementalOutputSession:
         self._broken = False
         self._wire_activity = False
         self._audio_lock = asyncio.Lock()
+        # Motion compilation is CPU-heavy and optional.  Keep it serialized
+        # separately from the shared wire-state lock so it cannot stall PCM
+        # admission while a streamed motion revision is being compiled.
+        self._motion_lock = asyncio.Lock()
         self._audio_credit = AudioCredit(turn_audio_credit)
         self._segment_offset = segment_offset
         self._pending_motion: dict[int, _PendingMotion] = {}
@@ -293,6 +297,7 @@ class IncrementalOutputSession:
     async def start_stream(
         self, resource: Resource, *, segment_index: int, message_id: str
     ) -> None:
+        pending_motion: _PendingMotion | None = None
         async with self._lock:
             self._require_open()
             if resource not in {"text", "audio", "motion"}:
@@ -326,9 +331,11 @@ class IncrementalOutputSession:
                     stream.stream_id,
                 )
             if resource == "motion":
-                pending = self._pending_motion.pop(segment_index, None)
-                if pending is not None:
-                    await self._submit_motion_locked(segment_index, stream, pending)
+                pending_motion = self._pending_motion.pop(segment_index, None)
+        # A pending motion update may require a substantial compile.  Do it
+        # after releasing the shared lock so audio/text streams can continue.
+        if pending_motion is not None:
+            await self._submit_motion(segment_index, pending_motion)
 
     async def append_text(self, segment_index: int, text: str) -> None:
         async with self._lock:
@@ -368,7 +375,18 @@ class IncrementalOutputSession:
             for offset in range(0, len(pcm), MAX_OUTPUT_AUDIO_BYTES):
                 block = pcm[offset : offset + MAX_OUTPUT_AUDIO_BYTES]
                 await self._audio_credit.reserve(len(block))
+                lock_wait_started = perf_counter()
                 async with self._lock:
+                    lock_wait_ms = (perf_counter() - lock_wait_started) * 1000
+                    if lock_wait_ms >= 100:
+                        logger.warning(
+                            "DIAG incremental_audio_lock_wait frontend_turn_id=%s "
+                            "persona_result_id=%s segment_index=%s wait_ms=%.1f",
+                            self.turn_id,
+                            self.persona_result_id,
+                            segment_index,
+                            lock_wait_ms,
+                        )
                     self._require_open()
                     segment, stream = self._stream("audio", segment_index)
                     payload = self._payload(segment_index, segment, stream)
@@ -401,6 +419,7 @@ class IncrementalOutputSession:
         final: bool = True,
         anchor: str = "segment_start",
     ) -> bool:
+        should_compile = False
         async with self._lock:
             self._require_open()
             if type(segment_index) is not int or not 0 <= segment_index < 256 - self._segment_offset:
@@ -427,45 +446,87 @@ class IncrementalOutputSession:
             if stream is None:
                 self._pending_motion[segment_index] = fact
                 return True
-            return await self._submit_motion_locked(segment_index, stream, fact)
+            should_compile = True
+        if should_compile:
+            return await self._submit_motion(segment_index, fact)
+        return False
 
-    async def _submit_motion_locked(
+    async def _submit_motion(
         self,
         segment_index: int,
+        fact: _PendingMotion,
+    ) -> bool:
+        # Serialize motion revisions, but never hold the shared wire-state lock
+        # while running the synchronous compiler.
+        async with self._motion_lock:
+            async with self._lock:
+                self._require_open()
+                segment, stream = self._stream("motion", segment_index)
+                stream_id = stream.stream_id
+                message_id = segment.message_id
+                assistant_text = segment.text
+                audio = segment.streams.get("audio")
+                speech_active = audio is not None
+                target_duration_ms = (
+                    round(audio.samples * 1000 / 32_000)
+                    if audio is not None and audio.samples > 0
+                    else None
+                )
+
+            payload = fact.payload
+            compile_reason = ""
+            if payload is not None:
+                compile_started = perf_counter()
+                try:
+                    payload, compile_reason = await asyncio.to_thread(
+                        self._compile_motion_payload,
+                        segment_index,
+                        message_id,
+                        assistant_text,
+                        speech_active,
+                        target_duration_ms,
+                        payload,
+                    )
+                except Exception as exc:  # noqa: BLE001 - Motion compilation is optional.
+                    payload = None
+                    compile_reason = f"motion_compile_exception:{type(exc).__name__}"
+                compile_elapsed_ms = (perf_counter() - compile_started) * 1000
+                if compile_elapsed_ms >= 100:
+                    logger.info(
+                        "DIAG incremental_motion_compile turn_id=%s "
+                        "persona_result_id=%s segment_index=%s elapsed_ms=%.1f",
+                        self.turn_id,
+                        self.persona_result_id,
+                        segment_index,
+                        compile_elapsed_ms,
+                    )
+
+            compiled_fact = _PendingMotion(
+                payload=payload,
+                reason=compile_reason if payload is None and compile_reason else fact.reason,
+                final=fact.final,
+                anchor=fact.anchor,
+            )
+            async with self._lock:
+                self._require_open()
+                current_segment, current_stream = self._stream("motion", segment_index)
+                if current_stream.stream_id != stream_id:
+                    return False
+                return await self._commit_motion_locked(
+                    segment_index,
+                    current_segment,
+                    current_stream,
+                    compiled_fact,
+                )
+
+    async def _commit_motion_locked(
+        self,
+        segment_index: int,
+        segment: _Segment,
         stream: _Stream,
         fact: _PendingMotion,
     ) -> bool:
-        segment = self._segments[segment_index]
         payload = fact.payload
-        if payload is not None:
-            audio = segment.streams.get("audio")
-            target_duration_ms = (
-                round(audio.samples * 1000 / 32_000)
-                if audio is not None and audio.samples > 0
-                else None
-            )
-            try:
-                payload, compile_reason = self._compile_motion_payload(
-                    segment_index,
-                    segment.message_id,
-                    segment.text,
-                    audio is not None,
-                    target_duration_ms,
-                    payload,
-                )
-            except Exception as exc:  # noqa: BLE001 - Motion compilation is optional.
-                payload = None
-                compile_reason = f"motion_compile_exception:{type(exc).__name__}"
-            if payload is None:
-                if not fact.final:
-                    return True
-                await self._end_stream_locked(
-                    "motion",
-                    segment_index,
-                    status="failed",
-                    reason=compile_reason.strip() or "motion_compile_failed",
-                )
-                return True
         if payload is None:
             if not fact.final:
                 return True
@@ -510,6 +571,13 @@ class IncrementalOutputSession:
         status: Status = "completed",
         reason: str = "",
     ) -> None:
+        if resource == "motion":
+            async with self._motion_lock:
+                async with self._lock:
+                    await self._end_stream_locked(
+                        resource, segment_index, status=status, reason=reason
+                    )
+            return
         async with self._lock:
             await self._end_stream_locked(
                 resource, segment_index, status=status, reason=reason
