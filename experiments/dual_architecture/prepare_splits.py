@@ -8,11 +8,24 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import sys
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from timed_protocol import TRAINING_PROTOCOL, normalize_training_record
 
 
 FORBIDDEN_INPUT_FIELDS = ("motion_guidance", "neurobrain_state")
 ALLOWED_ROLES = {"system", "user", "assistant"}
+TIMED_TRAINING_PROTOCOL = TRAINING_PROTOCOL
+FORBIDDEN_LEGACY_TARGET_FIELDS = {
+    "duration_weight",
+    "axis_values",
+    "axis_levels",
+    "motion_steps",
+    "duration_hint_ms",
+}
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -52,6 +65,13 @@ def _validate_timed_target(content: str, *, index: int) -> None:
     for point_index, point in enumerate(target):
         if not isinstance(point, dict) or "ms" not in point:
             raise ValueError(f"row {index}: timed point {point_index} is invalid")
+        legacy_fields = FORBIDDEN_LEGACY_TARGET_FIELDS & set(point)
+        if legacy_fields:
+            fields = ", ".join(sorted(legacy_fields))
+            raise ValueError(
+                f"row {index}: legacy motion fields are not allowed in the "
+                f"timed target: {fields}"
+            )
         ms = point["ms"]
         if type(ms) is not int or ms <= 0:
             raise ValueError(f"row {index}: timed point {point_index} has invalid ms")
@@ -67,6 +87,8 @@ def _validate_timed_target(content: str, *, index: int) -> None:
                 )
     if total_ms > 15_000:
         raise ValueError(f"row {index}: timed target exceeds 15000 ms")
+    if not any(len(point) > 1 for point in target):
+        raise ValueError(f"row {index}: timed target has no expression axes")
 
 
 def _validate_record(record: dict[str, Any], *, index: int) -> None:
@@ -100,26 +122,100 @@ def _record_key(record: dict[str, Any], manifest: dict[str, Any] | None) -> str:
     return hashlib.sha256(_stable_json(record).encode("utf-8")).hexdigest()
 
 
-def _assign_split(index: int, total: int) -> str:
-    validation_count = max(1, round(total * 0.10))
-    test_count = max(1, round(total * 0.10))
-    if total < 3:
-        return "train"
-    if index < validation_count:
-        return "validation"
-    if index < validation_count + test_count:
-        return "test"
-    return "train"
+def _record_group_key(
+    record: dict[str, Any],
+    manifest: dict[str, Any] | None,
+    sample_key: str,
+    source: str,
+) -> str:
+    details = manifest or {}
+    if source == "vts":
+        take_id = details.get("take_id") or details.get("recording")
+        if isinstance(take_id, str) and take_id.strip():
+            return f"vts-take:{take_id.strip()}"
+
+    identity = details.get("identity") or record.get("identity")
+    if isinstance(identity, dict):
+        for field in ("turn_id", "core_turn_id", "delivery_turn_id"):
+            value = identity.get(field)
+            if isinstance(value, str) and value.strip():
+                return f"turn:{value.strip()}"
+        persona_result_id = identity.get("persona_result_id")
+        if isinstance(persona_result_id, str) and persona_result_id.strip():
+            return f"persona:{persona_result_id.strip()}"
+    return f"sample:{sample_key}"
+
+
+def _split_groups(
+    group_sizes: dict[str, int],
+    group_sources: dict[str, str],
+    *,
+    seed: int,
+    train_only_sources: set[str],
+) -> dict[str, str]:
+    split_for_group = {
+        group_key: "train"
+        for group_key, source in group_sources.items()
+        if source in train_only_sources
+    }
+    eligible = [
+        group_key for group_key in group_sizes if group_key not in split_for_group
+    ]
+    eligible_records = sum(group_sizes[group_key] for group_key in eligible)
+    if eligible_records == 0:
+        return split_for_group
+
+    targets = {
+        "train": eligible_records * 0.80,
+        "validation": eligible_records * 0.10,
+        "test": eligible_records * 0.10,
+    }
+    current = Counter()
+    ordered_groups = sorted(
+        eligible,
+        key=lambda group_key: (
+            -group_sizes[group_key],
+            hashlib.sha256(f"{seed}:{group_key}".encode("utf-8")).hexdigest(),
+        ),
+    )
+    for group_key in ordered_groups:
+        split = min(
+            ("train", "validation", "test"),
+            key=lambda name: (
+                current[name] / targets[name],
+                {"train": 0, "validation": 1, "test": 2}[name],
+            ),
+        )
+        split_for_group[group_key] = split
+        current[split] += group_sizes[group_key]
+    return split_for_group
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Create one deterministic train/validation/test split for both architectures."
     )
-    parser.add_argument("--input", type=Path, required=True, help="Timed candidates JSONL")
+    parser.add_argument(
+        "--input",
+        type=Path,
+        required=True,
+        help="Candidate JSONL; historical motion targets are normalized to timed-ms",
+    )
     parser.add_argument("--manifest", type=Path, help="Optional line-aligned manifest JSONL")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=20261125)
+    parser.add_argument(
+        "--exclude-quality-tier",
+        action="append",
+        default=[],
+        help="Exclude a manifest quality_tier from every training split",
+    )
+    parser.add_argument(
+        "--train-only-source",
+        action="append",
+        default=[],
+        help="Keep an entire source in train because it has too few independent groups",
+    )
     args = parser.parse_args()
 
     records = _read_jsonl(args.input)
@@ -129,26 +225,63 @@ def main() -> int:
             f"manifest and candidate counts differ: {len(manifests)} != {len(records)}"
         )
 
-    checked: list[tuple[str, dict[str, Any], dict[str, Any] | None, int]] = []
+    checked: list[
+        tuple[str, dict[str, Any], dict[str, Any] | None, int, str, str, str, str]
+    ] = []
     duplicate_keys: set[str] = set()
+    source_conversion_counts: Counter[str] = Counter()
+    normalized_conversion_counts: Counter[str] = Counter()
+    review_status_counts: Counter[str] = Counter()
+    excluded_quality_tiers: Counter[str] = Counter()
     for index, record in enumerate(records):
-        _validate_record(record, index=index + 1)
         manifest = manifests[index] if manifests else None
-        key = _record_key(record, manifest)
+        source = str((manifest or {}).get("source") or "unknown")
+        quality_tier = str((manifest or {}).get("quality_tier") or "")
+        if quality_tier in set(args.exclude_quality_tier):
+            excluded_quality_tiers[quality_tier] += 1
+            continue
+
+        normalized, source_shape, conversion_status = normalize_training_record(record)
+        _validate_record(normalized, index=index + 1)
+        key = _record_key(normalized, manifest)
         if key in duplicate_keys:
             raise ValueError(f"duplicate sample key: {key}")
         duplicate_keys.add(key)
-        checked.append((key, record, manifest, index + 1))
+        source_conversion_counts[
+            str((manifest or {}).get("conversion_status") or conversion_status)
+        ] += 1
+        normalized_conversion_counts[conversion_status] += 1
+        review_status_counts[
+            str((manifest or {}).get("review_status") or "unknown")
+        ] += 1
+        group_key = _record_group_key(normalized, manifest, key, source)
+        checked.append(
+            (
+                key,
+                normalized,
+                manifest,
+                index + 1,
+                source_shape,
+                conversion_status,
+                group_key,
+                source,
+            )
+        )
 
-    checked.sort(
-        key=lambda item: hashlib.sha256(
-            f"{args.seed}:{item[0]}".encode("utf-8")
-        ).hexdigest()
+    if not checked:
+        raise ValueError("no records remain after quality-tier exclusions")
+
+    group_sizes: Counter[str] = Counter(item[6] for item in checked)
+    group_sources = {item[6]: item[7] for item in checked}
+    group_assignments = _split_groups(
+        dict(group_sizes),
+        group_sources,
+        seed=args.seed,
+        train_only_sources=set(args.train_only_source),
     )
-    assignments = {
-        key: _assign_split(position, len(checked))
-        for position, (key, _record, _manifest, _line) in enumerate(checked)
-    }
+    if len(group_assignments) != len(group_sizes):
+        missing = sorted(set(group_sizes) - set(group_assignments))
+        raise ValueError(f"some sample groups were not assigned: {missing[:5]}")
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     split_counts: Counter[str] = Counter()
@@ -163,19 +296,38 @@ def main() -> int:
             for split in ("train", "validation", "test")
         }
         try:
-            for key, record, source_manifest, source_line in checked:
-                split = assignments[key]
+            for (
+                key,
+                record,
+                source_manifest,
+                source_line,
+                source_shape,
+                conversion_status,
+                group_key,
+                source,
+            ) in checked:
+                split = group_assignments[group_key]
                 split_streams[split].write(_stable_json(record) + "\n")
                 split_counts[split] += 1
-                source = str((source_manifest or {}).get("source") or "unknown")
                 source_counts[f"{split}:{source}"] += 1
                 manifest_stream.write(
                     _stable_json(
                         {
                             "sample_key": key,
+                            "group_key": group_key,
                             "split": split,
                             "source": source,
                             "source_line": source_line,
+                            "source_shape": (
+                                (source_manifest or {}).get("source_shape")
+                                or source_shape
+                            ),
+                            "conversion_status": (
+                                (source_manifest or {}).get("conversion_status")
+                                or conversion_status
+                            ),
+                            "normalized_source_shape": source_shape,
+                            "normalized_conversion_status": conversion_status,
                             "record_sha256": hashlib.sha256(
                                 _stable_json(record).encode("utf-8")
                             ).hexdigest(),
@@ -188,15 +340,33 @@ def main() -> int:
                 stream.close()
 
     info = {
-        "schema": "ag99live_architecture_comparison_dataset.v1",
+        "schema": "ag99live_architecture_comparison_dataset.v2",
+        "protocol": TIMED_TRAINING_PROTOCOL,
         "input": str(args.input.resolve()),
         "manifest": str(args.manifest.resolve()) if args.manifest else None,
         "seed": args.seed,
         "records": len(checked),
+        "input_records": len(records),
         "splits": dict(split_counts),
         "source_counts": dict(source_counts),
+        "group_counts": {
+            split: sum(
+                1
+                for group_key, assigned_split in group_assignments.items()
+                if assigned_split == split
+            )
+            for split in ("train", "validation", "test")
+        },
+        "train_only_sources": sorted(set(args.train_only_source)),
+        "excluded_quality_tiers": dict(excluded_quality_tiers),
+        "conversion_status_counts": dict(source_conversion_counts),
+        "normalized_conversion_status_counts": dict(normalized_conversion_counts),
+        "review_status_counts": dict(review_status_counts),
         "input_contract": "OpenAI messages with motion_guidance and neurobrain_state removed",
-        "output_contract": "JSON array of 1..8 timed points with ms and concrete axis values",
+        "output_contract": (
+            "JSON array of 1..8 timed points; each point has positive integer ms "
+            "and concrete semantic axis values"
+        ),
         "models_must_share": [
             "source records",
             "split_manifest.jsonl",

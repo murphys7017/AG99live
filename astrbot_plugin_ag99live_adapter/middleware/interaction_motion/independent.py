@@ -1052,7 +1052,7 @@ async def generate_independent_motion(
                 "candidate_role": "shadow" if shadow else "primary",
                 "prompt": prompt,
                 "system_prompt": system_prompt,
-                "prompt_format": "trained_weighted" if trained else "timed_manual",
+                "prompt_format": "timed_ms" if trained else "timed_manual",
                 "training_axes": [
                     {k: axis[k] for k in ("id", "negative_semantics", "positive_semantics", "value_range", "neutral") if k in axis}
                     for axis in capability.get("axes", [])
