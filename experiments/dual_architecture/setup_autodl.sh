@@ -2,48 +2,64 @@
 set -Eeuo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENV_DIR="${PROJECT_ROOT}/.venv"
-WHEEL_DIR="${PROJECT_ROOT}/packages/wheels"
+PYTHON="${PYTHON:-/root/miniconda3/bin/python}"
+VENV_DIR="${AG99LIVE_VENV_DIR:-/root/ag99live-envs/qwen3.5-2b}"
+PIP_CACHE_DIR="${PIP_CACHE_DIR:-${PROJECT_ROOT}/../../.cache/pip}"
 
-command -v nvidia-smi >/dev/null || {
-  echo "nvidia-smi is required" >&2
+[[ -x "${PYTHON}" ]] || {
+  echo "Python interpreter was not found: ${PYTHON}" >&2
   exit 1
 }
-nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
 
+mkdir -p "$(dirname "${VENV_DIR}")"
+mkdir -p "${PIP_CACHE_DIR}"
+export PIP_CACHE_DIR
 if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
-  python3 -m venv --system-site-packages "${VENV_DIR}"
-fi
-source "${VENV_DIR}/bin/activate"
-
-if [[ -d "${WHEEL_DIR}" ]] && compgen -G "${WHEEL_DIR}/*.whl" >/dev/null; then
-  # numpy, PyYAML and regex ship as cp311 wheels that the image interpreter
-  # cannot use; the base image already provides numpy and PyYAML, and regex is
-  # installed only if transformers actually needs it.
-  grep -vE '^(numpy|PyYAML|regex)' "${PROJECT_ROOT}/requirements-training.txt" \
-    > "${PROJECT_ROOT}/requirements-wheels.txt"
-  python -m pip install --no-index --find-links "${WHEEL_DIR}" \
-    --no-deps -r "${PROJECT_ROOT}/requirements-wheels.txt"
-  python -c "import transformers" 2>/dev/null || python -m pip install "regex>=2024"
-else
-  echo "Pre-downloaded wheels were not found. Falling back to the configured package index." >&2
-  python -m pip install -r "${PROJECT_ROOT}/requirements-training.txt"
+  "${PYTHON}" -m venv --system-site-packages "${VENV_DIR}"
 fi
 
-python - <<'PY'
+"${VENV_DIR}/bin/python" -m pip install \
+  --disable-pip-version-check \
+  -r "${PROJECT_ROOT}/requirements-training.txt"
+
+PYTHONNOUSERSITE=1 "${VENV_DIR}/bin/python" - <<'PY' | tee "${VENV_DIR}/environment.json"
+import json
+import platform
+from importlib.metadata import version
+
 import torch
 import transformers
+import accelerate
+import peft
+import fla
 
-assert tuple(int(part) for part in transformers.__version__.split(".")[:2]) >= (5, 15), transformers.__version__
-assert torch.cuda.is_available(), "CUDA is unavailable"
-assert torch.cuda.is_bf16_supported(), "The selected GPU does not report bf16 support"
-print({
-    "torch": torch.__version__,
-    "transformers": transformers.__version__,
-    "cuda_runtime": torch.version.cuda,
-    "gpu": torch.cuda.get_device_name(0),
-    "bf16": torch.cuda.is_bf16_supported(),
-})
+assert tuple(int(part) for part in transformers.__version__.split(".")[:2]) >= (
+    5,
+    15,
+), transformers.__version__
+
+gpu_available = torch.cuda.is_available()
+if gpu_available and not torch.cuda.is_bf16_supported():
+    raise RuntimeError("The selected GPU does not report bf16 support")
+
+print(
+    json.dumps(
+        {
+            "python": platform.python_version(),
+            "torch": torch.__version__,
+            "transformers": transformers.__version__,
+            "accelerate": version("accelerate"),
+            "peft": version("peft"),
+            "bitsandbytes": version("bitsandbytes"),
+            "flash-linear-attention": version("flash-linear-attention"),
+            "cuda_runtime": torch.version.cuda,
+            "gpu": torch.cuda.get_device_name(0) if gpu_available else None,
+            "bf16": torch.cuda.is_bf16_supported() if gpu_available else None,
+        },
+        indent=2,
+    )
+)
 PY
 
+"${VENV_DIR}/bin/python" -m pip freeze --local > "${VENV_DIR}/requirements.freeze.txt"
 echo "Training environment is ready at ${VENV_DIR}"
