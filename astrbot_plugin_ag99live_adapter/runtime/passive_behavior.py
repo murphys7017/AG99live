@@ -28,6 +28,7 @@ from ..features.contracts import (
     FeatureStatus,
 )
 from .motion_emotion import read_motion_emotion
+from .provider_resolution import resolve_current_chat_provider
 
 
 _DISABLED_CHECK_INTERVAL_SECONDS = 5.0
@@ -121,6 +122,21 @@ class PassiveBehaviorRuntime:
     def _on_disconnect(self, _event: FeatureEvent) -> None:
         self._scheduler.reset()
 
+    def _resolve_provider(self) -> Any | None:
+        return resolve_current_chat_provider(
+            self.runtime_state,
+            provider_id=str(
+                getattr(self.runtime_state, "passive_behavior_provider_id", "")
+                or ""
+            ),
+            cached_provider=getattr(
+                self.runtime_state,
+                "selected_passive_behavior_provider",
+                None,
+            ),
+            cache_attribute="selected_passive_behavior_provider",
+        )
+
     def status(self) -> FeatureStatus:
         enabled = bool(
             getattr(self.runtime_state, "passive_behavior_enabled", False)
@@ -155,11 +171,7 @@ class PassiveBehaviorRuntime:
                 available=False,
                 message="对话或语音输入进行中",
             )
-        provider = getattr(
-            self.runtime_state,
-            "selected_passive_behavior_provider",
-            None,
-        )
+        provider = self._resolve_provider()
         if provider is None:
             return FeatureStatus(
                 phase="unavailable",
@@ -271,11 +283,7 @@ class PassiveBehaviorRuntime:
         ):
             return _READINESS_CHECK_INTERVAL_SECONDS
 
-        provider = getattr(
-            self.runtime_state,
-            "selected_passive_behavior_provider",
-            None,
-        )
+        provider = self._resolve_provider()
         if provider is None:
             return _READINESS_CHECK_INTERVAL_SECONDS
         provider_identity = self._get_provider_identity(provider)
@@ -333,11 +341,7 @@ class PassiveBehaviorRuntime:
         if not force and now - self._last_decision_at < cooldown:
             return False
 
-        provider = getattr(
-            self.runtime_state,
-            "selected_passive_behavior_provider",
-            None,
-        )
+        provider = self._resolve_provider()
         if provider is None:
             return False
         provider_identity = self._get_provider_identity(provider)
@@ -491,14 +495,41 @@ class PassiveBehaviorRuntime:
             return False
 
         async def run_stream() -> None:
-            await _consume_provider_stream(
-                provider=provider,
-                prompt=prompt,
-                system_prompt=PASSIVE_BEHAVIOR_SYSTEM_PROMPT,
-                on_line=process_line,
-                on_rejection=reject,
-                should_continue=can_continue,
-            )
+            nonlocal provider
+            try:
+                await _consume_provider_stream(
+                    provider=provider,
+                    prompt=prompt,
+                    system_prompt=PASSIVE_BEHAVIOR_SYSTEM_PROMPT,
+                    on_line=process_line,
+                    on_rejection=reject,
+                    should_continue=can_continue,
+                )
+            except RuntimeError as exc:
+                if "client has been closed" not in str(exc).lower():
+                    raise
+                refreshed_provider = resolve_current_chat_provider(
+                    self.runtime_state,
+                    provider_id=provider_id,
+                    cached_provider=provider,
+                    cache_attribute="selected_passive_behavior_provider",
+                )
+                if refreshed_provider is None or refreshed_provider is provider:
+                    raise
+                logger.warning(
+                    "WIRING passive_behavior.provider_refreshed_after_close "
+                    "provider=%s",
+                    provider_id or "<fallback>",
+                )
+                provider = refreshed_provider
+                await _consume_provider_stream(
+                    provider=provider,
+                    prompt=prompt,
+                    system_prompt=PASSIVE_BEHAVIOR_SYSTEM_PROMPT,
+                    on_line=process_line,
+                    on_rejection=reject,
+                    should_continue=can_continue,
+                )
 
         expires_at = request_started_at + result_ttl_seconds
         remaining_seconds = min(timeout_seconds, expires_at - time.monotonic())

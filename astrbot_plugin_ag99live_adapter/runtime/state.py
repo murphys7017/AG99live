@@ -201,6 +201,34 @@ class RuntimeState:
             return False
         return self.provider_registry.supports_text_chat_stream(provider)
 
+    def resolve_current_chat_provider(
+        self,
+        provider_id: str,
+        *,
+        cached_provider: Any | None = None,
+        cache_attribute: str | None = None,
+    ) -> Any | None:
+        """Resolve a live Provider after AstrBot hot-reloads its instances."""
+
+        normalized_id = str(provider_id or "").strip()
+        registry = self.provider_registry
+        getter = getattr(registry, "get_chat_provider", None)
+        if not normalized_id or not callable(getter):
+            return cached_provider
+
+        current_provider = getter(normalized_id)
+        if cache_attribute:
+            setattr(self, cache_attribute, current_provider)
+        if current_provider is not cached_provider:
+            logger.debug(
+                "Refreshed AG99live Provider binding after host lifecycle change "
+                "(provider_id=%s, had_cached=%s, has_current=%s)",
+                normalized_id,
+                cached_provider is not None,
+                current_provider is not None,
+            )
+        return current_provider
+
     def _build_motion_lab_recorder(self) -> MotionLabRecorder | None:
         if self.state_dir is None:
             return None

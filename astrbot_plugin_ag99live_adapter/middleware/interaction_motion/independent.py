@@ -17,6 +17,7 @@ from astrbot.api import logger
 from ...runtime.adapter_event_context import resolve_adapter_event_context
 from ...runtime.persona_lifecycle import PersonaSegmentState
 from ...runtime.plugin_runtime import DEFAULT_SPEECH_MS_PER_HAN_CHAR
+from ...runtime.provider_resolution import resolve_current_chat_provider
 from ...motion.observation import (
     record_persona_motion_sample,
     resolve_persona_core_turn_id,
@@ -399,10 +400,18 @@ async def generate_independent_motion_for_segments(
     if not inputs:
         return {}
 
-    provider = getattr(
+    provider = resolve_current_chat_provider(
         bundle.runtime_state,
-        "selected_independent_motion_provider",
-        None,
+        provider_id=str(
+            getattr(bundle.runtime_state, "independent_motion_provider_id", "")
+            or ""
+        ),
+        cached_provider=getattr(
+            bundle.runtime_state,
+            "selected_independent_motion_provider",
+            None,
+        ),
+        cache_attribute="selected_independent_motion_provider",
     )
     if provider is None:
         return {
@@ -966,6 +975,32 @@ async def generate_independent_motion(
                 segment_index,
                 exc_info=True,
             )
+    provider = resolve_current_chat_provider(
+        bundle.runtime_state,
+        provider_id=str(
+            getattr(
+                bundle.runtime_state,
+                "independent_motion_shadow_provider_id"
+                if shadow
+                else "independent_motion_provider_id",
+                "",
+            )
+            or ""
+        ),
+        cached_provider=provider,
+        cache_attribute=(
+            "selected_independent_motion_shadow_provider"
+            if shadow
+            else "selected_independent_motion_provider"
+        ),
+    )
+    if provider is None:
+        return finish(
+            motion_payload=None,
+            reason="provider_unavailable",
+            image_count=0,
+        )
+
     logger.debug(
         "WIRING independent_motion.generation_started turn_id=%s mode=%s "
         "provider=%s input_text_present=%s image_count=%s",
@@ -1174,25 +1209,57 @@ async def generate_independent_motion(
                 )
         provider_started_at_epoch_ms = time_ns() // 1_000_000
         provider_started = perf_counter()
-        provider_request = _request_motion_provider_text(
-            provider,
-            capability_probe=supports_stream,
-            prompt=prompt,
-            system_prompt=system_prompt,
-            contexts=contexts or None,
-            turn_id=str(turn_id),
-            motion_request_id=motion_request_id,
-            persona_result_id=persona_result_id,
-            segment_index=segment_index,
-            on_complete_json=(None if shadow or trained else publish_completed_motion_record),
-        )
+        async def _request_with_provider(active_provider: Any) -> tuple[str, str]:
+            return await _request_motion_provider_text(
+                active_provider,
+                capability_probe=supports_stream,
+                prompt=prompt,
+                system_prompt=system_prompt,
+                contexts=contexts or None,
+                turn_id=str(turn_id),
+                motion_request_id=motion_request_id,
+                persona_result_id=persona_result_id,
+                segment_index=segment_index,
+                on_complete_json=(
+                    None if shadow or trained else publish_completed_motion_record
+                ),
+            )
+
+        async def _request_with_refresh() -> tuple[str, str]:
+            nonlocal provider
+            try:
+                return await _request_with_provider(provider)
+            except RuntimeError as exc:
+                if "client has been closed" not in str(exc).lower():
+                    raise
+                refreshed_provider = resolve_current_chat_provider(
+                    bundle.runtime_state,
+                    provider_id=provider_id,
+                    cached_provider=provider,
+                    cache_attribute=(
+                        "selected_independent_motion_shadow_provider"
+                        if shadow
+                        else "selected_independent_motion_provider"
+                    ),
+                )
+                if refreshed_provider is None or refreshed_provider is provider:
+                    raise
+                logger.warning(
+                    "WIRING independent_motion.provider_refreshed_after_close "
+                    "turn_id=%s provider=%s",
+                    turn_id,
+                    provider_id,
+                )
+                provider = refreshed_provider
+                return await _request_with_provider(provider)
+
         if shadow:
             response_text, transport = await asyncio.wait_for(
-                provider_request,
+                _request_with_refresh(),
                 timeout=shadow_timeout_seconds,
             )
         else:
-            response_text, transport = await provider_request
+            response_text, transport = await _request_with_refresh()
         provider_elapsed_ms = round((perf_counter() - provider_started) * 1000, 1)
         sample_raw_output = response_text
         logger.debug(

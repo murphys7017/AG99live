@@ -18,6 +18,7 @@ from ..prompts.performance_curve import (
     build_performance_curve_prompt,
 )
 from .observation import record_motion_observation
+from ..runtime.provider_resolution import resolve_current_chat_provider
 from .text_stream import (
     TextChatStreamOutputTooLarge,
     TextChatStreamUnavailable,
@@ -125,7 +126,23 @@ class PerformanceCurveRuntime:
             return False
         if key in self._requested_keys:
             return False
-        provider = getattr(self.runtime_state, "selected_performance_curve_provider", None)
+        provider = resolve_current_chat_provider(
+            self.runtime_state,
+            provider_id=str(
+                getattr(
+                    self.runtime_state,
+                    "performance_curve_provider_id",
+                    "",
+                )
+                or ""
+            ),
+            cached_provider=getattr(
+                self.runtime_state,
+                "selected_performance_curve_provider",
+                None,
+            ),
+            cache_attribute="selected_performance_curve_provider",
+        )
         supports_stream = self.runtime_state.supports_text_chat_stream
         if provider is not None and not supports_stream(provider):
             # A legacy final-only provider cannot serve this stream-only
@@ -242,7 +259,23 @@ class PerformanceCurveRuntime:
         }
 
     async def _run(self, key: str, request: PerformanceCurveInput) -> None:
-        provider = self.runtime_state.selected_performance_curve_provider
+        provider = resolve_current_chat_provider(
+            self.runtime_state,
+            provider_id=str(
+                getattr(
+                    self.runtime_state,
+                    "performance_curve_provider_id",
+                    "",
+                )
+                or ""
+            ),
+            cached_provider=getattr(
+                self.runtime_state,
+                "selected_performance_curve_provider",
+                None,
+            ),
+            cache_attribute="selected_performance_curve_provider",
+        )
         if provider is None:
             self._record_failed(request, "provider_unavailable", latency_ms=0)
             self._drop_cached_key(key)
@@ -264,16 +297,52 @@ class PerformanceCurveRuntime:
                 "stream" if supports_stream(provider) else "unsupported",
                 time.time_ns() // 1_000_000,
             )
-            completion_text, transport = await asyncio.wait_for(
-                _request_curve_text(
-                    provider,
-                    prompt=prompt,
-                    system_prompt=PERFORMANCE_CURVE_SYSTEM_PROMPT,
-                    turn_id=request.turn_id,
-                    capability_probe=supports_stream,
-                ),
-                timeout=self._request_timeout_seconds,
-            )
+            try:
+                completion_text, transport = await asyncio.wait_for(
+                    _request_curve_text(
+                        provider,
+                        prompt=prompt,
+                        system_prompt=PERFORMANCE_CURVE_SYSTEM_PROMPT,
+                        turn_id=request.turn_id,
+                        capability_probe=supports_stream,
+                    ),
+                    timeout=self._request_timeout_seconds,
+                )
+            except RuntimeError as exc:
+                if "client has been closed" not in str(exc).lower():
+                    raise
+                refreshed_provider = resolve_current_chat_provider(
+                    self.runtime_state,
+                    provider_id=str(
+                        getattr(
+                            self.runtime_state,
+                            "performance_curve_provider_id",
+                            "",
+                        )
+                        or ""
+                    ),
+                    cached_provider=provider,
+                    cache_attribute="selected_performance_curve_provider",
+                )
+                if refreshed_provider is None or refreshed_provider is provider:
+                    raise
+                logger.warning(
+                    "WIRING performance_curve.provider_refreshed_after_close "
+                    "turn_id=%s provider=%s",
+                    request.turn_id,
+                    _get_provider_id(refreshed_provider),
+                )
+                provider = refreshed_provider
+                completion_text, transport = await asyncio.wait_for(
+                    _request_curve_text(
+                        provider,
+                        prompt=prompt,
+                        system_prompt=PERFORMANCE_CURVE_SYSTEM_PROMPT,
+                        turn_id=request.turn_id,
+                        capability_probe=supports_stream,
+                    ),
+                    timeout=self._request_timeout_seconds,
+                )
             latency_ms = int((time.perf_counter() - started_at) * 1000)
             hint = normalize_performance_curve_hint(_extract_json_object(completion_text))
             self._results[key] = hint

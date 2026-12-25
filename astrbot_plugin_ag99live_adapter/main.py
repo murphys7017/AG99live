@@ -22,6 +22,7 @@ from .runtime.persona_lifecycle import (
     PersonaExpressionFrame,
     PersonaTurnIdentity,
 )
+from .runtime.provider_resolution import resolve_current_chat_provider
 
 _PERSONA_STREAM_PARENT_MESSAGE_ID_EXTRA = (
     "_interaction_persona_stream_parent_message_id"
@@ -608,7 +609,23 @@ class MyPlugin(Star):
             result: IndependentMotionResult | None = None
             wait_stage = "context"
             try:
-                provider = getattr(bundle.runtime_state, "selected_independent_motion_provider", None)
+                provider = resolve_current_chat_provider(
+                    bundle.runtime_state,
+                    provider_id=str(
+                        getattr(
+                            bundle.runtime_state,
+                            "independent_motion_provider_id",
+                            "",
+                        )
+                        or ""
+                    ),
+                    cached_provider=getattr(
+                        bundle.runtime_state,
+                        "selected_independent_motion_provider",
+                        None,
+                    ),
+                    cache_attribute="selected_independent_motion_provider",
+                )
                 if provider is None:
                     result = IndependentMotionResult("", None, "provider_unavailable", 0)
                 else:

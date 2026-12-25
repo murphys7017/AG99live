@@ -29,6 +29,7 @@ from ..prompts.pre_action import (
 from ..prompts.semantic_axis_prompt import profile_prompt_axes
 from ..protocol.parser import build_message_envelope
 from .motion_emotion import read_motion_emotion
+from .provider_resolution import resolve_current_chat_provider
 
 
 class PreActionRuntime:
@@ -257,7 +258,26 @@ class PreActionRuntime:
                 settings = snapshot["settings"]
                 if settings.get("enabled", True) is not True:
                     return
-                provider = self.state.selected_pre_action_provider
+                provider = resolve_current_chat_provider(
+                    self.state,
+                    provider_id=(
+                        str(getattr(self.state, "pre_action_provider_id", "") or "")
+                        or str(
+                            getattr(
+                                self.state,
+                                "independent_motion_provider_id",
+                                "",
+                            )
+                            or ""
+                        )
+                    ),
+                    cached_provider=getattr(
+                        self.state,
+                        "selected_pre_action_provider",
+                        None,
+                    ),
+                    cache_attribute="selected_pre_action_provider",
+                )
                 if provider is None:
                     raise ValueError("pre_action_provider_unavailable")
                 profile = resolve_selected_semantic_axis_profile(
@@ -399,16 +419,57 @@ class PreActionRuntime:
                         time.time_ns() // 1_000_000,
                     )
 
-                await read_text_chat_stream(
-                    provider,
-                    prompt=prompt,
-                    system_prompt=system_prompt,
-                    contexts=None,
-                    on_complete_json=accept,
-                    stop_after_complete_json=True,
-                    request_options={"max_tokens": 128},
-                    capability_probe=self.state.supports_text_chat_stream,
-                )
+                try:
+                    await read_text_chat_stream(
+                        provider,
+                        prompt=prompt,
+                        system_prompt=system_prompt,
+                        contexts=None,
+                        on_complete_json=accept,
+                        stop_after_complete_json=True,
+                        request_options={"max_tokens": 128},
+                        capability_probe=self.state.supports_text_chat_stream,
+                    )
+                except RuntimeError as exc:
+                    if "client has been closed" not in str(exc).lower():
+                        raise
+                    refreshed_provider = resolve_current_chat_provider(
+                        self.state,
+                        provider_id=(
+                            str(getattr(self.state, "pre_action_provider_id", "") or "")
+                            or str(
+                                getattr(
+                                    self.state,
+                                    "independent_motion_provider_id",
+                                    "",
+                                )
+                                or ""
+                            )
+                        ),
+                        cached_provider=provider,
+                        cache_attribute="selected_pre_action_provider",
+                    )
+                    if refreshed_provider is None or refreshed_provider is provider:
+                        raise
+                    logger.warning(
+                        "WIRING pre_action.provider_refreshed_after_close "
+                        "turn_id=%s provider=%s",
+                        turn_id,
+                        self.state.pre_action_provider_id
+                        or self.state.independent_motion_provider_id
+                        or "<fallback>",
+                    )
+                    provider = refreshed_provider
+                    await read_text_chat_stream(
+                        provider,
+                        prompt=prompt,
+                        system_prompt=system_prompt,
+                        contexts=None,
+                        on_complete_json=accept,
+                        stop_after_complete_json=True,
+                        request_options={"max_tokens": 128},
+                        capability_probe=self.state.supports_text_chat_stream,
+                    )
         except asyncio.CancelledError:
             raise
         except TimeoutError:
