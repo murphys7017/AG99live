@@ -176,7 +176,7 @@ def compile_semantic_step_slots(
         end = _get(step, "end_ms", "endMs")
         if not _is_int(start) or not _is_int(end):
             raise ValueError("performance_schedule_sequence_window_invalid")
-        slots.append(_step_slot(index, end - start, start, end, duration_ms))
+        slots.append(_step_slot(index, duration_ms, start, end))
     _validate_step_slots(slots, duration_ms)
     return slots
 

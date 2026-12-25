@@ -498,7 +498,9 @@ class IncrementalOutputSession:
                     )
                 except Exception as exc:  # noqa: BLE001 - Motion compilation is optional.
                     payload = None
-                    compile_reason = f"motion_compile_exception:{type(exc).__name__}"
+                    compile_reason = (
+                        f"motion_compile_exception:{type(exc).__name__}:{exc}"
+                    )[:4096]
                 compile_elapsed_ms = (perf_counter() - compile_started) * 1000
                 if compile_elapsed_ms >= 100:
                     logger.info(
