@@ -13,19 +13,14 @@ def resolve_motion_timing(
     *,
     mode: str,
     source: str,
-    duration_hint_ms: Any,
     target_duration_ms: Any,
     speech_active: bool,
     performance_curve_hint: Mapping[str, Any] | None,
 ) -> tuple[dict[str, Any], str]:
-    hinted_duration = _coerce_duration(duration_hint_ms)
     synced_duration = _coerce_duration(target_duration_ms, minimum=MIN_DURATION_MS)
     duration = DEFAULT_DURATION_MS
     timing_source = "default"
-    if hinted_duration is not None:
-        duration = hinted_duration
-        timing_source = "hint"
-    elif synced_duration is not None:
+    if synced_duration is not None:
         duration = synced_duration
         timing_source = "audio_sync"
 

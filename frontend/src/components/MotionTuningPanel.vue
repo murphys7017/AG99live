@@ -7,7 +7,7 @@ import type {
   DesktopMotionTuningSamplesStatus,
 } from "../types/desktop.js";
 import type {
-  SemanticMotionIntent,
+  MotionPreviewIntent,
   SemanticParameterPlan,
 } from "../types/protocol.js";
 import type { CompiledSemanticMotion } from "../types/compiledSemanticMotion.js";
@@ -27,7 +27,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   requestMotionTuningSamplesSync: [];
-  previewSemanticMotionIntent: [intent: SemanticMotionIntent];
+  previewSemanticMotionIntent: [intent: MotionPreviewIntent];
   previewRecordedParameterPlan: [
     plan: SemanticParameterPlan,
     semanticMotion: CompiledSemanticMotion,

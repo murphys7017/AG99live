@@ -7,7 +7,7 @@
 
 训练使用同一个 `train.jsonl`、`validation.jsonl`、`test.jsonl` 和
 `split_manifest.jsonl`。数据目标是 `ag99live.timed_ms.v1`，即由 `ms` 和具体轴值组成的
-连续动作数组。`duration_weight` 是旧 Qwen 专用协议；`prepare_splits.py` 会先把可转换的旧样本归一化成 timed-ms，并保留转换状态。
+连续动作数组。`prepare_splits.py` 只接受当前 timed-ms 样本；不符合当前协议的记录直接失败，不做旧格式转换。
 
 ## 本机环境
 

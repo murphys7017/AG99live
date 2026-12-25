@@ -20,7 +20,7 @@ import {
   type SettingsSaveResponse,
 } from "./configSchema";
 import type {
-  SemanticMotionIntent,
+  MotionPreviewIntent,
   SemanticParameterPlan,
 } from "../types/protocol";
 import { useWebMotionLab } from "./useWebMotionLab.js";
@@ -295,7 +295,7 @@ watch(section, () => {
   }
 });
 
-function previewSemanticMotionIntent(intent: SemanticMotionIntent): void {
+function previewSemanticMotionIntent(intent: MotionPreviewIntent): void {
   void previewMotion({ motion: { ...intent } });
 }
 

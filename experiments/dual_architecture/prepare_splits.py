@@ -19,15 +19,6 @@ from timed_protocol import TRAINING_PROTOCOL, normalize_training_record
 FORBIDDEN_INPUT_FIELDS = ("motion_guidance", "neurobrain_state")
 ALLOWED_ROLES = {"system", "user", "assistant"}
 TIMED_TRAINING_PROTOCOL = TRAINING_PROTOCOL
-FORBIDDEN_LEGACY_TARGET_FIELDS = {
-    "duration_weight",
-    "axis_values",
-    "axis_levels",
-    "motion_steps",
-    "duration_hint_ms",
-}
-
-
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     with path.open("r", encoding="utf-8") as stream:
@@ -65,13 +56,6 @@ def _validate_timed_target(content: str, *, index: int) -> None:
     for point_index, point in enumerate(target):
         if not isinstance(point, dict) or "ms" not in point:
             raise ValueError(f"row {index}: timed point {point_index} is invalid")
-        legacy_fields = FORBIDDEN_LEGACY_TARGET_FIELDS & set(point)
-        if legacy_fields:
-            fields = ", ".join(sorted(legacy_fields))
-            raise ValueError(
-                f"row {index}: legacy motion fields are not allowed in the "
-                f"timed target: {fields}"
-            )
         ms = point["ms"]
         if type(ms) is not int or ms <= 0:
             raise ValueError(f"row {index}: timed point {point_index} has invalid ms")

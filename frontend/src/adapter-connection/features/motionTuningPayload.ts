@@ -6,7 +6,6 @@ import type {
 } from "../../types/desktop.js";
 import type { MotionTuningSampleProtocolPayload } from "../../types/protocol.js";
 import { cloneCompiledSemanticMotion } from "../../model-engine/history/compiledSemanticMotionParser.js";
-import { MAX_MOTION_SEQUENCE_STEPS } from "../../model-engine/constants.js";
 import { normalizeMotionStepsV4 } from "../../model-engine/normalize.js";
 import { SCHEMA_MOTION_TUNING_SAMPLE_V2 } from "../../types/protocolSchema.generated.js";
 import { isObject, isPresent, normalizeText } from "../../utils/guards.js";
@@ -234,10 +233,6 @@ export function normalizeMotionTuningEffectiveExamplePayload(
       intentTags: Array.isArray(output.intent_tags)
         ? output.intent_tags.map(normalizeText).filter(Boolean)
         : [],
-      durationHintMs: typeof output.duration_hint_ms === "number"
-        && Number.isFinite(output.duration_hint_ms)
-        ? output.duration_hint_ms
-        : null,
       motionSteps,
       expressionResourceId: normalizeText(output.expression_resource_id) || undefined,
       motionResourceId: normalizeText(output.motion_resource_id) || undefined,
@@ -265,29 +260,7 @@ export function normalizeTimedTuningSteps(
 function normalizeMotionTuningMotionSteps(
   value: unknown,
 ): DesktopMotionTuningEffectiveExample["output"]["motionSteps"] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_MOTION_SEQUENCE_STEPS) {
-    return undefined;
-  }
-  const steps = value.map((item) => {
-    if (!isObject(item)) {
-      return null;
-    }
-    const axisValues = normalizeMotionTuningAxisRecord(item.axis_values);
-    const durationWeight = item.duration_weight;
-    if (
-      !Object.keys(axisValues).length
-      || typeof durationWeight !== "number"
-      || !Number.isInteger(durationWeight)
-      || durationWeight < 1
-      || durationWeight > 3
-    ) {
-      return null;
-    }
-    return { axisValues, durationWeight };
-  });
-  return steps.every((step) => step !== null)
-    ? steps as NonNullable<DesktopMotionTuningEffectiveExample["output"]["motionSteps"]>
-    : undefined;
+  return normalizeTimedTuningSteps(value);
 }
 
 function normalizeMotionTuningAxisRecord(value: unknown): Record<string, number> {

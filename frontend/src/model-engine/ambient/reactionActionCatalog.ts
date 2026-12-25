@@ -188,11 +188,15 @@ export function buildReactionMotionIntent(
     mode: "idle",
     intent_tags: ["ambient", "local", template.id],
     emotion_label: template.emotionLabel,
-    duration_hint_ms: template.durationMs + (sequence % 3) * 150,
     motion_steps: [
-      { axis_values: neutralValues, duration_weight: 1 },
-      { axis_values: targetValues, duration_weight: 2 },
-      { axis_values: neutralValues, duration_weight: 1 },
+      { axis_values: neutralValues, ms: Math.round(template.durationMs * 0.25) },
+      { axis_values: targetValues, ms: Math.round(template.durationMs * 0.5) },
+      {
+        axis_values: neutralValues,
+        ms: template.durationMs
+          - Math.round(template.durationMs * 0.25)
+          - Math.round(template.durationMs * 0.5),
+      },
     ],
   };
 }

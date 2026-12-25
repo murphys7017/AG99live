@@ -101,7 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
     annotate.add_argument("take_id", type=int)
     annotate.add_argument("--status", dest="review_status", choices=("draft", "accepted", "rejected", "needs_review"), default="draft")
     annotate.add_argument("--prompt", help="Original natural-language instruction")
-    annotate.add_argument("--action-kind", choices=("axis_levels", "motion_steps", "parameter_trace", "other"))
+    annotate.add_argument("--action-kind", choices=("motion_steps", "parameter_trace", "other"))
     annotate.add_argument("--emotion", help="Optional emotion or scene label")
     annotate.add_argument("--target-json", type=Path, help="JSON file containing the reviewed semantic target")
     annotate.add_argument("--note", dest="reviewer_note", help="Human review note")

@@ -270,10 +270,9 @@ def _local_intent(profile: Mapping[str, Any], sequence: int) -> dict[str, Any] |
         "mode": "idle",
         "emotion_label": emotion,
         "intent_tags": ["ambient", "local", template],
-        "duration_hint_ms": duration + sequence % 3 * 150,
         "motion_steps": [
-            {"axis_values": neutrals, "duration_weight": 1},
-            {"axis_values": targets, "duration_weight": 2},
-            {"axis_values": neutrals, "duration_weight": 1},
+            {"axis_values": neutrals, "ms": duration // 4},
+            {"axis_values": targets, "ms": duration // 2},
+            {"axis_values": neutrals, "ms": duration - duration // 4 - duration // 2},
         ],
     }

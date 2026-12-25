@@ -31,7 +31,7 @@ _INTENT_FIELDS = frozenset(
         "mode",
         "emotion_label",
         "intent_tags",
-        "duration_hint_ms",
+        "duration_ms",
         "axis_values",
     }
 )
@@ -144,10 +144,10 @@ def compile_manual_pose_intent(
     ):
         resolved_mode = "idle"
 
-    timing_source = "hint" if "duration_hint_ms" in payload else "default"
+    timing_source = "manual" if "duration_ms" in payload else "default"
     duration_ms = (
-        _rounded_clamped_duration(payload["duration_hint_ms"])
-        if timing_source == "hint"
+        _rounded_clamped_duration(payload["duration_ms"])
+        if timing_source == "manual"
         else DEFAULT_DURATION_MS
     )
     timing = _resolve_timing(duration_ms, resolved_mode)
@@ -414,10 +414,10 @@ def _validate_intent(
         return "motion_intent_axis_values_empty"
     if len(values) > 64:
         return "motion_intent_axis_values_too_many"
-    if "duration_hint_ms" in payload:
-        duration = payload["duration_hint_ms"]
+    if "duration_ms" in payload:
+        duration = payload["duration_ms"]
         if not _finite_number(duration) or duration <= 0:
-            return "motion_intent_duration_hint_invalid"
+            return "motion_intent_duration_invalid"
     if (
         not _finite_number(intensity_scale)
         or not MIN_INTENSITY_SCALE <= intensity_scale <= MAX_INTENSITY_SCALE

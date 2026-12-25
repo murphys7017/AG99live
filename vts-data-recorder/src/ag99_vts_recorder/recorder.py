@@ -19,12 +19,13 @@ def default_target_contract() -> dict[str, Any]:
 
     return {
         "target_type": "MotionDecisionTarget",
-        "axis_levels": {
-            "allowed_axes": [],
-            "minimum": -4,
-            "maximum": 4,
+        "motion_steps": {
+            "step_shape": {"axis_values": "mapping", "ms": "positive_integer"},
+            "minimum_steps": 1,
+            "maximum_steps": 8,
+            "minimum_total_ms": 1,
+            "maximum_total_ms": 15000,
         },
-        "duration_hint_ms": {"minimum": 320, "maximum": 15000},
         "curve": [
             "default",
             "quick_in_hold_soft_out",

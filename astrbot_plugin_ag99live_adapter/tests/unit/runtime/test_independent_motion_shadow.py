@@ -66,7 +66,7 @@ def test_each_motion_provider_receives_its_prompt_in_either_role(
             }.get(key, default)
 
     weighted_steps = [
-        {"axis_values": {"head_pitch": 50 + index}, "duration_weight": 1}
+        {"axis_values": {"head_pitch": 50 + index}, "ms": 400}
         for index in range(9)
     ]
     timed_steps = [{"axis_values": {"head_pitch": 65}, "ms": 220}]
@@ -77,7 +77,7 @@ def test_each_motion_provider_receives_its_prompt_in_either_role(
             both_requests_started.set()
         await asyncio.wait_for(both_requests_started.wait(), timeout=1)
         if provider is small:
-            return json.dumps({"duration_hint_ms": 900, "motion_steps": weighted_steps}), "stream"
+            return json.dumps({ "motion_steps": weighted_steps}), "stream"
         return (
             '[{"ms":220,"head_pitch":65}]',
             "stream",
@@ -134,7 +134,7 @@ def test_each_motion_provider_receives_its_prompt_in_either_role(
         trained = next(item for item in requests if item["provider"] is small)
         general = next(item for item in requests if item["provider"] is manual)
         assert "参数说明：" in general["system_prompt"]
-        assert "duration_weight" in trained["system_prompt"]
+        assert "ms" in trained["system_prompt"]
         assert "max_motion_steps" not in trained["system_prompt"]
         assert "motion_guidance" in json.loads(general["prompt"])
         assert set(json.loads(trained["prompt"])) == {"user", "segment"}

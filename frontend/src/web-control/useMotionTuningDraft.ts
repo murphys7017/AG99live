@@ -6,7 +6,7 @@ import {
   SCHEMA_MOTION_TUNING_SAMPLE_V2,
 } from "../types/protocol.js";
 import type {
-  SemanticMotionIntent,
+  MotionPreviewIntent,
   SemanticParameterPlan,
 } from "../types/protocol.js";
 import type {
@@ -25,7 +25,7 @@ import type {
 } from "./motionTuningTypes.js";
 
 interface MotionTuningDraftCallbacks {
-  previewSemanticMotionIntent: (intent: SemanticMotionIntent) => void;
+  previewSemanticMotionIntent: (intent: MotionPreviewIntent) => void;
   previewRecordedParameterPlan: (
     plan: SemanticParameterPlan,
     semanticMotion: CompiledSemanticMotion,
@@ -131,7 +131,7 @@ export function useMotionTuningDraft(inputs: MotionTuningDraftInputs) {
     playStatusText.value = "";
   }
 
-  function buildAdjustedPoseIntent(): SemanticMotionIntent | null {
+  function buildAdjustedPoseIntent(): MotionPreviewIntent | null {
     const profile = inputs.currentProfile.value;
     const source = inputs.selectedDraftSource.value;
     if (!profile || !source || source.error || source.motionKind !== "pose") {
@@ -164,7 +164,7 @@ export function useMotionTuningDraft(inputs: MotionTuningDraftInputs) {
       mode: source.mode,
       emotion_label: normalizeEmotionLabel(emotionLabelText.value, source.emotionLabel),
       intent_tags: intentTags,
-      duration_hint_ms: Math.round(source.durationMs),
+      duration_ms: Math.round(source.durationMs),
       axis_values: axisValues,
     };
   }
@@ -392,4 +392,3 @@ function parseTags(value: string): string[] {
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
-

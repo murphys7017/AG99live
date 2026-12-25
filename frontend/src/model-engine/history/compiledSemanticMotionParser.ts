@@ -43,10 +43,9 @@ export function cloneCompiledSemanticMotion(value: unknown): CompiledSemanticMot
 
 function isCompiledStep(value: unknown): value is CompiledSemanticMotionStep {
   if (!isObject(value)
-    || (value.window !== undefined && (!isObject(value.window)
+    || (!isObject(value.window)
       || !Number.isSafeInteger(value.window.startMs) || Number(value.window.startMs) < 0
-      || !isPositiveInteger(value.window.durationMs)))
-    || !isPositiveFiniteNumber(value.durationWeight)
+      || !isPositiveInteger(value.window.durationMs))
     || !isCompileDiagnostics(value.diagnostics)
   ) {
     return false;
@@ -85,8 +84,8 @@ function isMotionTimingResolution(value: unknown): value is MotionTimingResoluti
   if (!isObject(value)
     || !timing
     || !isPositiveFiniteNumber(value.resolvedDurationMs)
-    || (value.timingSource !== "hint"
-      && value.timingSource !== "audio_sync"
+    || (value.timingSource !== "audio_sync"
+      && value.timingSource !== "manual"
       && value.timingSource !== "default")
   ) {
     return false;
@@ -100,8 +99,8 @@ function isCompileDiagnostics(value: unknown): value is CompileDiagnostics {
   return isObject(value)
     && typeof value.usedActionLibrary === "boolean"
     && isNonNegativeInteger(value.compiledParameterCount)
-    && (value.timingSource === "hint"
-      || value.timingSource === "audio_sync"
+    && (value.timingSource === "audio_sync"
+      || value.timingSource === "manual"
       || value.timingSource === "default")
     && (value.resolvedMode === "idle" || value.resolvedMode === "expressive")
     && (value.speechActive === undefined || typeof value.speechActive === "boolean")

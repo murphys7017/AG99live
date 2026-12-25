@@ -53,15 +53,6 @@ def _project_reference_examples_for_prompt(
         projected_output: dict[str, Any] = {
             "intent_tags": intent_tags,
         }
-        duration_hint_ms = output.get("duration_hint_ms")
-        if (
-            isinstance(duration_hint_ms, int)
-            and not isinstance(duration_hint_ms, bool)
-            and 320 <= duration_hint_ms <= 15000
-        ):
-            projected_output["duration_hint_ms"] = duration_hint_ms
-        elif duration_hint_ms is not None:
-            raise ValueError("motion_reference_example_duration_invalid")
         expression_resource_id = output.get("expression_resource_id")
         motion_resource_id = output.get("motion_resource_id")
         if expression_resource_id is not None and (
@@ -121,10 +112,10 @@ def _project_reference_examples_for_prompt(
         )
         projected_steps: list[dict[str, Any]] = []
         if has_axis_values and axis_values:
-            projected_steps = [{"axis_values": axis_values, "duration_weight": 1}]
+            projected_steps = [{"axis_values": axis_values, "ms": 1000}]
         elif has_motion_steps:
             motion_steps = output.get("motion_steps")
-            if isinstance(motion_steps, list) and 1 <= len(motion_steps) <= MAX_MOTION_DURATION_MS:
+            if isinstance(motion_steps, list) and 1 <= len(motion_steps) <= 8:
                 for step in motion_steps:
                     if not isinstance(step, dict):
                         raise ValueError("motion_reference_example_step_invalid")
@@ -137,17 +128,17 @@ def _project_reference_examples_for_prompt(
                     if not step_values:
                         projected_steps = []
                         break
-                    duration_weight = step.get("duration_weight")
+                    ms = step.get("ms")
                     if (
-                        not isinstance(duration_weight, int)
-                        or isinstance(duration_weight, bool)
-                        or not 1 <= duration_weight <= 3
+                        not isinstance(ms, int)
+                        or isinstance(ms, bool)
+                        or not 1 <= ms <= MAX_MOTION_DURATION_MS
                     ):
                         raise ValueError("motion_reference_example_step_invalid")
                     projected_steps.append(
                         {
                             "axis_values": step_values,
-                            "duration_weight": duration_weight,
+                            "ms": ms,
                         }
                     )
             elif motion_steps is not None:

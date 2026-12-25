@@ -20,8 +20,8 @@ def test_summarize_motion_for_curve_includes_sequence_axes(
         {
             "intent_tags": ["测试", "左右扭头"],
             "motion_steps": [
-                {"axis_values": {"head_yaw": 15, "gaze_x": 25}, "duration_weight": 1},
-                {"axis_values": {"head_yaw": 85, "gaze_x": 75}, "duration_weight": 1},
+                {"axis_values": {"head_yaw": 15, "gaze_x": 25}, "ms": 400},
+                {"axis_values": {"head_yaw": 85, "gaze_x": 75}, "ms": 400},
             ],
         }
     )

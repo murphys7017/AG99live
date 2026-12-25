@@ -31,7 +31,7 @@ SYSTEM_PROMPT = (
     "Choose only the supplied axes and compose them for this turn; do not invent unavailable axes "
     "or extra linkage fields. "
     + EXPRESSION_INTENSITY_GUIDANCE
-    + " Do not output duration_weight, axis_values, axis_levels, motion_steps, duration_hint_ms, "
+    + " Do not output axis_levels, motion_steps, duration_ms, "
     "motion_guidance, neurobrain_state, intent_tags, resource IDs, schema metadata, or any other field."
 )
 

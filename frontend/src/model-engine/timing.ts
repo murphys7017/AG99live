@@ -14,20 +14,9 @@ import type { MotionTimingResolution } from "../types/compiledSemanticMotion.js"
 interface ResolveMotionTimingOptions {
   mode: "idle" | "expressive";
   source?: string;
-  durationHintMs?: number | null;
   targetDurationMs?: number | null;
   speechActive?: boolean;
   performanceCurveHint?: PerformanceCurveHint | null;
-}
-
-function coerceDurationHint(value: number | null | undefined): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    return null;
-  }
-  return Math.max(
-    MIN_MOTION_DURATION_MS,
-    Math.min(MAX_MOTION_DURATION_MS, Math.round(value)),
-  );
 }
 
 export function buildParameterPlanTiming(
@@ -35,23 +24,17 @@ export function buildParameterPlanTiming(
   mode: "expressive" | "idle",
 ): DirectParameterPlanTiming {
   const clampedDurationMs = Math.max(400, Math.min(6000, Math.round(durationMsRaw)));
-  return resolveMotionTiming({ mode, durationHintMs: clampedDurationMs }).timing;
+  return resolveMotionTiming({ mode, targetDurationMs: clampedDurationMs }).timing;
 }
 
 export function resolveMotionTiming(
   options: ResolveMotionTimingOptions,
 ): MotionTimingResolution {
   const syncedDuration = coerceTimelineDuration(options.targetDurationMs);
-  const hintedDuration = coerceDurationHint(options.durationHintMs);
   let resolvedDurationMs = DEFAULT_MOTION_INTENT_DURATION_MS;
   let timingSource: MotionTimingResolution["timingSource"] = "default";
 
-  // An explicit semantic duration describes the action itself. Audio starts
-  // the action and drives speech, but must not truncate a declared gesture.
-  if (hintedDuration !== null) {
-    resolvedDurationMs = hintedDuration;
-    timingSource = "hint";
-  } else if (syncedDuration !== null) {
+  if (syncedDuration !== null) {
     resolvedDurationMs = syncedDuration;
     timingSource = "audio_sync";
   }

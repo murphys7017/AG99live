@@ -42,7 +42,7 @@ export interface PerformanceCompositionSignature {
 export interface MotionTimingResolution {
   timing: DirectParameterPlanTiming;
   resolvedDurationMs: number;
-  timingSource: "hint" | "audio_sync" | "default";
+  timingSource: "manual" | "audio_sync" | "default";
   performanceCurveFamily?: string;
   performanceCurvePreset?: string;
 }
@@ -50,7 +50,7 @@ export interface MotionTimingResolution {
 export interface CompileDiagnostics {
   usedActionLibrary: boolean;
   compiledParameterCount: number;
-  timingSource: "hint" | "audio_sync" | "default";
+  timingSource: "manual" | "audio_sync" | "default";
   resolvedMode: "idle" | "expressive";
   speechActive?: boolean;
   source?: string;
@@ -143,7 +143,7 @@ export interface MotionTransformTrace {
   performanceSchedule?: PerformanceScheduleTrace;
   sequenceSteps?: Array<{
     index: number;
-    durationWeight: number;
+    durationMs: number;
     resolvedAxes: Record<string, number>;
     constrainedAxes: Record<string, number>;
     axisSampling?: MotionAxisSamplingTrace;
@@ -166,7 +166,7 @@ export interface PerformanceScheduleTrace {
   }>;
   semanticSteps: Array<{
     index: number;
-    durationWeight: number;
+    durationMs: number;
     startMs: number;
     endMs: number;
     startRatio: number;
@@ -280,8 +280,7 @@ export interface CompiledSemanticAxis {
 }
 
 export interface CompiledSemanticMotionStep {
-  window?: { startMs: number; durationMs: number };
-  durationWeight: number;
+  window: { startMs: number; durationMs: number };
   axes: CompiledSemanticAxis[];
   diagnostics: CompileDiagnostics;
 }

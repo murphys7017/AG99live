@@ -172,14 +172,13 @@ class PreActionRuntime:
                 "motion_steps": [
                     {
                         "axis_values": {axis_id: target},
-                        "duration_weight": 1,
+                        "ms": 650,
                     }
                 ],
                 "schema_version": "engine.motion_intent.v4",
                 "profile_id": profile["profile_id"],
                 "model_id": profile["model_id"],
                 "profile_revision": profile["revision"],
-                "duration_hint_ms": 650,
             }
         )
 
@@ -338,7 +337,6 @@ class PreActionRuntime:
                     if set(value) - {
                         "intent_tags",
                         "motion_steps",
-                        "duration_hint_ms",
                     }:
                         raise ValueError("pre_action_output_fields_invalid")
                     steps, tags = value["motion_steps"], value["intent_tags"]
@@ -383,7 +381,6 @@ class PreActionRuntime:
                             "profile_id": profile["profile_id"],
                             "model_id": profile["model_id"],
                             "profile_revision": profile["revision"],
-                            "duration_hint_ms": 1000,
                         }
                     )
                     intent, reason = validate_normalized_motion_intent_payload(

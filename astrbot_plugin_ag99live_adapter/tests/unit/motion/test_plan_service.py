@@ -133,7 +133,6 @@ def _manual_pose_intent() -> dict:
         "mode": "expressive",
         "emotion_label": "curious",
         "intent_tags": ["preview"],
-        "duration_hint_ms": 900,
         "axis_values": {"head_yaw": 40},
     }
 
@@ -206,7 +205,7 @@ def test_motion_plan_service_compiles_manual_pose_with_intensity_and_relations()
     assert result.ok
     assert result.plan is not None
     assert result.semantic_motion is not None
-    assert result.plan["timing"]["duration_ms"] == 900
+    assert result.plan["timing"]["duration_ms"] == 1000
     assert [item["axis_id"] for item in result.plan["parameters"]] == [
         "body_roll",
         "head_yaw",

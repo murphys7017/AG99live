@@ -68,7 +68,7 @@
 
 应用端校验两个互斥形状：一个非空单姿态，或 `{"skip":true}`。非法输出明确丢弃；不补轴、不替换默认动作。接收形状不代表新增通用动作格式，合法姿态仍进入现有 ModelEngine 校验与编译。
 
-实际系统文本以 `astrbot_plugin_ag99live_adapter/prompts/pre_action.py` 为准；补充固定的六项行为维度释义。输出严格限制 1–2 个轴与 1–2 个短标签，具体数值必须在真实 Profile 的 `value_range` 中合法。无 Provider 结果时的本地回退使用当前轴 `strong_range` 的 35% 作为目标行程。动作使用 1000 ms 的有界时长提示。
+实际系统文本以 `astrbot_plugin_ag99live_adapter/prompts/pre_action.py` 为准；补充固定的六项行为维度释义。输出严格限制 1–2 个轴与 1–2 个短标签，具体数值必须在真实 Profile 的 `value_range` 中合法。无 Provider 结果时的本地回退使用当前轴 `strong_range` 的 35% 作为目标行程。动作使用 step 自带的 `ms` 时长。
 
 ## 静态与动态字段
 
@@ -86,7 +86,7 @@
 }
 ```
 
-可能输出：`{"intent_tags":["疑惑","关注"],"motion_steps":[{"axis_values":{"head_roll":65},"duration_weight":1}]}`。若实际模型没有该轴，就不能输出它。
+可能输出：`{"intent_tags":["疑惑","关注"],"motion_steps":[{"axis_values":{"head_roll":65},"ms":650}]}`。若实际模型没有该轴，就不能输出它。
 
 ## 预动作如何真正应用
 

@@ -5,7 +5,10 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable
 
-from ...motion.motion_intent import MAX_MOTION_DURATION_MS, normalize_motion_steps
+from ...motion.motion_intent import (
+    MAX_MOTION_STEPS,
+    normalize_motion_steps,
+)
 from ...motion.payload_validation import find_out_of_range_axis_values
 from ...prompts.semantic_axis_prompt import profile_prompt_axes
 from ...protocol.schema_versions import (
@@ -295,7 +298,7 @@ class MotionTuningStore:
             or isinstance(duration_ms, bool)
             or not 320 <= float(duration_ms) <= 15000
         ):
-            return "duration_hint_ms_out_of_range"
+            return "duration_ms_out_of_range"
         return ""
 
     def _project_sample_reference_output(
@@ -319,8 +322,6 @@ class MotionTuningStore:
         output: dict[str, Any] = {"intent_tags": intent_tags}
         timing = compiled_motion.get("timing")
         duration_ms = timing.get("resolvedDurationMs") if isinstance(timing, dict) else None
-        if isinstance(duration_ms, (int, float)) and not isinstance(duration_ms, bool):
-            output["duration_hint_ms"] = int(round(float(duration_ms)))
         expression_resource_id = str(
             compiled_motion.get("expressionResourceId") or ""
         ).strip()
@@ -340,10 +341,12 @@ class MotionTuningStore:
             )
             if not filtered_axes:
                 return None, "pose_axis_values_missing"
+            if not isinstance(duration_ms, (int, float)) or isinstance(duration_ms, bool):
+                return None, "duration_ms_invalid"
             output["motion_steps"] = [
                 {
                     "axis_values": filtered_axes,
-                    "duration_weight": 1,
+                    "ms": int(round(float(duration_ms))),
                 }
             ]
             return output, ""
@@ -359,7 +362,8 @@ class MotionTuningStore:
                 return None, "timed_expression_axis_unavailable"
             if find_out_of_range_axis_values(motion_steps=steps, axis_by_id=axis_by_id):
                 return None, "timed_expression_axis_out_of_range"
-            return [{"ms": step["ms"], **step["axis_values"]} for step in steps], ""
+            output["motion_steps"] = steps
+            return output, ""
         motion_steps, sequence_error = self._project_sequence_motion_steps(
             compiled_motion,
             allowed_axis_ids=allowed_axis_ids,
@@ -376,7 +380,7 @@ class MotionTuningStore:
         allowed_axis_ids: set[str],
     ) -> tuple[list[dict[str, Any]], str]:
         raw_steps = compiled_motion.get("steps")
-        if not isinstance(raw_steps, list) or not 1 <= len(raw_steps) <= MAX_MOTION_DURATION_MS:
+        if not isinstance(raw_steps, list) or not 1 <= len(raw_steps) <= MAX_MOTION_STEPS:
             return [], "sequence_steps_invalid"
         projected_steps: list[dict[str, Any]] = []
         for step in raw_steps:
@@ -397,18 +401,23 @@ class MotionTuningStore:
                 axis_values[axis_id] = float(raw_value)
             if not axis_values:
                 return [], "sequence_step_axis_values_empty"
-            duration_weight = step.get("durationWeight")
+            window = step.get("window")
+            duration_ms = (
+                window.get("durationMs")
+                if isinstance(window, dict)
+                else None
+            )
             if (
-                isinstance(duration_weight, bool)
-                or not isinstance(duration_weight, (int, float))
-                or int(duration_weight) != duration_weight
-                or not 1 <= int(duration_weight) <= 3
+                isinstance(duration_ms, bool)
+                or not isinstance(duration_ms, (int, float))
+                or int(duration_ms) != duration_ms
+                or int(duration_ms) < 1
             ):
-                return [], "sequence_step_duration_weight_invalid"
+                return [], "sequence_step_duration_ms_invalid"
             projected_steps.append(
                 {
                     "axis_values": axis_values,
-                    "duration_weight": int(duration_weight),
+                    "ms": int(duration_ms),
                 }
             )
         return projected_steps, ""
@@ -665,19 +674,25 @@ class MotionTuningStore:
             self._validate_compiled_motion_axes(motion_payload.get("axes"))
         else:
             steps = motion_payload.get("steps")
-            if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_MOTION_DURATION_MS:
+            if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_MOTION_STEPS:
                 raise ValueError("motion_tuning_sample_compiled_semantic_motion_steps_invalid")
             for step in steps:
                 if not isinstance(step, dict):
                     raise ValueError("motion_tuning_sample_compiled_semantic_motion_step_invalid")
-                duration_weight = step.get("durationWeight")
+                window = step.get("window")
+                duration_ms = (
+                    window.get("durationMs")
+                    if isinstance(window, dict)
+                    else None
+                )
                 if (
-                    isinstance(duration_weight, bool)
-                    or not isinstance(duration_weight, int)
-                    or not 1 <= duration_weight <= 3
+                    not isinstance(window, dict)
+                    or isinstance(duration_ms, bool)
+                    or not isinstance(duration_ms, int)
+                    or duration_ms < 1
                 ):
                     raise ValueError(
-                        "motion_tuning_sample_compiled_semantic_motion_step_weight_invalid"
+                        "motion_tuning_sample_compiled_semantic_motion_step_duration_invalid"
                     )
                 self._validate_compiled_motion_axes(step.get("axes"))
                 self._validate_compiled_motion_diagnostics(step.get("diagnostics"))
@@ -756,7 +771,7 @@ class MotionTuningStore:
         resolved_duration = _coerce_finite_number(timing_payload.get("resolvedDurationMs"))
         if resolved_duration is None or resolved_duration <= 0:
             raise ValueError("motion_tuning_sample_compiled_semantic_motion_duration_invalid")
-        if timing_payload.get("timingSource") not in {"hint", "audio_sync", "default"}:
+        if timing_payload.get("timingSource") not in {"manual", "audio_sync", "default"}:
             raise ValueError("motion_tuning_sample_compiled_semantic_motion_timing_source_invalid")
         timing = timing_payload.get("timing")
         if not isinstance(timing, dict):
@@ -784,7 +799,7 @@ class MotionTuningStore:
             or compiled_count < 0
             or int(compiled_count) != compiled_count
             or diagnostics_payload.get("timingSource")
-            not in {"hint", "audio_sync", "default"}
+            not in {"manual", "audio_sync", "default"}
             or diagnostics_payload.get("resolvedMode") not in {"idle", "expressive"}
             or not isinstance(diagnostics_payload.get("intensityApplied"), bool)
             or intensity_scale is None

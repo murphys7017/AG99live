@@ -12,7 +12,6 @@ import {
   MAX_MOTION_DURATION_MS,
   MAX_MOTION_SEQUENCE_STEPS,
   MAX_TIMED_EXPRESSION_STEPS,
-  MIN_MOTION_DURATION_MS,
   MIN_MOTION_SEQUENCE_STEPS,
 } from "./constants.js";
 import type {
@@ -52,45 +51,21 @@ export function normalizeMotionStepsV4(value: unknown): MotionAxisValueStep[] | 
     return null;
   }
   const steps: MotionAxisValueStep[] = [];
-  const timed = isObject(value[0]) && "ms" in value[0];
-  if (timed && value.length > MAX_TIMED_EXPRESSION_STEPS) return null;
+  if (!(isObject(value[0]) && "ms" in value[0])) return null;
+  if (value.length > MAX_TIMED_EXPRESSION_STEPS) return null;
   let elapsedMs = 0;
   for (const rawStep of value) {
     if (!isObject(rawStep)) {
       return null;
     }
-    if (timed) {
-      const ms = rawStep.ms;
-      if (Object.keys(rawStep).length !== 2 || !isObject(rawStep.axis_values)
-        || !isFiniteNumber(ms) || !Number.isInteger(ms) || ms < 1
-        || elapsedMs + ms > MAX_MOTION_DURATION_MS) return null;
-      const axes = Object.keys(rawStep.axis_values).length ? normalizeAxisValuesV4(rawStep.axis_values) : {};
-      if (!axes) return null;
-      steps.push({ ms, axis_values: axes });
-      elapsedMs += ms;
-      continue;
-    }
-    const unknownFields = Object.keys(rawStep).filter(
-      (field) => field !== "axis_values" && field !== "duration_weight",
-    );
-    if (unknownFields.length > 0) {
-      return null;
-    }
-    const axisValues = normalizeAxisValuesV4(rawStep.axis_values);
-    const durationWeight = rawStep.duration_weight;
-    if (
-      !axisValues
-      || !isFiniteNumber(durationWeight)
-      || !Number.isInteger(durationWeight)
-      || durationWeight < 1
-      || durationWeight > 3
-    ) {
-      return null;
-    }
-    steps.push({
-      axis_values: axisValues,
-      duration_weight: durationWeight as 1 | 2 | 3,
-    });
+    const ms = rawStep.ms;
+    if (Object.keys(rawStep).length !== 2 || !isObject(rawStep.axis_values)
+      || !isFiniteNumber(ms) || !Number.isInteger(ms) || ms < 1
+      || elapsedMs + ms > MAX_MOTION_DURATION_MS) return null;
+    const axes = Object.keys(rawStep.axis_values).length ? normalizeAxisValuesV4(rawStep.axis_values) : {};
+    if (!axes) return null;
+    steps.push({ ms, axis_values: axes });
+    elapsedMs += ms;
   }
   return steps;
 }
@@ -196,21 +171,6 @@ function parseSemanticMotionIntent(value: unknown): ParseResult<SemanticMotionIn
     return { ok: false, reason: "motion_intent.intent_tags_empty" };
   }
 
-  const durationHintRaw = value.duration_hint_ms;
-  let durationHintMs: number | null = null;
-  if (durationHintRaw !== undefined && durationHintRaw !== null) {
-    if (!isFiniteNumber(durationHintRaw)) {
-      return { ok: false, reason: "motion_intent.duration_hint_ms_not_number" };
-    }
-    if (durationHintRaw < 0) {
-      return { ok: false, reason: "motion_intent.duration_hint_ms_negative" };
-    }
-    durationHintMs = Math.round(durationHintRaw);
-    if (durationHintMs < MIN_MOTION_DURATION_MS || durationHintMs > MAX_MOTION_DURATION_MS) {
-      return { ok: false, reason: "motion_intent.duration_hint_ms_out_of_range" };
-    }
-  }
-
   const rawPerformanceCurveHint = value.performance_curve_hint;
   let performanceCurveHint: PerformanceCurveHint | undefined;
   if (rawPerformanceCurveHint !== undefined) {
@@ -227,7 +187,6 @@ function parseSemanticMotionIntent(value: unknown): ParseResult<SemanticMotionIn
     mode,
     intent_tags: intentTags,
     emotion_label: emotionLabel,
-    duration_hint_ms: durationHintMs,
     performance_curve_hint: performanceCurveHint,
     summary: normalizeMotionVisibilitySummary(value.summary),
   };
@@ -242,7 +201,7 @@ function parseSemanticMotionIntent(value: unknown): ParseResult<SemanticMotionIn
     return { ok: false, reason: "motion_intent_v4.multiple_resource_layers_forbidden" };
   }
   if (motionResourceId) {
-    if (value.duration_hint_ms !== undefined || value.performance_curve_hint !== undefined) {
+    if (value.performance_curve_hint !== undefined) {
       return { ok: false, reason: "motion_intent_v4.motion_resource_timing_fields_forbidden" };
     }
     return {

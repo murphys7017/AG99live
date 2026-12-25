@@ -222,19 +222,6 @@ def teacher_candidates(db, output, provider_ids=None):
         raw_points = None
         raw_shape = None
         raw_status = None
-        raw_duration_source = "raw_target"
-        if isinstance(raw_target, dict):
-            raw_duration = raw_target.get("duration_hint_ms")
-            accepted_duration = accepted.get("duration_hint_ms")
-            if (
-                type(raw_duration) is not int
-                or not 1 <= raw_duration <= MAX_DURATION_MS
-            ) and (
-                type(accepted_duration) is int
-                and 1 <= accepted_duration <= MAX_DURATION_MS
-            ):
-                raw_target = {**raw_target, "duration_hint_ms": accepted_duration}
-                raw_duration_source = "accepted_payload.duration_hint_ms"
         axes = request.get("training_axes")
         if raw_error is None:
             try:
@@ -330,8 +317,6 @@ def teacher_candidates(db, output, provider_ids=None):
         )
         if raw_error is not None:
             output.recoveries[f"raw_conversion:{raw_error}"] += 1
-        if raw_duration_source != "raw_target":
-            output.recoveries["accepted_duration_hint_used"] += 1
         sample_provenance = {
             **provenance,
             "identity": event.get("identity"),
@@ -346,7 +331,6 @@ def teacher_candidates(db, output, provider_ids=None):
             "accepted_conversion_status": accepted_status,
             "raw_conversion_error": raw_error,
             "raw_accepted_match": matches_accepted,
-            "duration_source": raw_duration_source,
             "training_axes_source": axes_source,
         }
         try:

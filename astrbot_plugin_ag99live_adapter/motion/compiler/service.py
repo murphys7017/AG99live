@@ -218,7 +218,7 @@ class MotionPlanService:
             "motion_steps": [
                 {
                     "axis_values": axis_values,
-                    "duration_weight": 1,
+                    "ms": 1000,
                 }
             ],
         }
@@ -305,7 +305,6 @@ class MotionPlanService:
             timing, timing_source = resolve_motion_timing(
                 mode=str(intent.get("mode") or "expressive"),
                 source=source,
-                duration_hint_ms=intent.get("duration_hint_ms"),
                 target_duration_ms=target_duration_ms,
                 speech_active=speech_active,
                 performance_curve_hint=intent.get("performance_curve_hint"),
@@ -351,7 +350,7 @@ class MotionPlanService:
                 "mode": intent["mode"],
                 "emotion_label": intent["emotion_label"],
                 "intent_tags": list(intent["intent_tags"]),
-                "duration_hint_ms": timing["duration_ms"],
+                "duration_ms": timing["duration_ms"],
                 "axis_values": dict(axis_values),
             }
             compiled = compile_manual_pose_intent(
@@ -462,6 +461,9 @@ class MotionPlanService:
             motion_steps=raw_steps,
             base_timing=timing,
             profile=profile,
+            synchronized_duration_ms=(
+                timing["duration_ms"] if timing_source == "audio_sync" else None
+            ),
         )
         if sequence_result is None:
             return _failure(
@@ -794,7 +796,6 @@ def _governor_motion_payload(
     semantic_steps: list[Mapping[str, Any] | None],
 ) -> dict[str, Any]:
     raw_steps = intent["motion_steps"]
-    timed = "ms" in raw_steps[0]
     elapsed_ms = 0
     steps: list[dict[str, Any]] = []
     for index, semantic_step in enumerate(semantic_steps):
@@ -816,15 +817,12 @@ def _governor_motion_payload(
                     ]
                 axes.append(governed_axis)
         step = {"axes": axes}
-        if timed:
-            duration = raw_step["ms"]
-            step["window"] = {
-                "start_ms": elapsed_ms,
-                "duration_ms": duration,
-            }
-            elapsed_ms += duration
-        else:
-            step["duration_weight"] = raw_step["duration_weight"]
+        duration = raw_step["ms"]
+        step["window"] = {
+            "start_ms": elapsed_ms,
+            "duration_ms": duration,
+        }
+        elapsed_ms += duration
         steps.append(step)
     return {
         "schema_version": COMPILED_SEMANTIC_MOTION_SCHEMA_VERSION,
@@ -908,7 +906,7 @@ def _speech_semantic_steps(
                 "index": index,
                 "start_ms": window["start_ms"],
                 "end_ms": window["end_ms"],
-                "duration_weight": window["duration_weight"],
+                "duration_ms": window["end_ms"] - window["start_ms"],
                 "axes": _semantic_axes_for_speech(
                     [semantic_step],
                     profile,
@@ -935,14 +933,12 @@ def _build_semantic_motion(
             continue
         window = step_windows[index]
         step: dict[str, Any] = {
-            "durationWeight": window["duration_weight"],
-            "axes": semantic_step.get("axes", []),
-        }
-        if "ms" in intent["motion_steps"][index]:
-            step["window"] = {
+            "window": {
                 "startMs": window["start_ms"],
                 "durationMs": window["end_ms"] - window["start_ms"],
-            }
+            },
+            "axes": semantic_step.get("axes", []),
+        }
         steps.append(step)
     first = next(step for step in step_results if isinstance(step, Mapping))
     first_diagnostics = first.get("diagnostics", {})

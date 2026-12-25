@@ -159,7 +159,7 @@ def compile_semantic_step_slots(
     steps: Sequence[Mapping[str, Any]] | None,
     duration_ms: int,
 ) -> list[dict[str, int | float]]:
-    """Normalize compiled windows or compile weighted steps into time slots."""
+    """Normalize the timed semantic step windows into speech slots."""
 
     if not steps:
         return []
@@ -170,57 +170,13 @@ def compile_semantic_step_slots(
     ):
         raise ValueError("performance_schedule_duration_invalid")
 
-    if all(
-        _get(step, "start_ms", "startMs") is not None
-        and _get(step, "end_ms", "endMs") is not None
-        for step in steps
-    ):
-        slots = []
-        for index, step in enumerate(steps):
-            start = _get(step, "start_ms", "startMs")
-            end = _get(step, "end_ms", "endMs")
-            weight = _duration_weight(step)
-            if not _is_int(start) or not _is_int(end):
-                raise ValueError("performance_schedule_sequence_window_invalid")
-            slots.append(_step_slot(index, weight, start, end, duration_ms))
-        _validate_step_slots(slots, duration_ms)
-        return slots
-
-    has_window = _get(steps[0], "window") is not None
-    if any((_get(step, "window") is not None) != has_window for step in steps):
-        raise ValueError("performance_schedule_sequence_shape_invalid")
-
-    if has_window:
-        slots: list[dict[str, int | float]] = []
-        for index, step in enumerate(steps):
-            window = _get(step, "window")
-            if not isinstance(window, Mapping):
-                raise ValueError("performance_schedule_sequence_window_invalid")
-            start = _get(window, "start_ms", "startMs")
-            length = _get(window, "duration_ms", "durationMs")
-            if not _is_int(start) or not _is_int(length):
-                raise ValueError("performance_schedule_sequence_window_invalid")
-            end = start + length
-            slots.append(
-                _step_slot(index, _duration_weight(step), start, end, duration_ms)
-            )
-        _validate_step_slots(slots, duration_ms)
-        return slots
-
-    weights = [_duration_weight(step) for step in steps]
-    if any(not _is_int(weight) or not 1 <= weight <= 3 for weight in weights):
-        raise ValueError("performance_schedule_sequence_shape_invalid")
-    start_times = _resolve_step_start_times(weights, duration_ms)
-    slots = [
-        _step_slot(
-            index,
-            weight,
-            start,
-            start_times[index + 1] if index + 1 < len(start_times) else duration_ms,
-            duration_ms,
-        )
-        for index, (weight, start) in enumerate(zip(weights, start_times))
-    ]
+    slots: list[dict[str, int | float]] = []
+    for index, step in enumerate(steps):
+        start = _get(step, "start_ms", "startMs")
+        end = _get(step, "end_ms", "endMs")
+        if not _is_int(start) or not _is_int(end):
+            raise ValueError("performance_schedule_sequence_window_invalid")
+        slots.append(_step_slot(index, end - start, start, end, duration_ms))
     _validate_step_slots(slots, duration_ms)
     return slots
 
@@ -988,29 +944,15 @@ def _is_effective_speech_character(character: str) -> bool:
     return not character.isspace() and _resolve_phrase_boundary(character) == "none" and character not in ".-"
 
 
-def _resolve_step_start_times(weights: Sequence[int], duration_ms: int) -> list[int]:
-    total = sum(weights)
-    starts = [0]
-    elapsed = weights[0]
-    for index in range(1, len(weights)):
-        desired = _js_round((elapsed / total) * duration_ms)
-        earliest = starts[index - 1] + 1
-        latest = duration_ms - (len(weights) - index)
-        starts.append(min(max(desired, earliest), max(earliest, latest)))
-        elapsed += weights[index]
-    return starts
-
-
 def _step_slot(
     index: int,
-    weight: int,
+    duration_ms: int,
     start: int,
     end: int,
-    duration_ms: int,
 ) -> dict[str, int | float]:
     return {
         "index": index,
-        "duration_weight": weight,
+        "duration_ms": end - start,
         "start_ms": start,
         "end_ms": end,
         "start_ratio": start / duration_ms,
@@ -1411,10 +1353,6 @@ def _is_usable_channel(value: Any) -> bool:
         and _is_int(delay)
         and 0 <= delay <= 600
     )
-
-
-def _duration_weight(step: Mapping[str, Any]) -> Any:
-    return _get(step, "duration_weight", "durationWeight")
 
 
 def _step_start(step: Mapping[str, Any]) -> int:

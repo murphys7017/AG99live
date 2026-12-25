@@ -574,11 +574,13 @@ def _compose_material_motion(
             "mode": "idle",
             "intent_tags": ["material_composition", recipe_id],
             "emotion_label": str(recipe["emotion"]),
-            "duration_hint_ms": duration_ms,
             "motion_steps": [
-                {"axis_values": neutral_values, "duration_weight": 1},
-                {"axis_values": axis_values, "duration_weight": 2},
-                {"axis_values": neutral_values, "duration_weight": 1},
+                {"axis_values": neutral_values, "ms": duration_ms // 4},
+                {"axis_values": axis_values, "ms": duration_ms // 2},
+                {
+                    "axis_values": neutral_values,
+                    "ms": duration_ms - duration_ms // 4 - duration_ms // 2,
+                },
             ],
         },
         "fragment_ids": [fragment_id],

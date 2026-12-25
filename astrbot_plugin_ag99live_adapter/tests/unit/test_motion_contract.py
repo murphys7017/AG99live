@@ -105,7 +105,7 @@ def test_expression_resource_rejects_conflicting_prompt_source_axis() -> None:
         "model_id": profile["model_id"],
         "mode": "expressive",
         "intent_tags": ["强调"],
-        "motion_steps": [{"axis_values": {"head_yaw": 76.0}, "duration_weight": 1}],
+        "motion_steps": [{"axis_values": {"head_yaw": 76.0}, "ms": 400}],
         "expression_resource_id": "expr_body",
     }
 
@@ -129,9 +129,8 @@ def test_missing_intent_tags_are_defaulted_without_rejecting_motion() -> None:
     normalized, reason = normalize_motion_arguments_payload(
         {
             "motion_steps": [
-                {"axis_values": {"head_yaw": 76.0}, "duration_weight": 1}
+                {"axis_values": {"head_yaw": 76.0}, "ms": 400}
             ],
-            "duration_hint_ms": 900,
         },
         runtime_state,
         base_reason="independent_provider",
@@ -144,7 +143,7 @@ def test_missing_intent_tags_are_defaulted_without_rejecting_motion() -> None:
     assert normalized is not None
     assert normalized["intent_tags"] == ["动作"]
     assert normalized["motion_steps"] == [
-        {"axis_values": {"head_yaw": 76.0}, "duration_weight": 1}
+        {"axis_values": {"head_yaw": 76.0}, "ms": 400}
     ]
     assert "intent_tags_defaulted" in reason
 
@@ -162,7 +161,7 @@ def test_reference_projection_uses_user_text_and_clamps_axis_values() -> None:
                             "body_yaw": 0.0,
                             "unknown_axis": 2.0,
                         },
-                        "duration_weight": 1,
+                        "ms": 400,
                     }],
                 },
             }
@@ -178,7 +177,7 @@ def test_reference_projection_uses_user_text_and_clamps_axis_values() -> None:
                 "intent_tags": ["侧看"],
                 "motion_steps": [{
                     "axis_values": {"head_yaw": 86.0, "body_yaw": 0.0},
-                    "duration_weight": 1,
+                    "ms": 400,
                 }],
             },
         }
@@ -192,7 +191,7 @@ def test_reference_projection_defaults_missing_intent_tags() -> None:
                 "input": "保持自然",
                 "output": {
                     "motion_steps": [
-                        {"axis_values": {"head_yaw": 50.0}, "duration_weight": 1}
+                        {"axis_values": {"head_yaw": 50.0}, "ms": 400}
                     ],
                 },
             }
@@ -213,7 +212,7 @@ def test_reference_projection_removes_expression_conflicting_axes() -> None:
                     "intent_tags": ["生气"],
                     "motion_steps": [{
                         "axis_values": {"head_yaw": 76.0, "body_yaw": 75.0},
-                        "duration_weight": 1,
+                        "ms": 400,
                     }],
                     "expression_resource_id": "expr_body",
                 },
@@ -237,7 +236,7 @@ def test_reference_projection_removes_expression_conflicting_axes() -> None:
                 "expression_resource_id": "expr_body",
                 "motion_steps": [{
                     "axis_values": {"head_yaw": 76.0},
-                    "duration_weight": 1,
+                    "ms": 400,
                 }],
             },
         }
@@ -298,7 +297,7 @@ def test_axis_values_accept_continuous_numbers() -> None:
         {
             "motion_steps": [{
                 "axis_values": {"head_yaw": 18.4, "body_yaw": 6.25, "gaze_x": 0.31},
-                "duration_weight": 1,
+                "ms": 400,
             }]
         },
         runtime_state,
@@ -312,7 +311,7 @@ def test_axis_values_accept_continuous_numbers() -> None:
     assert normalized is not None, reason
     assert normalized["motion_steps"] == [{
         "axis_values": {"head_yaw": 18.4, "body_yaw": 6.25, "gaze_x": 0.31},
-        "duration_weight": 1,
+        "ms": 400,
     }]
     assert "axis_levels" not in normalized
 
@@ -323,7 +322,7 @@ def test_axis_values_reject_non_finite_and_non_number_values() -> None:
 
     for bad in (True, "12", float("nan"), float("inf"), None):
         normalized, reason = normalize_motion_arguments_payload(
-            {"motion_steps": [{"axis_values": {"head_yaw": bad}, "duration_weight": 1}]},
+            {"motion_steps": [{"axis_values": {"head_yaw": bad}, "ms": 400}]},
             runtime_state,
             base_reason="independent_provider",
             append_resolution_reason=lambda base, suffix: (
@@ -343,7 +342,7 @@ def test_axis_values_outside_value_range_are_rejected() -> None:
     low, high = head_yaw["value_range"]
 
     normalized, reason = normalize_motion_arguments_payload(
-        {"motion_steps": [{"axis_values": {"head_yaw": float(high) + 1.0}, "duration_weight": 1}]},
+        {"motion_steps": [{"axis_values": {"head_yaw": float(high) + 1.0}, "ms": 400}]},
         runtime_state,
         base_reason="independent_provider",
         append_resolution_reason=lambda base, suffix: (
@@ -355,7 +354,7 @@ def test_axis_values_outside_value_range_are_rejected() -> None:
     assert "out_of_range_axis_values" in reason
 
     normalized_ok, reason_ok = normalize_motion_arguments_payload(
-        {"motion_steps": [{"axis_values": {"head_yaw": (float(low) + float(high)) / 2.0}, "duration_weight": 1}]},
+        {"motion_steps": [{"axis_values": {"head_yaw": (float(low) + float(high)) / 2.0}, "ms": 400}]},
         runtime_state,
         base_reason="independent_provider",
         append_resolution_reason=lambda base, suffix: (
@@ -429,7 +428,7 @@ def test_reference_projection_keeps_axis_values_within_axis_range() -> None:
                 "intent_tags": ["侧看"],
                 "motion_steps": [{
                     "axis_values": {"head_yaw": 30.0},
-                    "duration_weight": 1,
+                    "ms": 400,
                 }],
             },
         }

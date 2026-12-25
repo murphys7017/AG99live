@@ -1079,7 +1079,7 @@ def test_independent_motion_request_uses_text_memory_and_segment_without_images(
         runtime_state=runtime_state,
         turn_coordinator=SimpleNamespace(motion_observations=SimpleNamespace(
             get_prompt_motion_history=lambda: [{
-                "intent_tags": ["最近点头"], "motion_steps": [{"axis_values": {"head_roll": 50}, "duration_weight": 1}],
+                "intent_tags": ["最近点头"], "motion_steps": [{"axis_values": {"head_roll": 50}, "ms": 400}],
                 "schema_version": "runtime-only", "message_id": "private-runtime-id",
                 "expression_resource_id": "", "motion_resource_id": "",
             }],

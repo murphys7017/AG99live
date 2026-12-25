@@ -102,7 +102,6 @@ def normalize_motion_arguments_payload(
         "intent_tags": intent_tags if not tags_defaulted else ["动作"],
     }
     for optional_field in (
-        "duration_hint_ms",
         "expression_resource_id",
         "motion_resource_id",
     ):

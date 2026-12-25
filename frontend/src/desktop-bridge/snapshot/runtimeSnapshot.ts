@@ -534,7 +534,7 @@ function normalizeTimingSource(
   value: unknown,
 ): NonNullable<DesktopMotionPlaybackRecord["diagnostics"]>["timingSource"] {
   const normalized = normalizeText(value);
-  if (normalized === "hint" || normalized === "audio_sync") {
+  if (normalized === "manual" || normalized === "audio_sync") {
     return normalized;
   }
   return "default";

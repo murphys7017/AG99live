@@ -81,7 +81,6 @@ def _register_ag99live_motion_persona_effect(
                         "minItems": 1,
                         "maxItems": 4,
                     },
-                    "duration_hint_ms": {"type": "integer"},
                     "expression_resource_id": {"type": "string"},
                     "motion_resource_id": {"type": "string"},
                 },
@@ -149,19 +148,14 @@ def _build_ag99live_motion_effect_parameters(event: Any) -> dict[str, Any]:
                 "additionalProperties": False,
                 "properties": {
                     "axis_values": axis_values_schema,
-                    "duration_weight": {
+                    "ms": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 3,
+                        "maximum": 15000,
                     },
                 },
-                "required": ["axis_values", "duration_weight"],
+                "required": ["axis_values", "ms"],
             },
-        },
-        "duration_hint_ms": {
-            "type": "integer",
-            "minimum": 320,
-            "maximum": 15000,
         },
     }
     if expression_resource_ids:
@@ -210,14 +204,6 @@ def _build_ag99live_motion_effect_parameters(event: Any) -> dict[str, Any]:
                 "not": {
                     "required": [
                         "motion_steps",
-                        "motion_resource_id",
-                    ],
-                },
-            },
-            {
-                "not": {
-                    "required": [
-                        "duration_hint_ms",
                         "motion_resource_id",
                     ],
                 },

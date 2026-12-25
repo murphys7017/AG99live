@@ -232,7 +232,7 @@ host.draw_and_present();
 | 3 | `intensity` | `controlledValues`、`axisById`、`intent.mode`、`settings.motionIntensityScale` | `controlledValues`、`axisValueSources`、`allAxisValues` | 无 | 纯 | 69 |
 | 4 | `semanticAxisRelationGraph` | `profile`、`axisById`、`controlledValues`、`derivedValues` | `controlledValues`、`derivedValues`、`axisValueSources`、`appliedDerivedAxes`、`relationAdjustments`、`relationEvaluations`、`warnings`、`allAxisValues` | `semantic_profile_missing`、`semantic_axis_relation_resolution_exhausted`、`semantic_axis_relation_axis_missing:{rule}`、`semantic_axis_relation_axis_missing:range:{axis}` | 纯 | 495 |
 | 5 | `modeResolver` | `allAxisValues`、`axisById`、`warnings`、`intent.mode` | `resolvedMode`、`warnings` | 无 | 纯 | 69 |
-| 6 | `timing` | `resolvedMode`、`intent.{duration_hint_ms,performance_curve_hint}`、`options.{targetDurationMs,speechActive}`、`warnings` | `timing`、`warnings` | 无 | 纯(委派 `model-engine/timing.ts`) | 46 |
+| 6 | `timing` | `resolvedMode`、`intent.{performance_curve_hint}`、`options.{targetDurationMs,speechActive}`、`warnings` | `timing`、`warnings` | 无 | 纯(Adapter MotionPlanService) | — |
 
 **参数组(4)**
 
@@ -401,7 +401,7 @@ runtime-core 的 Native 头文件已经由 CMake 从 manifest 生成，`check_pr
   含 speech cues 与无 speech 两条路径),连同**由现役 TS 实现产出的**期望
   `engine.parameter_plan.v3`。
 - **V-2** 断言:同一输入下 C++ 产出与期望**逐字段相同**(含 diagnostics.warnings 顺序)。
-- **V-3** 负例语料:`duration_weight` 越界、重复 `parameter_id`、keyframe 越界、
+- **V-3** 负例语料:旧协议字段、重复 `parameter_id`、keyframe 越界、
   spring 参数越界、expression 与参数冲突 —— 断言**拒绝行为与 reason 字符串**两侧一致。
 
 ### 9.2 运行期轨迹比对

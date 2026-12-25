@@ -9,9 +9,9 @@ PRE_ACTION_SYSTEM_PROMPT = """你负责角色听到用户话语后的即时小�
 只用 available_axes 的轴和对应 value_range 内的具体数值，控制 1–2 个轴。反应含义可以轻，但非中性动作必须清楚可见：沿所选语义方向至少移动 neutral 到该方向 strong_range 端点行程的 35%，不要只做贴近 neutral 的微小偏移。
 不要补轴、动作序列、语音、解释、Markdown或思考过程。
 有反应时必须输出一个紧凑 JSON，且只能使用以下动作形状：
-{"motion_steps":[{"axis_values":{"轴ID":12.5},"duration_weight":1}]}。
-motion_steps 必须恰好包含 1 个步骤；该步骤必须包含 axis_values 和 duration_weight，axis_values 必须包含 1–2 个合法轴，duration_weight 必须是 1–3 的整数。
-intent_tags 是可选元数据，提供时使用 1–6 个短词；不提供也可以。duration_hint_ms 不需要输出，运行时会使用固定的即时反应时长。
+{"motion_steps":[{"axis_values":{"轴ID":12.5},"ms":650}]}。
+motion_steps 必须恰好包含 1 个步骤；该步骤必须包含 axis_values 和正整数 ms，axis_values 必须包含 1–2 个合法轴，ms 使用 320–15000 之间的毫秒数。
+intent_tags 是可选元数据，提供时使用 1–6 个短词；不提供也可以。
 没有合适且合法的反应时，才输出唯一对象 {"skip":true}；skip 不得与其他字段同时出现。"""
 
 

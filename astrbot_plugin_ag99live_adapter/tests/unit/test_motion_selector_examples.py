@@ -97,8 +97,8 @@ def test_ordinary_request_excludes_relevant_user_sequence_reference() -> None:
         "output": {
             "intent_tags": ["解释", "转折"],
             "motion_steps": [
-                {"axis_levels": {"head_roll": 2}, "duration_weight": 1},
-                {"axis_levels": {"head_roll": 0}, "duration_weight": 1},
+                {"axis_levels": {"head_roll": 2}, "ms": 400},
+                {"axis_levels": {"head_roll": 0}, "ms": 400},
             ],
         },
     }

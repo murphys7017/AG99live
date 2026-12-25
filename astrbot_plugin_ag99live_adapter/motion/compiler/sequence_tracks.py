@@ -1,4 +1,4 @@
-"""Compile timed and weighted motion steps into validator-shaped tracks."""
+"""Compile timed motion steps into validator-shaped tracks."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any
 MIN_DURATION_MS = 320
 MAX_DURATION_MS = 15_000
 MAX_KEYFRAME_COUNT = MAX_DURATION_MS + 1
-MIN_SEQUENCE_HOLD_MS = 120
 NEUTRAL_TRAVEL_EPSILON = 0.01
 MIN_NON_NEUTRAL_RELEASE_MS = 360
 MAX_SEQUENCE_RELEASE_MS = 1000
@@ -42,6 +41,7 @@ def compile_sequence_tracks(
     motion_steps: Sequence[Mapping[str, Any]],
     base_timing: Mapping[str, Any],
     profile: Mapping[str, Any],
+    synchronized_duration_ms: int | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """Return composed timing and parameters for normalized motion steps.
 
@@ -74,26 +74,43 @@ def compile_sequence_tracks(
             return None, f"sequence_tracks_step_invalid:{index}:{reason}"
         parameter_steps.append(parameters)
 
-    timed = "ms" in motion_steps[0]
-    durations_or_weights: list[int] = []
-    if timed:
-        authored_duration_ms = 0
-        for index, step in enumerate(motion_steps):
-            if (
-                not isinstance(step, Mapping)
-                or set(step) != {"axis_values", "ms"}
-                or not isinstance(step.get("axis_values"), Mapping)
-                or type(step.get("ms")) is not int
-                or step["ms"] < 1
-            ):
-                return None, f"sequence_tracks_timed_step_invalid:{index}"
-            durations_or_weights.append(step["ms"])
-            authored_duration_ms += step["ms"]
-        if authored_duration_ms > MAX_DURATION_MS:
-            return None, "sequence_tracks_timed_duration_out_of_range"
-        requested_release_ms, reason = _resolve_release_ms(parameter_steps, axes)
-        if requested_release_ms is None:
-            return None, reason
+    durations: list[int] = []
+    authored_duration_ms = 0
+    for index, step in enumerate(motion_steps):
+        if (
+            not isinstance(step, Mapping)
+            or set(step) != {"axis_values", "ms"}
+            or not isinstance(step.get("axis_values"), Mapping)
+            or type(step.get("ms")) is not int
+            or step["ms"] < 1
+        ):
+            return None, f"sequence_tracks_timed_step_invalid:{index}"
+        durations.append(step["ms"])
+        authored_duration_ms += step["ms"]
+    if authored_duration_ms > MAX_DURATION_MS:
+        return None, "sequence_tracks_timed_duration_out_of_range"
+    requested_release_ms, reason = _resolve_release_ms(parameter_steps, axes)
+    if requested_release_ms is None:
+        return None, reason
+
+    if synchronized_duration_ms is not None:
+        if (
+            type(synchronized_duration_ms) is not int
+            or not MIN_DURATION_MS <= synchronized_duration_ms <= MAX_DURATION_MS
+        ):
+            return None, "sequence_tracks_synchronized_duration_invalid"
+        duration_ms = synchronized_duration_ms
+        release_ms = min(
+            max(requested_release_ms, int(base_timing["blend_out_ms"])),
+            duration_ms - len(motion_steps),
+        )
+        action_duration_ms = duration_ms - release_ms
+        blend_in_ms = min(
+            int(base_timing["blend_in_ms"]),
+            max(0, action_duration_ms - 120),
+        )
+        hold_ms = action_duration_ms - blend_in_ms
+    else:
         action_duration_ms = min(
             authored_duration_ms,
             MAX_DURATION_MS - requested_release_ms,
@@ -105,52 +122,18 @@ def compile_sequence_tracks(
             action_duration_ms + requested_release_ms,
         )
         release_ms = duration_ms - action_duration_ms
-        step_durations, reason = _scale_timed_steps(
-            durations_or_weights,
-            action_duration_ms,
-        )
-        if step_durations is None:
-            return None, reason
-        sequence_timing = {
-            "duration_ms": duration_ms,
-            "blend_in_ms": 0,
-            "hold_ms": action_duration_ms,
-            "blend_out_ms": release_ms,
-        }
-    else:
-        weights: list[int] = []
-        for index, step in enumerate(motion_steps):
-            if (
-                not isinstance(step, Mapping)
-                or set(step) != {"axis_values", "duration_weight"}
-                or not isinstance(step.get("axis_values"), Mapping)
-                or not step["axis_values"]
-                or type(step.get("duration_weight")) is not int
-                or not 1 <= step["duration_weight"] <= 3
-            ):
-                return None, f"sequence_tracks_weighted_step_invalid:{index}"
-            weights.append(step["duration_weight"])
-        requested_release_ms, reason = _resolve_release_ms(parameter_steps, axes)
-        if requested_release_ms is None:
-            return None, reason
-        release_ms = min(
-            requested_release_ms,
-            max(
-                0,
-                timing["duration_ms"]
-                - timing["blend_in_ms"]
-                - MIN_SEQUENCE_HOLD_MS,
-            ),
-        )
-        action_duration_ms = timing["duration_ms"] - release_ms
-        if action_duration_ms < len(motion_steps):
-            return None, "sequence_tracks_weighted_windows_too_short"
-        step_durations = _allocate_weighted_steps(weights, action_duration_ms)
-        sequence_timing = {
-            **timing,
-            "hold_ms": timing["duration_ms"] - timing["blend_in_ms"] - release_ms,
-            "blend_out_ms": release_ms,
-        }
+        blend_in_ms = 0
+        hold_ms = action_duration_ms
+
+    step_durations, reason = _scale_timed_steps(durations, action_duration_ms)
+    if step_durations is None:
+        return None, reason
+    sequence_timing = {
+        "duration_ms": duration_ms,
+        "blend_in_ms": blend_in_ms,
+        "hold_ms": hold_ms,
+        "blend_out_ms": release_ms,
+    }
 
     starts: list[int] = []
     cursor = 0
@@ -160,11 +143,7 @@ def compile_sequence_tracks(
     if cursor != action_duration_ms:
         return None, "sequence_tracks_duration_partition_invalid"
 
-    tracks = (
-        _compile_timed_tracks(parameter_steps, starts, step_durations, axes)
-        if timed
-        else _compile_weighted_tracks(parameter_steps, starts, step_durations, axes)
-    )
+    tracks = _compile_timed_tracks(parameter_steps, starts, step_durations, axes)
     if tracks is None:
         return None, "sequence_tracks_parameters_empty"
     for parameter in tracks:
@@ -183,11 +162,7 @@ def compile_sequence_tracks(
             "index": index,
             "start_ms": start_ms,
             "end_ms": start_ms + step_duration_ms,
-            "duration_weight": (
-                motion_steps[index].get("duration_weight", 1)
-                if not timed
-                else 1
-            ),
+            "duration_ms": step_duration_ms,
         }
         for index, (start_ms, step_duration_ms) in enumerate(
             zip(starts, step_durations)
@@ -417,57 +392,6 @@ def _compile_timed_tracks(
     ]
 
 
-def _compile_weighted_tracks(
-    parameter_steps: Sequence[Sequence[Mapping[str, Any]]],
-    starts: Sequence[int],
-    durations: Sequence[int],
-    axes: Mapping[str, Mapping[str, Any]],
-) -> list[dict[str, Any]] | None:
-    tracks: dict[str, dict[str, Any]] = {}
-    for index, parameters in enumerate(parameter_steps):
-        for parameter in parameters:
-            parameter_id = parameter["parameter_id"]
-            track = tracks.get(parameter_id)
-            if track is None:
-                track = {
-                    "template": parameter,
-                    "last": parameter,
-                    "activation": starts[index],
-                    "frames": [
-                        {
-                            "at_ms": starts[index],
-                            "transition_ms": 0,
-                            "target_value": parameter["neutral_target_value"],
-                            "input_value": axes[parameter["axis_id"]]["neutral"],
-                        }
-                    ],
-                }
-                tracks[parameter_id] = track
-                track["frames"].append(
-                    _target_frame(parameter, starts[index], durations[index])
-                )
-                continue
-            previous = track["last"]
-            if _parameter_target_changed(previous, parameter):
-                track["last"] = parameter
-                track["frames"].append(
-                    _target_frame(parameter, starts[index], durations[index])
-                )
-            else:
-                track["frames"][-1]["transition_ms"] += durations[index]
-
-        current_ids = {parameter["parameter_id"] for parameter in parameters}
-        for parameter_id, track in tracks.items():
-            if track["activation"] < starts[index] and parameter_id not in current_ids:
-                track["frames"][-1]["transition_ms"] += durations[index]
-    if not tracks:
-        return None
-    return [
-        _output_parameter(track["template"], track["activation"], track["frames"])
-        for track in tracks.values()
-    ]
-
-
 def _target_frame(
     parameter: Mapping[str, Any],
     at_ms: int,
@@ -481,17 +405,6 @@ def _target_frame(
     if "input_value" in parameter:
         frame["input_value"] = parameter["input_value"]
     return frame
-
-
-def _parameter_target_changed(
-    previous: Mapping[str, Any],
-    current: Mapping[str, Any],
-) -> bool:
-    return (
-        abs(previous["target_value"] - current["target_value"]) > 0.000001
-        or abs(previous.get("input_value", 0) - current.get("input_value", 0))
-        > 0.000001
-    )
 
 
 def _output_parameter(
@@ -539,23 +452,6 @@ def _scale_timed_steps(
     for _, index in sorted(remainders, key=lambda item: (-item[0], item[1]))[:remaining]:
         allocations[index] += 1
     return allocations, ""
-
-
-def _allocate_weighted_steps(weights: Sequence[int], duration_ms: int) -> list[int]:
-    total_weight = sum(weights)
-    starts = [0]
-    elapsed_weight = weights[0]
-    for index in range(1, len(weights)):
-        desired = math.floor(elapsed_weight * duration_ms / total_weight + 0.5)
-        earliest = starts[index - 1] + 1
-        latest = duration_ms - (len(weights) - index)
-        starts.append(min(max(desired, earliest), max(earliest, latest)))
-        elapsed_weight += weights[index]
-    return [
-        (starts[index + 1] if index + 1 < len(starts) else duration_ms)
-        - starts[index]
-        for index in range(len(starts))
-    ]
 
 
 def _validate_output_keyframes(

@@ -43,7 +43,6 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
             ),
             "output": {
                 "intent_tags": ["平和", "简短确认"],
-                "duration_hint_ms": 1100,
                 "axis_values": build_example_axis_values(
                     axis_names,
                     head_roll=2,
@@ -60,7 +59,6 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
             ),
             "output": {
                 "intent_tags": ["认真说明", "转折", "左右换重心"],
-                "duration_hint_ms": 1800,
                 "motion_steps": [
                     {
                         "axis_values": build_example_axis_values(
@@ -68,7 +66,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
                             head_roll=3,
                             body_roll=2,
                         ),
-                        "duration_weight": 2,
+                        "ms": 600,
                     },
                     {
                         "axis_values": build_example_axis_values(
@@ -77,7 +75,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
                             body_roll=-2,
                             gaze_x=-2,
                         ),
-                        "duration_weight": 2,
+                        "ms": 600,
                     },
                     {
                         "axis_values": build_example_axis_values(
@@ -85,7 +83,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
                             head_roll=-1,
                             gaze_x=0,
                         ),
-                        "duration_weight": 2,
+                        "ms": 600,
                     },
                 ],
             },
@@ -99,7 +97,6 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
             ),
             "output": {
                 "intent_tags": ["安抚", "理解", "柔和"],
-                "duration_hint_ms": 1400,
                 "axis_values": build_example_axis_values(
                     axis_names,
                     head_roll=-3,
@@ -118,7 +115,6 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
             ),
             "output": {
                 "intent_tags": ["疑惑", "审视", "追问"],
-                "duration_hint_ms": 1050,
                 "axis_values": build_example_axis_values(
                     axis_names,
                     head_roll=3,
@@ -136,7 +132,6 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
             ),
             "output": {
                 "intent_tags": ["开心", "满意", "轻松调侃"],
-                "duration_hint_ms": 1200,
                 "axis_values": build_example_axis_values(
                     axis_names,
                     head_roll=3,
@@ -156,7 +151,6 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
             ),
             "output": {
                 "intent_tags": ["惊讶", "快速后缩", "警觉保持"],
-                "duration_hint_ms": 1500,
                 "motion_steps": [
                     {
                         "axis_values": build_example_axis_values(
@@ -164,7 +158,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
                             head_pitch=4,
                             body_pitch=4,
                         ),
-                        "duration_weight": 1,
+                        "ms": 400,
                     },
                     {
                         "axis_values": build_example_axis_values(
@@ -174,7 +168,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
                             gaze_y=4,
                             brow_bias=4,
                         ),
-                        "duration_weight": 2,
+                        "ms": 600,
                     },
                     {
                         "axis_values": build_example_axis_values(
@@ -182,7 +176,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
                             head_pitch=1,
                             body_pitch=1,
                         ),
-                        "duration_weight": 2,
+                        "ms": 600,
                     },
                 ],
             },
@@ -196,7 +190,6 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
             ),
             "output": {
                 "intent_tags": ["回答后追问", "句尾歪头", "可爱保持"],
-                "duration_hint_ms": 1600,
                 "motion_steps": [
                     {
                         "axis_values": build_example_axis_values(
@@ -205,7 +198,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
                             body_roll=0,
                             gaze_x=0,
                         ),
-                        "duration_weight": 2,
+                        "ms": 600,
                     },
                     {
                         "axis_values": build_example_axis_values(
@@ -214,14 +207,14 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
                             body_roll=2,
                             gaze_x=1,
                         ),
-                        "duration_weight": 1,
+                        "ms": 400,
                     },
                     {
                         "axis_values": build_example_axis_values(
                             axis_names,
                             gaze_x=0,
                         ),
-                        "duration_weight": 2,
+                        "ms": 600,
                     },
                 ],
             },
@@ -233,7 +226,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
             continue
         axis_values = output.pop("axis_values")
         output["motion_steps"] = [
-            {"axis_values": axis_values, "duration_weight": 1}
+            {"axis_values": axis_values, "ms": 400}
         ]
     return examples
 

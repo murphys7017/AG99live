@@ -298,7 +298,7 @@ def test_finalized_segments_flush_in_logical_message_order(
                     "profile_revision": 1,
                     "model_id": "model-1",
                     "intent_tags": [f"segment_{index}"],
-                    "motion_steps": [{"axis_values": {"head_yaw": 50 + index * 5}, "duration_weight": 1}],
+                    "motion_steps": [{"axis_values": {"head_yaw": 50 + index * 5}, "ms": 400}],
                 },
                 "mode": "preview",
                 "source": "independent_provider",
@@ -524,7 +524,7 @@ def test_motion_slot_serializes_compiled_plan_identity_and_performance_warning(
                     "head_yaw": 30,
                     **{f"axis_{index}": 30 + index for index in range(1, 9)},
                 },
-                "duration_weight": 1,
+                "ms": 400,
             }
         ],
     }

@@ -67,7 +67,7 @@ AG99 Persona
 
 ### 动作生成模式
 
-Persona Effect 使用 `motion_steps` 编排带 `axis_values` 和 `duration_weight` 的姿态，也可以用 `motion_resource_id` 选择完整动作资源。使用通用大模型作为独立 Provider 时，每段台词对应一个 1 到 8 步的毫秒数组。例如，下面的 Mk6 表情先移开视线，停留片刻，再看回来。
+Persona Effect 使用 `motion_steps` 编排带 `axis_values` 和 `ms` 的姿态，也可以用 `motion_resource_id` 选择完整动作资源。每段台词对应一个 1 到 8 步的毫秒数组。例如，下面的 Mk6 表情先移开视线，停留片刻，再看回来。
 
 ```json
 [{"ms":140,"gaze_x":65},{"ms":300},{"ms":220,"gaze_x":50}]
@@ -83,7 +83,7 @@ Persona Effect 使用 `motion_steps` 编排带 `axis_values` 和 `duration_weigh
 
 `parallel` 控制非流式 Persona 结果中的逐段动作请求是并发还是串行；并发数由 `max_concurrency` 限制。独立动作 Provider 使用 `text_chat_stream()`。OLV Persona 段流开启且 Core 能力检查通过时，默认等当前 `speech` 段完成后再启动对应动作请求，确保模型看到真实段文本；`stream_preview_enabled` 默认关闭，开启后才会使用尚未完整生成 speech 的提前预览模式。每段使用同一绝对时限约束上下文准备和 Provider 请求。Provider 不支持聊天流、请求超时或失败时，该段跳过动作并保留失败原因，核心文本/TTS 继续。TTS 身份到达后 Adapter 按 `turn_id`、`persona_result_id` 和分段索引绑定动作；支持段级物料化时，Core 最多并发准备 2 段语音，每段只等待对应动作 Future，按序提交并 flush 原子 `output.segment`，首段不等待其余段的动作。Persona 段流未启用或能力检查未通过时，不请求增量动作，继续使用 Core 的普通 Persona 输出流程。段索引决定对应关系，Provider 的返回先后不决定播放顺序。
 
-已发布的 AG99 Qwen3.5 动作权重（F16、Q8、Q4）沿用训练时的对话和当前角色能力表，返回 `motion_steps`、每步的 `duration_weight` 及整段 `duration_hint_ms`。步数由模型决定。通用动作 Provider 使用角色参数说明书，返回每步带 `ms` 的数组。
+动作 Provider 统一使用角色参数说明书，返回每步带 `ms` 的数组。Adapter 不再根据权重或独立时长字段猜测动作时间；动作步骤的时间顺序和持续时间直接来自当前模型输出。
 
 `shadow_enabled` 默认关闭。开启后，主模型和影子模型收到相同的台词与对话历史，各自使用对应的输入和输出格式。主模型的结果用于播放，影子结果经过校验后写入 Motion Lab 供对照。`shadow_timeout_seconds` 默认 5 秒。
 

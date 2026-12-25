@@ -78,7 +78,7 @@ export interface DesktopLive2dPresentationSettings {
 export interface DesktopMotionCompileDiagnostics {
   usedActionLibrary: boolean;
   compiledParameterCount: number;
-  timingSource: "hint" | "audio_sync" | "default";
+  timingSource: "manual" | "audio_sync" | "default";
   resolvedMode: "idle" | "expressive";
   source?: string;
   warnings?: string[];
@@ -124,7 +124,7 @@ export interface DesktopMotionCompileDiagnostics {
     performanceSchedule?: PerformanceScheduleTrace;
     sequenceSteps?: Array<{
       index: number;
-      durationWeight: number;
+      durationMs: number;
       resolvedAxes: Record<string, number>;
       constrainedAxes: Record<string, number>;
       axisSampling?: {
@@ -210,10 +210,10 @@ export interface DesktopMotionTuningEffectiveExample {
   input: string;
   output: {
     intentTags: readonly string[];
-    durationHintMs: number | null;
-    motionSteps?: readonly ({
+    motionSteps?: readonly {
       axisValues: Record<string, number>;
-    } & ({ ms: number } | { durationWeight: number }))[];
+      ms: number;
+    }[];
     expressionResourceId?: string;
     motionResourceId?: string;
   };

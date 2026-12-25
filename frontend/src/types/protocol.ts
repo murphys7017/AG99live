@@ -100,13 +100,11 @@ export type OutputSegmentAudioSlot =
 
 export type OutputSegmentMotionResourceIntentPayload = Omit<
   Extract<SemanticMotionIntent, { motion_resource_id: string }>,
-  | "duration_hint_ms"
   | "expression_intensity"
   | "intent_tags"
   | "performance_curve_hint"
   | "summary"
 > & {
-  duration_hint_ms?: never;
   expression_intensity?: {
     level: 0 | 1 | 2 | 3;
     peak_score: number;
@@ -509,18 +507,12 @@ export interface PerformanceCurveHint {
   energy: "low" | "medium" | "high" | "teasing" | "calm";
 }
 
-export type MotionAxisLevel = -4 | -3 | -2 | -1 | 0 | 1 | 2 | 3 | 4;
-export type MotionAxisLevelMap = Record<string, MotionAxisLevel>;
 /** Continuous semantic axis values expressed in the axis unit space. */
 export type MotionAxisValueMap = Record<string, number>;
-export interface MotionAxisLevelStep {
-  axis_levels: MotionAxisLevelMap;
-  duration_weight: 1 | 2 | 3;
-}
-export type MotionAxisValueStep = { axis_values: MotionAxisValueMap } & (
-  | { ms: number; duration_weight?: never }
-  | { duration_weight: 1 | 2 | 3; ms?: never }
-);
+export type MotionAxisValueStep = {
+  axis_values: MotionAxisValueMap;
+  ms: number;
+};
 
 interface NormalizedSemanticMotionIntentBase {
   profile_id: string;
@@ -529,7 +521,6 @@ interface NormalizedSemanticMotionIntentBase {
   mode: "expressive" | "idle";
   intent_tags?: string[];
   emotion_label: string;
-  duration_hint_ms?: number | null;
   performance_curve_hint?: PerformanceCurveHint;
   summary?: {
     axis_count?: number;
@@ -558,13 +549,6 @@ export type NormalizedSemanticMotionIntentV4 =
   NormalizedSemanticMotionIntentV4Base & (
     | {
       axis_levels?: never;
-      axis_values: MotionAxisValueMap;
-      motion_steps?: never;
-      expression_resource_id?: string;
-      motion_resource_id?: never;
-    }
-    | {
-      axis_levels?: never;
       axis_values?: never;
       motion_steps: MotionAxisValueStep[];
       motion_resource_id?: never;
@@ -581,6 +565,19 @@ export type NormalizedSemanticMotionIntentV4 =
 
 /** Normalized semantic motion intent consumed by ModelEngine. */
 export type NormalizedSemanticMotionIntent = NormalizedSemanticMotionIntentV4;
+
+/** Raw pose DTO used only by the Web Motion Lab preview editor. */
+export interface MotionPreviewIntent {
+  schema_version: typeof SCHEMA_MOTION_INTENT_V4;
+  model_id: string;
+  profile_id: string;
+  profile_revision: number;
+  mode: "expressive" | "idle";
+  emotion_label: string;
+  intent_tags: string[];
+  duration_ms: number;
+  axis_values: MotionAxisValueMap;
+}
 
 export interface DirectParameterPlanTiming {
   duration_ms: number;
@@ -796,10 +793,9 @@ export interface SystemMotionTuningSamplesStatePayload {
     input: string;
     output: {
       intent_tags: string[];
-      duration_hint_ms?: number | null;
       motion_steps?: Array<{
         axis_values: Record<string, number>;
-        duration_weight: number;
+        ms: number;
       }>;
       expression_resource_id?: string;
       motion_resource_id?: string;

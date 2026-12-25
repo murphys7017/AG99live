@@ -1,4 +1,4 @@
-"""Normalize historical motion targets into the current timed-ms protocol."""
+"""Validate and normalize the current timed-ms training protocol."""
 
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ from typing import Any, Mapping
 TRAINING_PROTOCOL = "ag99live.timed_ms.v1"
 MAX_MOTION_STEPS = 8
 MAX_DURATION_MS = 15_000
-MIN_WEIGHTED_DURATION_MS = 1
-LEGACY_LEVEL_FRACTIONS = {0: 0.0, 1: 0.30, 2: 0.50, 3: 0.70, 4: 1.0}
 AXES_MARKER = "\n可用轴："
 CAPABILITY_MARKER = "Live2D 能力："
 
@@ -61,22 +59,10 @@ def _axis_spec(axis: Any) -> dict[str, Any] | None:
         low, high = 0.0, 100.0
     neutral = _finite_number(axis.get("neutral"))
     neutral = (low + high) / 2.0 if neutral is None else min(high, max(low, neutral))
-    anchors: dict[int, float] = {}
-    raw_anchors = axis.get("level_anchors")
-    if isinstance(raw_anchors, Mapping):
-        for raw_level, raw_value in raw_anchors.items():
-            try:
-                level = int(raw_level)
-            except (TypeError, ValueError):
-                continue
-            number = _finite_number(raw_value)
-            if number is not None and -4 <= level <= 4:
-                anchors[level] = min(high, max(low, number))
     return {
         "id": axis_id,
         "value_range": (low, high),
         "neutral": neutral,
-        "level_anchors": anchors,
     }
 
 
@@ -137,11 +123,6 @@ def training_axes_from_context(
         item["id"] = spec["id"]
         item["value_range"] = list(spec["value_range"])
         item["neutral"] = spec["neutral"]
-        if spec["level_anchors"]:
-            item["level_anchors"] = {
-                str(level): value
-                for level, value in spec["level_anchors"].items()
-            }
         normalized.append(item)
     if normalized:
         return normalized, source
@@ -186,106 +167,48 @@ def _normalize_axis_values(
     return values
 
 
-def _legacy_level_value(level: int, spec: dict[str, Any]) -> float:
-    anchors = spec.get("level_anchors") or {}
-    if level in anchors:
-        return round(float(anchors[level]), 3)
-    low, high = spec["value_range"]
-    neutral = float(spec["neutral"])
-    if level == 0:
-        return round(neutral, 3)
-    fraction = LEGACY_LEVEL_FRACTIONS[abs(level)]
-    span = high - neutral if level > 0 else neutral - low
-    return round(neutral + (span if level > 0 else -span) * fraction, 3)
-
-
-def _convert_axis_levels(
-    raw_levels: Any,
+def _validate_timed_points(
+    points: Any,
+    *,
     specs: dict[str, dict[str, Any]],
-) -> dict[str, float] | None:
-    if not isinstance(raw_levels, Mapping) or not raw_levels or not specs:
-        return None
-    values: dict[str, float] = {}
-    for raw_axis_id, raw_level in raw_levels.items():
-        axis_id = str(raw_axis_id or "").strip()
-        if not axis_id or type(raw_level) is not int or not -4 <= raw_level <= 4:
-            return None
-        spec = specs.get(axis_id)
-        if spec is None:
-            return None
-        values[axis_id] = _legacy_level_value(raw_level, spec)
-    return values
-
-
-def _weighted_durations(weights: list[float], total_ms: int) -> list[int] | None:
-    if (
-        not weights
-        or total_ms < len(weights)
-        or any(not math.isfinite(weight) or weight <= 0 for weight in weights)
-    ):
-        return None
-
-    max_weight = max(weights)
-    scaled_weights = [weight / max_weight for weight in weights]
-    weight_sum = math.fsum(scaled_weights)
-    distributable_ms = total_ms - len(weights)
-    shares = [
-        distributable_ms * weight / weight_sum for weight in scaled_weights
-    ]
-    whole_ms = [math.floor(share) for share in shares]
-    durations = [1 + value for value in whole_ms]
-    remainder = distributable_ms - sum(whole_ms)
-    order = sorted(
-        range(len(weights)),
-        key=lambda index: (-(shares[index] - whole_ms[index]), index),
-    )
-    for index in order[:remainder]:
-        durations[index] += 1
-    return durations if sum(durations) == total_ms else None
-
-
-def _normalize_step(
-    raw_step: Mapping[str, Any],
-    specs: dict[str, dict[str, Any]],
-) -> tuple[dict[str, float] | None, str]:
-    if "axis_values" in raw_step and "axis_levels" in raw_step:
-        return None, "conflicting_axis_shapes"
-    if "axis_values" in raw_step:
-        if raw_step["axis_values"] == {}:
-            return {}, "axis_values"
-        values = _normalize_axis_values(raw_step["axis_values"], specs)
-        return values, "axis_values"
-    if "axis_levels" in raw_step:
-        values = _convert_axis_levels(raw_step["axis_levels"], specs)
-        return values, "axis_levels"
-    values = {
-        key: value
-        for key, value in raw_step.items()
-        if key not in {"ms", "duration_weight"}
-    }
-    if not values:
-        return {}, "flat_axes"
-    return _normalize_axis_values(values, specs), "flat_axes"
-
-
-def _validate_timed_points(points: Any) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]]:
     if not isinstance(points, list) or not 1 <= len(points) <= MAX_MOTION_STEPS:
         raise ValueError("timed_array_length")
     normalized: list[dict[str, Any]] = []
     total_ms = 0
     for point in points:
-        if not isinstance(point, Mapping) or type(point.get("ms")) is not int:
+        if not isinstance(point, Mapping) or "ms" not in point:
+            raise ValueError("timed_step_shape")
+        ms = point.get("ms")
+        if type(ms) is not int or ms <= 0:
             raise ValueError("timed_step_ms")
-        if point["ms"] <= 0:
-            raise ValueError("timed_step_ms")
-        values = {
-            key: value for key, value in point.items() if key != "ms"
-        }
-        normalized.append({"ms": point["ms"], **values})
-        total_ms += point["ms"]
+        raw_values = point.get("axis_values")
+        if raw_values is None:
+            raw_values = {key: value for key, value in point.items() if key != "ms"}
+        values = _normalize_axis_values(raw_values, specs)
+        if values is None:
+            raise ValueError("timed_step_axis_values")
+        normalized.append({"ms": ms, **values})
+        total_ms += ms
     if total_ms > MAX_DURATION_MS:
         raise ValueError("timed_duration")
+    if not any(len(point) > 1 for point in normalized):
+        raise ValueError("timed_expression_axes_missing")
     return normalized
+
+
+def _flatten_motion_steps(
+    raw_steps: Any,
+    specs: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not isinstance(raw_steps, list):
+        raise ValueError("motion_steps_required")
+    points: list[dict[str, Any]] = []
+    for step in raw_steps:
+        if not isinstance(step, Mapping) or set(step) != {"axis_values", "ms"}:
+            raise ValueError("motion_step_shape")
+        points.append({"ms": step["ms"], "axis_values": step["axis_values"]})
+    return _validate_timed_points(points, specs=specs)
 
 
 def convert_motion_target(
@@ -294,136 +217,25 @@ def convert_motion_target(
     system_prompt: str = "",
     axes: Any = None,
 ) -> tuple[list[dict[str, Any]], str, str]:
-    """Convert a raw target into timed points.
-
-    Returns ``(points, source_shape, conversion_status)``. The returned points
-    are always the current flat timed-ms form.
-    """
-
+    """Accept only current timed-ms targets; reject historical shapes."""
     specs = _axis_specs(system_prompt=system_prompt, axes=axes)
     if isinstance(target, list):
-        points: list[dict[str, Any]] = []
-        used_legacy = False
-        for raw_point in target:
-            if not isinstance(raw_point, Mapping) or type(raw_point.get("ms")) is not int:
-                raise ValueError("timed_step_ms")
-            values, shape = _normalize_step(raw_point, specs)
-            if values is None:
-                raise ValueError("axis_mapping")
-            used_legacy = used_legacy or shape != "flat_axes"
-            points.append({"ms": raw_point["ms"], **values})
         return (
-            _validate_timed_points(points),
-            "timed_ms_array" if not used_legacy else "timed_steps_with_nested_axes",
-            "direct" if not used_legacy else "nested_axes_to_timed_ms",
+            _validate_timed_points(target, specs=specs),
+            "timed_ms_array",
+            "direct",
         )
-
-    if not isinstance(target, Mapping):
-        raise ValueError("motion_target_object")
-    if "motion_resource_id" in target:
-        raise ValueError("motion_resource_only")
-
-    duration = target.get("duration_hint_ms")
-    if type(duration) is not int or not MIN_WEIGHTED_DURATION_MS <= duration <= MAX_DURATION_MS:
-        duration = None
-
-    raw_steps = target.get("motion_steps")
-    if isinstance(raw_steps, list):
-        if not 1 <= len(raw_steps) <= MAX_MOTION_STEPS:
-            raise ValueError("motion_steps_length")
-        steps: list[tuple[dict[str, float], int | None, str]] = []
-        for raw_step in raw_steps:
-            if not isinstance(raw_step, Mapping):
-                raise ValueError("motion_step_shape")
-            values, shape = _normalize_step(raw_step, specs)
-            if values is None:
-                raise ValueError("axis_mapping")
-            raw_ms = raw_step.get("ms")
-            raw_weight = raw_step.get("duration_weight")
-            if raw_ms is not None and (type(raw_ms) is not int or raw_ms <= 0):
-                raise ValueError("motion_step_ms")
-            if raw_weight is not None:
-                weight = _finite_number(raw_weight)
-                if weight is None or weight <= 0:
-                    raise ValueError("duration_weight")
-            steps.append((values, raw_ms, shape))
-
-        explicit_ms = [ms for _values, ms, _shape in steps]
-        if all(ms is not None for ms in explicit_ms):
-            points = [
-                {"ms": int(ms), **values}
-                for values, ms, _shape in steps
-            ]
-            return (
-                _validate_timed_points(points),
-                "timed_motion_steps",
-                "nested_motion_steps_to_timed_ms",
-            )
-        if any(ms is not None for ms in explicit_ms):
-            if duration is None:
-                raise ValueError("duration_hint_ms_required_for_mixed_conversion")
-            fixed_ms = sum(ms or 0 for ms in explicit_ms)
-            weighted_indexes = [
-                index for index, ms in enumerate(explicit_ms) if ms is None
-            ]
-            weighted_durations = _weighted_durations(
-                [
-                    _finite_number(raw_steps[index].get("duration_weight", 1))
-                    or 1.0
-                    for index in weighted_indexes
-                ],
-                duration - fixed_ms,
-            )
-            if weighted_durations is None:
-                raise ValueError("mixed_duration_allocation")
-            durations = [int(ms or 0) for ms in explicit_ms]
-            for index, step_ms in zip(weighted_indexes, weighted_durations):
-                durations[index] = step_ms
-            source_shape = "mixed_motion_steps"
-            status = "mixed_steps_to_timed_ms"
-        else:
-            if duration is None:
-                raise ValueError("duration_hint_ms_required_for_weighted_conversion")
-            weights = [
-                _finite_number(raw_step.get("duration_weight", 1)) or 1.0
-                for raw_step in raw_steps
-            ]
-            durations = _weighted_durations(weights, duration)
-            if durations is None:
-                raise ValueError("weighted_duration_allocation")
-            source_shape = (
-                "weighted_motion_steps"
-                if all(shape == "axis_values" for _values, _ms, shape in steps)
-                else "legacy_motion_steps"
-            )
-            status = (
-                "weighted_to_timed_ms"
-                if source_shape == "weighted_motion_steps"
-                else "legacy_steps_to_timed_ms"
-            )
-        points = [
-            {"ms": step_ms, **values}
-            for step_ms, (values, _raw_ms, _shape) in zip(durations, steps)
-        ]
-        return _validate_timed_points(points), source_shape, status
-
-    if "axis_values" in target:
-        values = _normalize_axis_values(target["axis_values"], specs)
-        source_shape = "axis_values_root"
-        status = "axis_values_to_timed_ms"
-    elif "axis_levels" in target:
-        values = _convert_axis_levels(target["axis_levels"], specs)
-        source_shape = "axis_levels_root"
-        status = "axis_levels_to_timed_ms"
-    else:
-        raise ValueError("unsupported_motion_shape")
-    if values is None or duration is None:
-        raise ValueError("root_target_conversion")
-    return _validate_timed_points([{"ms": duration, **values}]), source_shape, status
+    if isinstance(target, Mapping) and "motion_steps" in target:
+        return (
+            _flatten_motion_steps(target["motion_steps"], specs),
+            "motion_steps",
+            "motion_steps_to_timed_ms",
+        )
+    raise ValueError("current_timed_ms_target_required")
 
 
 def rewrite_system_prompt(system_prompt: str) -> str:
-    """Keep the recorded capability while replacing historical instructions."""
+    """Keep the recorded capability while applying current instructions."""
 
     capability = _capability_from_system(system_prompt)
     if capability is None:
@@ -436,7 +248,7 @@ def rewrite_system_prompt(system_prompt: str) -> str:
 def normalize_training_record(
     record: Mapping[str, Any],
 ) -> tuple[dict[str, Any], str, str]:
-    """Convert one chat record and rewrite its instruction to the current protocol."""
+    """Validate one chat record and rewrite its instruction to the current protocol."""
 
     messages = record.get("messages")
     if not isinstance(messages, list) or not messages:

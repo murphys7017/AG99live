@@ -12,9 +12,7 @@ from ..protocol.schema_versions import (
 from .performance_curve import normalize_performance_curve_hint
 from .resource_catalog import ModelInfoRuntimeContext
 
-DEFAULT_MOTION_INTENT_DURATION_MS = 1000
 MAX_MOTION_DURATION_MS = 15000
-# Step budget for the timed provider. Weighted plans have millisecond resolution.
 MIN_MOTION_STEPS = 1
 MAX_MOTION_STEPS = 8
 
@@ -152,15 +150,8 @@ def normalize_motion_intent_v4_payload(intent: Any) -> dict[str, Any]:
     if expression_resource_id and motion_resource_id:
         raise ValueError("multiple_resource_layers_forbidden")
 
-    if motion_resource_id and (
-        "duration_hint_ms" in intent or "performance_curve_hint" in intent
-    ):
+    if motion_resource_id and "performance_curve_hint" in intent:
         raise ValueError("motion_resource_timing_fields_forbidden")
-    duration_hint_ms = (
-        None
-        if motion_resource_id
-        else _normalize_duration_hint_ms(intent.get("duration_hint_ms"))
-    )
     performance_curve_hint = None
     if "performance_curve_hint" in intent:
         try:
@@ -190,8 +181,6 @@ def normalize_motion_intent_v4_payload(intent: Any) -> dict[str, Any]:
             "motion_step_count": len(normalized_steps or []),
         },
     }
-    if duration_hint_ms is not None:
-        normalized_intent["duration_hint_ms"] = duration_hint_ms
     if expression_resource_id:
         normalized_intent["expression_resource_id"] = expression_resource_id
     if motion_resource_id:
@@ -212,7 +201,6 @@ def _apply_execution_shape_priority(intent: dict[str, Any]) -> dict[str, Any]:
     if motion_resource_id:
         prioritized = dict(intent)
         prioritized.pop("motion_steps", None)
-        prioritized.pop("duration_hint_ms", None)
         prioritized.pop("performance_curve_hint", None)
         prioritized.pop("expression_resource_id", None)
         return prioritized
@@ -290,66 +278,22 @@ def normalize_motion_steps(
     if not isinstance(value, list) or len(value) < MIN_MOTION_STEPS:
         return None, "motion_steps_count_invalid"
     normalized_steps: list[dict[str, Any]] = []
-    timed = isinstance(value[0], dict) and "ms" in value[0]
-    if len(value) > (MAX_MOTION_STEPS if timed else MAX_MOTION_DURATION_MS):
+    if len(value) > MAX_MOTION_STEPS:
         return None, "motion_steps_count_invalid"
     elapsed_ms = 0
     for index, step in enumerate(value):
         if not isinstance(step, dict):
             return None, f"motion_step_not_object:{index}"
-        if timed:
-            if set(step) != {"axis_values", "ms"} or not isinstance(step["axis_values"], dict):
-                return None, f"motion_step_timed_shape_invalid:{index}"
-            ms = step["ms"]
-            if type(ms) is not int or ms < 1 or elapsed_ms + ms > MAX_MOTION_DURATION_MS:
-                return None, f"motion_step_ms_invalid:{index}"
-            axes, rejected = normalize_motion_axis_values(step["axis_values"])
-            if rejected or len(axes or {}) != len(step["axis_values"]):
-                return None, f"motion_step_timed_axes_invalid:{index}"
-            normalized_steps.append({"axis_values": axes or {}, "ms": ms})
-            elapsed_ms += ms
-            continue
-        unknown_fields = sorted(set(step) - {"axis_values", "duration_weight"})
-        if unknown_fields:
-            return (
-                None,
-                f"motion_step_forbidden_fields:{index}:{','.join(unknown_fields)}",
-            )
-        values, rejected = normalize_motion_axis_values(step.get("axis_values"))
-        if rejected:
-            return (
-                None,
-                f"motion_step_rejected_axis_values:{index}:{','.join(rejected)}",
-            )
-        if not values:
-            return None, f"motion_step_axis_values_empty:{index}"
-        duration_weight = step.get("duration_weight")
-        # Duration weights saturate at the documented range. Fractional
-        # in-range values remain invalid; do not invent a rounding policy.
-        if isinstance(duration_weight, int) and not isinstance(duration_weight, bool):
-            duration_weight = min(3, max(1, duration_weight))
-        elif isinstance(duration_weight, float | str):
-            try:
-                number = float(duration_weight)
-            except (ValueError, OverflowError):
-                number = math.nan
-            if math.isfinite(number):
-                bounded = min(3.0, max(1.0, number))
-                if bounded.is_integer():
-                    duration_weight = int(bounded)
-        if (
-            isinstance(duration_weight, bool)
-            or not isinstance(duration_weight, int)
-            or duration_weight < 1
-            or duration_weight > 3
-        ):
-            return None, f"motion_step_duration_weight_invalid:{index}"
-        normalized_steps.append(
-            {
-                "axis_values": values,
-                "duration_weight": duration_weight,
-            }
-        )
+        if set(step) != {"axis_values", "ms"} or not isinstance(step["axis_values"], dict):
+            return None, f"motion_step_timed_shape_invalid:{index}"
+        ms = step["ms"]
+        if type(ms) is not int or ms < 1 or elapsed_ms + ms > MAX_MOTION_DURATION_MS:
+            return None, f"motion_step_ms_invalid:{index}"
+        axes, rejected = normalize_motion_axis_values(step["axis_values"])
+        if rejected or len(axes or {}) != len(step["axis_values"]):
+            return None, f"motion_step_timed_axes_invalid:{index}"
+        normalized_steps.append({"axis_values": axes or {}, "ms": ms})
+        elapsed_ms += ms
     return normalized_steps, ""
 
 
@@ -392,23 +336,6 @@ def derive_motion_emotion_label(intent_tags: Any) -> str:
     if not tags:
         raise ValueError("intent_tags_empty")
     return "-".join(tags)
-
-
-def _normalize_duration_hint_ms(value: Any) -> int:
-    if value is None:
-        return DEFAULT_MOTION_INTENT_DURATION_MS
-    if isinstance(value, bool):
-        raise ValueError("duration_hint_ms_not_number")
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        raise ValueError("duration_hint_ms_not_number") from None
-    if not float("-inf") < number < float("inf"):
-        raise ValueError("duration_hint_ms_not_finite")
-    duration_hint_ms = int(round(number))
-    if duration_hint_ms < 320 or duration_hint_ms > MAX_MOTION_DURATION_MS:
-        raise ValueError("duration_hint_ms_out_of_range")
-    return duration_hint_ms
 
 
 def _coerce_finite_number(value: Any) -> float | None:

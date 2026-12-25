@@ -63,10 +63,6 @@ export function cloneMotionTuningEffectiveExample(
     input: normalizeText(example.input),
     output: {
       intentTags: normalizeStringArray(example.output.intentTags) ?? [],
-      durationHintMs: typeof example.output.durationHintMs === "number"
-        && Number.isFinite(example.output.durationHintMs)
-        ? example.output.durationHintMs
-        : null,
       motionSteps: cloneMotionTuningMotionSteps(example.output.motionSteps),
       expressionResourceId: normalizeText(example.output.expressionResourceId) || undefined,
       motionResourceId: normalizeText(example.output.motionResourceId) || undefined,
@@ -82,31 +78,9 @@ function cloneMotionTuningMotionSteps(
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_MOTION_SEQUENCE_STEPS) {
     return undefined;
   }
-  if (isObject(value[0]) && "ms" in value[0]) {
-    return normalizeTimedTuningSteps(value.map((step) =>
-      isObject(step) ? { ms: step.ms, axis_values: step.axisValues } : null,
-    ));
-  }
-  const steps = value.map((item) => {
-    if (!isObject(item)) {
-      return null;
-    }
-    const durationWeight = item.durationWeight;
-    const axisValues = cloneNumericRecord(item.axisValues);
-    if (
-      !Object.keys(axisValues).length
-      || typeof durationWeight !== "number"
-      || !Number.isInteger(durationWeight)
-      || durationWeight < 1
-      || durationWeight > 3
-    ) {
-      return null;
-    }
-    return { axisValues, durationWeight };
-  });
-  return steps.every((step) => step !== null)
-    ? steps as NonNullable<DesktopMotionTuningEffectiveExample["output"]["motionSteps"]>
-    : undefined;
+  return normalizeTimedTuningSteps(value.map((step) =>
+    isObject(step) ? { ms: step.ms, axis_values: step.axisValues } : null,
+  ));
 }
 
 function cloneMotionTuningSample(
