@@ -467,7 +467,6 @@ class OLVPetPlatformAdapter(Platform):
             display_editor_url=self.reading_display_editor_url,
             output_status=lambda: self.plugin_commentary_output_status(self.client_uid),
             activity=self._stream_activity,
-            legacy_data_dir=PLUGIN_DATA_DIR.parent / "astrbot_plugin_ag99live_stream_host" / "co-reading",
         )
         self.feature_runtime.register(self.reading_runtime)
         self.turn_coordinator.set_feature_input_context_provider(
@@ -666,12 +665,7 @@ class OLVPetPlatformAdapter(Platform):
         metadata = self._plugin_context.get_registered_star("astrbot_plugin_ag99live_stream_host")
         if not metadata or not metadata.activated or not metadata.star_cls:
             return {}
-        activity = getattr(metadata.star_cls, "stream_activity", None)
-        if callable(activity):
-            return activity(target)
-        if getattr(metadata.star_cls, "reading", None) is not None:
-            raise RuntimeError("请先更新并重载直播主持插件，避免两个插件同时管理共读。")
-        return {}
+        return metadata.star_cls.stream_activity(target)
 
     def owns_companion_schedule(self, target: str) -> bool:
         return self.reading_runtime.owns_schedule(target)
@@ -723,7 +717,8 @@ class OLVPetPlatformAdapter(Platform):
                 owner=owner.star_cls, source_platform_id=self.platform_id,
                 target_session=request.target, request_id=request.request_id,
                 title=request.title, text=text, preceding=request.preceding,
-                automatic=False, claim_output=claim,
+                played_comments=request.played_comments,
+                claim_output=claim,
             )
             if result.turn_id != request.request_id:
                 return FeatureResult("unknown", claimed, request.request_id, reason="commentary_identity_mismatch")

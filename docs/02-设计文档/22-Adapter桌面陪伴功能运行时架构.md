@@ -1,6 +1,6 @@
 # Adapter 桌面陪伴功能运行时架构
 
-> 状态：已实现统一主动提交、可选模型判断和文本共读迁移。源码与控制页已更新，服务器存档导入、真实对话和桌宠播放待现场验收。
+> 状态：已实现统一主动提交、可选模型判断和文本共读迁移。源码与控制页已更新，真实对话和桌宠播放待现场验收。
 > 更新日期：2026-12-16
 > 范围：`astrbot_plugin_ag99live_adapter`、AG99live Web 控制页、Stream Host 直播活动接口及 AstrBot Core 现有接口。
 
@@ -231,15 +231,15 @@ Feature 需要触发自然对话时，调用 `FeatureContext.send_message()` 提
 
 1. 默认不要求直播。勾选观众限制后，自动阅读要求近 5 分钟有观众活动。Stream Host 提供匹配目标的观众活动、弹幕、待处理输入和上轮完成时间，同一目标的随机话题调度让路。直播插件不再读写材料、推进进度或提交评论。
 2. 模型预判默认关闭；开启时只针对满足规则的自动评论额外判断一次。判断失败停在当前段。手动评论跳过预判，仍检查静默、段落与输出可用性。
-3. 通过 `FeatureContext.submit()` 携带 `Commentary`，Adapter 调用 Core `submit_plugin_commentary(automatic=False)`。这里的 `False` 关闭的是 Core 的 Observation/Policy 二次判断，不影响 Feature 自己的自动阅读。复用 Personal 会话准入、Persona 表达、动作、TTS 和播放终态。申请输出和创建播放 Turn 时再次检查身份、用户输入、暂停、翻页和过期。
-4. 手动和自动评论确认播放后均留出 10 秒互动，再允许自动翻页；仅自动评论会让接下来两段安静阅读。旧档中标为 `played` 但缺少请求或播放轮次的评论按未确认处理，不进入对话上下文。字幕服务只展示 Adapter 发布的 `ag99live_reading` 快照；OBS 展示回执不能代替桌宠播放回执，也不是开始阅读的前提。
+3. 通过 `FeatureContext.submit()` 携带 `Commentary`，Adapter 调用 Core `submit_plugin_commentary()`。候选选择和可选预判只由 Feature 负责，Core 没有共读专用 Observation/Policy 分支。复用 Personal 会话准入、Persona 表达、动作、TTS 和播放终态。申请输出和创建播放 Turn 时再次检查身份、用户输入、暂停、翻页和过期。
+4. 手动和自动评论确认播放后均留出 10 秒互动，再允许自动翻页；仅自动评论会让接下来两段安静阅读。记录中标为 `played` 但缺少请求或播放轮次的评论按未确认处理，不进入对话上下文。字幕服务只展示 Adapter 发布的 `ag99live_reading` 快照；OBS 展示回执不能代替桌宠播放回执，也不是开始阅读的前提。
 5. 普通私有对话在共读运行时按请求补充标题、当前段、最多两段已读前文和最多三条已确认评论。暂停、结束或切换目标后停止注入。公开弹幕只在关联当前展示材料时获得标题和展示内容，不携带私人日程。没有另建 Memory，也没有把整篇原文写成用户消息。
 
-**升级和恢复**：先暂停旧共读并停止旧实例，同时全量更新两个插件及控制页，保留 `data/plugin_data/`，再重载。旧版 Stream Host 的共读运行时与新版不能并行。仅桌面使用可以停用 Stream Host。
+**存储和恢复**：共读只读写 Adapter 的 `state/co-reading/<目标会话 SHA-256>/`。首次使用从空白状态开始，桌面使用无需 Stream Host。
 
-- Adapter 在 `state/co-reading/<目标会话 SHA-256>/` 无进度时，检查同级插件数据 `astrbot_plugin_ag99live_stream_host/co-reading/progress.json`。仅匹配 `平台:FriendMessage:角色 UID` 才复制材料、评论记录与对应展示密钥，最后原子写入新进度。源目录不删，新进度存在时不重复导入。旧版全局档案中单条材料没有目标字段，提示词还要匹配阅读会话和材料版本。
-- 原直播存档默认保留观众限制，桌面使用时可关闭。运行中的存档重启后为暂停，生成中的记录只有匹配终态才能恢复，否则为 `unknown`。保存结算失败时先点“重试保存”；切换角色 UID 后重载适配器。
-- 回退时先停新实例，再恢复配套旧插件；旧版只读取保留的旧存档，新进度不会反向同步。
+- `progress.json` 保存当前材料、进度和展示密钥。首次保存生成地址，同一角色换材料沿用地址。使用 OBS 时请从控制台复制该地址。
+- `comments.jsonl` 记录评论终态。读取时匹配阅读会话和材料版本；只有具备请求和播放标识的已播放评论才能用于当前阅读位置的上下文。通用提示词历史在生成摘要之前排除共读评论。Feature 为普通私聊、自动预判和评论表达选择当前位置及之前最近三条已确认评论，评论请求通过 `played_comments` 与原文分开传递。
+- 运行中的共读重启后暂停；生成中的记录只有匹配终态才能恢复，否则为 `unknown`。保存结算失败时先点“重试保存”；切换角色 UID 后重载适配器。
 
 ## 9. 源码映射
 
@@ -253,7 +253,7 @@ Feature 需要触发自然对话时，调用 `FeatureContext.send_message()` 提
 | `platform_adapter.py` | 单 Platform 组合根，创建 Feature Runtime 并负责关闭 |
 | `web_control.py` | schema、校验、Feature 状态/命令 API |
 | `features/contracts.py`、`features/manager.py` | 统一主动提交、判断接口、静默及结果契约 |
-| `features/co_reading.py` | 材料、进度、自动节奏、评论回执、旧档导入、上下文和展示快照 |
+| `features/co_reading.py` | 材料、进度、自动节奏、评论回执、上下文和展示快照 |
 | `frontend/src/web-control/ReadingPanel.vue` | 共读折叠卡片、材料预览、命令与进度订阅 |
 | `frontend/src/web-control/FeaturesPanel.vue` | 功能运行状态和手动命令页面 |
 

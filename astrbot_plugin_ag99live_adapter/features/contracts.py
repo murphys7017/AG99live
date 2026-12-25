@@ -23,6 +23,7 @@ class Commentary:
     target: str
     title: str
     preceding: str
+    played_comments: tuple[str, ...]
     can_present: Callable[[], bool]
 
 

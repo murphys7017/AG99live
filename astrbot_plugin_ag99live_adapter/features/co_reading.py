@@ -7,7 +7,6 @@ import hashlib
 import json
 import re
 import secrets
-import shutil
 from bisect import bisect_right
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
@@ -131,7 +130,6 @@ class CoReadingRuntime:
         display_editor_url: Callable[[], str],
         output_status: Callable[[], str],
         activity: Callable[[str], Mapping[str, Any]],
-        legacy_data_dir: Path | None = None,
     ) -> None:
         self.platform_id = str(platform_id or "").strip()
         self.hub = snapshot_hub
@@ -166,9 +164,6 @@ class CoReadingRuntime:
         self._last_unrelated_at = 0.0
         self._quiet_request = False
         self._disposed = True
-        self._legacy_data_dir = (
-            Path(legacy_data_dir) if legacy_data_dir is not None else None
-        )
 
     async def start(self, context: FeatureContext) -> None:
         if self._context is not None:
@@ -178,8 +173,6 @@ class CoReadingRuntime:
         self.session = None
         self._confirmed.clear()
         self._pending_settlement = None
-        # Do not accept a Web save while a previous checkpoint is being imported.
-        self._activity(self._bound_target)
         await self.load()
         self._disposed = False
         self._run_task = context.spawn(
@@ -383,30 +376,18 @@ class CoReadingRuntime:
         if state.comment_status != "played":
             state = replace(state, comment="")
         self._confirmed = await asyncio.to_thread(self._load_confirmed, state)
-        # Commit last: a failed import is retried without replacing existing progress.
         await self._update(state)
 
     def _read_checkpoint(self) -> ReadingSession | None:
         path = self.data_dir / "progress.json"
-        legacy = self._legacy_data_dir
-        importing = not path.exists()
-        if importing:
-            if legacy is None or not (legacy / "progress.json").exists():
-                return None
-            path = legacy / "progress.json"
+        if not path.exists():
+            return None
         payload = json.loads(path.read_text(encoding="utf-8"))
         if payload["target"] != self._bound_target:
-            if importing:
-                return None
             raise ValueError("reading_target_mismatch")
         payload["passages"] = tuple(payload["passages"])
-        payload["seen"] = tuple(payload.get("seen", ()))
-        payload["preceding_positions"] = tuple(payload.get("preceding_positions", ()))
-        # Previous Stream Host checkpoints carried Core Policy invitation metadata.
-        payload.pop("opening_considered", None)
-        payload.pop("comment_invitation", None)
-        if importing:
-            payload["audience_only"] = True
+        payload["seen"] = tuple(payload["seen"])
+        payload["preceding_positions"] = tuple(payload["preceding_positions"])
         state = ReadingSession(**payload)
         if (
             not 0 <= state.position < len(state.passages) <= MAX_PASSAGES
@@ -419,20 +400,6 @@ class CoReadingRuntime:
             or state.phase not in {"ready", "paused", "running", "faulted", "finished"}
         ):
             raise ValueError("reading_progress_invalid")
-        if importing and legacy:
-            # The old single-session archive has no target field on individual files.
-            # Import once for its checkpoint owner. Never use foreign sessions in prompts.
-            for source in [
-                *sorted((legacy / "materials").glob("*.json")),
-                legacy / "comments.jsonl",
-            ]:
-                if source.is_file():
-                    dest = self.data_dir / source.relative_to(legacy)
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    staged = dest.with_suffix(".tmp")
-                    shutil.copyfile(source, staged)
-                    staged.replace(dest)
-            state = replace(state, display_key=self._display_key(state.target, state))
         return state
 
     def _load_confirmed(self, state: ReadingSession) -> list[tuple[int, str]]:
@@ -457,29 +424,6 @@ class CoReadingRuntime:
         ):
             history.append((state.position, state.comment[:300]))
         return history[-6:]
-
-    def _display_key(self, target: str, previous: ReadingSession | None) -> str:
-        path = (
-            self.data_dir
-            / "display-keys"
-            / (hashlib.sha256(target.encode()).hexdigest() + ".json")
-        )
-        if path.is_file():
-            return json.loads(path.read_text(encoding="utf-8"))["key"]
-        if self._legacy_data_dir:
-            old = self._legacy_data_dir / "display-keys" / path.name
-            if old.is_file():
-                key = json.loads(old.read_text(encoding="utf-8"))["key"]
-                self._write(path, {"key": key})
-                return key
-        # Keep the installed address when upgrading an existing session.
-        key = (
-            previous.display_key
-            if previous and previous.target == target
-            else secrets.token_urlsafe(24)
-        )
-        self._write(path, {"key": key})
-        return key
 
     async def _recover_interrupted_comment(
         self, state: ReadingSession
@@ -559,6 +503,13 @@ class CoReadingRuntime:
             last > 0 and monotonic() - last < AUDIENCE_ACTIVITY_SECONDS
         )
 
+    def _played_comments(self, state: ReadingSession) -> tuple[str, ...]:
+        return tuple(
+            f"第{i + 1}段：{text}"
+            for i, text in self._confirmed
+            if i <= state.position
+        )[-3:]
+
     async def consume_input_context(self) -> str:
         state = self.session
         if not state or state.phase != "running" or state.target != self._target():
@@ -574,11 +525,7 @@ class CoReadingRuntime:
                     "段落": state.position + 1,
                     "前文": [state.passages[i] for i in preceding],
                     "当前原文": state.passages[state.position],
-                    "角色已说过": [
-                        f"第{i + 1}段：{text}"
-                        for i, text in self._confirmed
-                        if i <= state.position
-                    ][-3:],
+                    "角色已说过": self._played_comments(state),
                 },
                 ensure_ascii=False,
             )
@@ -915,14 +862,7 @@ class CoReadingRuntime:
             if previous and previous.target == activity.presentation_target:
                 self._check_revision(previous, payload)
             material_version = uuid4().hex
-            display_key = await asyncio.to_thread(
-                self._display_key, activity.presentation_target, previous
-            )
-            await asyncio.to_thread(
-                self._write,
-                self.data_dir / "materials" / f"{material_version}.json",
-                {"title": title.strip(), "passages": passages},
-            )
+            display_key = previous.display_key if previous else secrets.token_urlsafe(24)
             await self._update(
                 ReadingSession(
                     session_id=uuid4().hex,
@@ -1251,6 +1191,7 @@ class CoReadingRuntime:
             preceding = "\n\n".join(
                 state.passages[i] for i in state.preceding_positions
             )
+            played_comments = self._played_comments(state)
             if can_present() and chat_at is not None and state.judge_comments:
                 judgment = await context.llm_judge(
                     "此刻是否值得打破安静，主动分享一句有趣且不剧透的共读感受？过渡段或内容重复时保持安静。",
@@ -1259,6 +1200,7 @@ class CoReadingRuntime:
                             "title": state.title,
                             "preceding": preceding,
                             "passage": passage,
+                            "played_comments": played_comments,
                         },
                         ensure_ascii=False,
                     ),
@@ -1282,6 +1224,7 @@ class CoReadingRuntime:
                             target=state.target,
                             title=state.title,
                             preceding=preceding,
+                            played_comments=played_comments,
                             can_present=can_present,
                         ),
                     )

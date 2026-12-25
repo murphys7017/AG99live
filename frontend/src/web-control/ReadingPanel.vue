@@ -10,25 +10,25 @@ type ActiveReading = {
   position: number;
   total: number;
   rendered: boolean;
-  can_comment?: boolean;
+  can_comment: boolean;
   auto_advance: boolean;
   audience_only: boolean;
   judge_comments: boolean;
-  activity?: string;
-  waiting_for_audience?: boolean;
+  activity: string;
+  waiting_for_audience: boolean;
   hold_seconds: number;
   interaction_seconds: number;
   comment_status: string;
   comment: string;
-  delivery_turn_id?: string | null;
+  delivery_turn_id: string | null;
   error: string | null;
-  persistence_pending?: boolean;
+  persistence_pending: boolean;
   output_status: string;
   pending_position: number | null;
   display_url: string;
-  display_editor_url?: string;
+  display_editor_url: string;
   display_backend: "obs" | "subtitle";
-  obs_rendered?: boolean;
+  obs_rendered: boolean;
 };
 type ReadingView = ActiveReading | { phase: "empty" | "unavailable"; error?: string };
 type ReadingCommand = "start" | "pause" | "previous" | "next" | "comment" | "end" | "retry_persistence";
@@ -90,7 +90,7 @@ function applyView(next: ReadingView) {
     if (!sameSession || hold.value === previous?.hold_seconds) hold.value = next.hold_seconds;
     if (!sameSession || gap.value === previous?.interaction_seconds) gap.value = next.interaction_seconds;
     if (!sameSession || displayBackend.value === previous?.display_backend) {
-      displayBackend.value = next.display_backend || "obs";
+      displayBackend.value = next.display_backend;
     }
   }
   view.value = next;
@@ -277,7 +277,7 @@ async function copyUrl() {
         </div>
         <p class="reading-original">{{ current.text }}</p>
         <p v-if="current.comment" class="reading-comment">{{ current.comment }}</p>
-        <p role="status">{{ activityLabels[current.activity || ""] || (current.phase === "running" ? "当前段落已发布" : phaseLabels[current.phase]) }}<template v-if="current.comment_status !== 'pending'"> · {{ commentLabels[current.comment_status] || current.comment_status }}</template></p>
+        <p role="status">{{ activityLabels[current.activity] || (current.phase === "running" ? "当前段落已发布" : phaseLabels[current.phase]) }}<template v-if="current.comment_status !== 'pending'"> · {{ commentLabels[current.comment_status] || current.comment_status }}</template></p>
         <p v-if="current.pending_position">本轮结束后切到第 {{ current.pending_position }} 段。</p>
         <p v-if="current.error" class="reading-error" role="alert">{{ current.error === "playback_receipt_unconfirmed" ? "播放回执缺失，本轮结果待确认。" : current.error }}</p>
         <p v-if="current.comment_status === 'unknown' && current.delivery_turn_id">播放轮次 <code>{{ current.delivery_turn_id }}</code></p>
@@ -295,7 +295,6 @@ async function copyUrl() {
             </select>
           </label>
           <a
-            v-if="current.display_editor_url"
             :href="current.display_editor_url"
             target="_blank"
             rel="noopener"
@@ -320,7 +319,7 @@ async function copyUrl() {
           <button type="button" :disabled="locked || current.phase !== 'running'" @click="command('pause')">暂停</button>
           <button type="button" :disabled="locked || (current.pending_position ?? current.position) <= 1" @click="command('previous')">上一段</button>
           <button type="button" :disabled="locked || (current.pending_position ?? current.position) >= current.total" @click="command('next')">下一段</button>
-          <button type="button" :disabled="locked || !(current.can_comment ?? current.rendered) || current.output_status !== 'ready' || current.phase !== 'running' || current.comment_status === 'generating' || current.pending_position !== null" @click="command('comment')">{{ current.comment_status === "pending" ? "评论当前段" : "再评论一次" }}</button>
+          <button type="button" :disabled="locked || !current.can_comment || current.output_status !== 'ready' || current.phase !== 'running' || current.comment_status === 'generating' || current.pending_position !== null" @click="command('comment')">{{ current.comment_status === "pending" ? "评论当前段" : "再评论一次" }}</button>
           <button type="button" :disabled="locked || current.phase === 'finished'" @click="command('end')">结束</button>
         </div>
       </section>
