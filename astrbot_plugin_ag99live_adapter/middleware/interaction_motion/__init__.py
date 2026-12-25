@@ -30,13 +30,13 @@ def register_ag99live_interaction_contributors(
     if supports_interaction_result_event_filter(context):
         register_result(
             result_contributor,
-            event_filter=_include_legacy_motion_result_contributor,
+            event_filter=_include_non_stream_motion_result_contributor,
         )
     else:
         register_result(result_contributor)
 
 
-def _include_legacy_motion_result_contributor(event: Any) -> bool:
+def _include_non_stream_motion_result_contributor(event: Any) -> bool:
     return not resolve_adapter_event_context(event).persona_segment_stream_active
 
 

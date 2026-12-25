@@ -21,8 +21,8 @@ ADAPTER_PLATFORM_NAME = "olv_pet_adapter"
 ADAPTER_DISPLAY_NAME = "AG99live 桌宠适配器"
 PLUGIN_CONFIG_BASENAME = "astrbot_plugin_ag99live_adapter_config.json"
 # Keep the pre-action model lightweight by default. The control page still
-# exposes this as an override, and deployments may set an empty value to use
-# the legacy independent-motion fallback.
+# exposes this as an override, and an empty value uses the shared independent
+# motion provider.
 DEFAULT_PRE_ACTION_PROVIDER_ID = "ollama/qwen3:1.7b"
 DEFAULT_SPEECH_MS_PER_HAN_CHAR = 213
 MAX_SPEECH_MS_PER_HAN_CHAR = 2000

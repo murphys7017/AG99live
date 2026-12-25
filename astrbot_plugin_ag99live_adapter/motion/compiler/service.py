@@ -20,7 +20,10 @@ from .speech_pose import compile_speech_pose_tracks
 from .timing import resolve_motion_timing
 from ..motion_intent import normalize_motion_intent_payload
 from ...protocol.motion_runtime_context import validate_motion_runtime_context
-from ...protocol.schema_versions import MOTION_INTENT_V4_SCHEMA_VERSION
+from ...protocol.schema_versions import (
+    MOTION_INTENT_V4_SCHEMA_VERSION,
+    PARAMETER_PLAN_V3_SCHEMA_VERSION,
+)
 
 COMPILED_SEMANTIC_MOTION_SCHEMA_VERSION = "engine.compiled_semantic_motion.v1"
 
@@ -745,7 +748,7 @@ def _empty_step_plan(
     timing: Mapping[str, Any],
 ) -> dict[str, Any]:
     return {
-        "schema_version": "engine.parameter_plan.v3",
+        "schema_version": PARAMETER_PLAN_V3_SCHEMA_VERSION,
         "profile_id": profile["profile_id"],
         "profile_revision": profile["revision"],
         "model_id": profile["model_id"],

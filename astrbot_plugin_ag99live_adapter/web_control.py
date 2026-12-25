@@ -2116,13 +2116,13 @@ class WebControlPageApi:
         if error:
             return error
         motion = body.get("motion")
-        legacy_motion_valid = (
+        motion_payload_valid = (
             isinstance(motion, dict)
             and motion.get("schema_version") in (
                 MOTION_INTENT_V4_SCHEMA_VERSION, PARAMETER_PLAN_V3_SCHEMA_VERSION
             )
         )
-        if not legacy_motion_valid:
+        if not motion_payload_valid:
             return jsonify({"ok": False, "reason": "motion_preview_payload_invalid"})
         reason = await platform.request_motion_preview(
             motion,

@@ -105,7 +105,7 @@ class AdapterEventContext:
 
 
 def resolve_adapter_event_context(event: Any) -> AdapterEventContext:
-    """Return the Adapter context, refreshing it from legacy extras."""
+    """Return the Adapter context, refreshing it from the event extra boundary."""
 
     context = getattr(event, "_adapter_internal_state", None)
     if isinstance(context, AdapterEventContext):

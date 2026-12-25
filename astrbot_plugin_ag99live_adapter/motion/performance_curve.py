@@ -145,9 +145,9 @@ class PerformanceCurveRuntime:
         )
         supports_stream = self.runtime_state.supports_text_chat_stream
         if provider is not None and not supports_stream(provider):
-            # A legacy final-only provider cannot serve this stream-only
-            # feature. Treat the request as handled, but do not retain an
-            # ownership record that could block the next segment.
+            # A final-only provider cannot serve this stream-only feature.
+            # Treat the request as handled, but do not retain an ownership
+            # record that could block the next segment.
             return True
         self._requested_keys.add(key)
 

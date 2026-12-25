@@ -13,6 +13,7 @@ from threading import Lock
 from typing import Any, Literal
 
 from .compiler.service import MotionPlanService
+from ..protocol.schema_versions import MOTION_INTENT_V4_SCHEMA_VERSION
 
 _RECIPES: dict[str, dict[str, Any]] = {
     "calm_companion": {
@@ -567,7 +568,7 @@ def _compose_material_motion(
         return None
     return {
         "intent": {
-            "schema_version": "engine.motion_intent.v4",
+            "schema_version": MOTION_INTENT_V4_SCHEMA_VERSION,
             "profile_id": profile_id,
             "profile_revision": profile_revision,
             "model_id": model_id,

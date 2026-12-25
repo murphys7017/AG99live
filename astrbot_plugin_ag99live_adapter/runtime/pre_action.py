@@ -28,6 +28,7 @@ from ..prompts.pre_action import (
 )
 from ..prompts.semantic_axis_prompt import profile_prompt_axes
 from ..protocol.parser import build_message_envelope
+from ..protocol.schema_versions import MOTION_INTENT_V4_SCHEMA_VERSION
 from .motion_emotion import read_motion_emotion
 from .provider_resolution import resolve_current_chat_provider
 
@@ -175,7 +176,7 @@ class PreActionRuntime:
                         "ms": 650,
                     }
                 ],
-                "schema_version": "engine.motion_intent.v4",
+                "schema_version": MOTION_INTENT_V4_SCHEMA_VERSION,
                 "profile_id": profile["profile_id"],
                 "model_id": profile["model_id"],
                 "profile_revision": profile["revision"],
@@ -377,7 +378,7 @@ class PreActionRuntime:
                     intent = normalize_motion_intent_v4_payload(
                         {
                             **value,
-                            "schema_version": "engine.motion_intent.v4",
+                            "schema_version": MOTION_INTENT_V4_SCHEMA_VERSION,
                             "profile_id": profile["profile_id"],
                             "model_id": profile["model_id"],
                             "profile_revision": profile["revision"],
