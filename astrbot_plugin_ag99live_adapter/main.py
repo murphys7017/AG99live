@@ -150,6 +150,7 @@ class MyPlugin(Star):
         )
         from .adapters.astrbot.feature_prompt_messages import (
             FeaturePromptMessagesCollector,
+            ReadingViewerContext,
         )
 
         register_prompt_collector = getattr(
@@ -159,6 +160,7 @@ class MyPlugin(Star):
         )
         if callable(register_prompt_collector):
             register_prompt_collector(FeaturePromptMessagesCollector())
+            register_prompt_collector(ReadingViewerContext())
         else:
             logger.warning(
                 "AG99live scheduled context requires AstrBot prompt extension support."

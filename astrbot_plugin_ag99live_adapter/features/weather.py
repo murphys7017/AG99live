@@ -568,6 +568,7 @@ class WeatherRuntime:
             ):
                 await context.send_message(
                     _weather_change_message(previous, snapshot),
+                    dedup_key="weather_change", cooldown_seconds=300,
                     purpose="分享显著天气变化，提供天气相关的日常陪伴上下文。",
                     ttl_seconds=15 * 60,
                 )
@@ -807,6 +808,7 @@ class WeatherRuntime:
                 self._context.send_message(
                     f"当地时间 {day_night['local_time']} 已从{previous_label}"
                     f"进入{current_label}时段。",
+                    dedup_key=current_period, cooldown_seconds=300,
                     purpose="提供日出日落驱动的昼夜环境上下文，支持自然的日常回应。",
                     ttl_seconds=15 * 60,
                 ),

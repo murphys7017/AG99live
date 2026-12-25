@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 MAX_CSS_BYTES = 64 * 1024
 READING_KIND = "ag99live_reading"
-READING_SOURCE = "ag99live.stream_host"
+READING_SOURCE = "ag99live.adapter"
 RENDERED_KIND = "ag99live_reading_rendered"
 RENDERED_SOURCE = "ag99live.subtitle"
 RENDER_RECEIPT_TTL_SECONDS = 10

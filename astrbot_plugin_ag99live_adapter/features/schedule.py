@@ -504,11 +504,12 @@ class ScheduleRuntime:
 
         reminder_accepted = True
         if schedule["action"] in {"remind", "both"}:
-            reminder_accepted = await context.send_message(
+            result = await context.send_message(
                 self._reminder_text(schedule),
                 purpose="测试日程主动提醒",
                 ttl_seconds=15 * 60,
             )
+            reminder_accepted = result.accepted
         if not reminder_accepted:
             raise ScheduleConfigurationError("feature_message_not_accepted")
         return {
@@ -609,11 +610,13 @@ class ScheduleRuntime:
                 message = self._combined_reminder_text(reminders)
                 context = self._context
                 if message and context is not None:
-                    accepted = await context.send_message(
+                    result = await context.send_message(
                         message,
                         purpose="日程到期提醒",
+                        priority=10,
                         ttl_seconds=15 * 60,
                     )
+                    accepted = result.accepted or result.status == "suppressed"
                 else:
                     accepted = False
                 if not accepted:

@@ -1588,7 +1588,7 @@ def register_web_control_page(context: Any, plugin: Any) -> bool:
         ("/settings", api.get_settings, ["GET"], "Read AG99live adapter settings"),
         ("/settings", api.save_settings, ["POST"], "Save AG99live adapter settings"),
         ("/history", api.get_history, ["GET"], "Read AG99live conversation history"),
-        ("/reading/state", api.get_reading_state, ["GET"], "Read Stream Host reading progress"),
+        ("/reading/state", api.get_reading_state, ["GET"], "Read companion reading progress"),
         ("/reading/events", api.get_reading_events, ["GET"], "Subscribe to reading progress"),
         ("/reading/preview", api.preview_reading, ["POST"], "Preview reading passages"),
         ("/reading/material", api.save_reading, ["POST"], "Save reading material"),
@@ -1791,6 +1791,8 @@ class WebControlPageApi:
             )
         except FeatureCommandError as exc:
             return _error(exc.code, exc.status_code)
+        except ValueError as exc:
+            return _error(str(exc), 409)
         except Exception as exc:
             logger.exception(
                 "AG99live feature command failed: platform=%s feature=%s command=%s",
@@ -1865,16 +1867,10 @@ class WebControlPageApi:
                 return error
         return await self._history_response(platform, history_uid=history_uid)
 
-    def _stream_host(self):
-        metadata = self._plugin.context.get_registered_star("astrbot_plugin_ag99live_stream_host")
-        plugin = metadata.star_cls if metadata is not None and metadata.activated else None
-        if plugin is None or getattr(plugin, "reading", None) is None:
-            raise ValueError("请在 AstrBot 启用直播主持插件。")
-        return plugin
-
-    def _reading_state(self, platform_id: str) -> dict:
+    @staticmethod
+    def _reading_state(platform) -> dict:
         try:
-            return self._stream_host().reading.view(platform_id)
+            return platform.reading_runtime.view(platform.platform_id)
         except (ValueError, RuntimeError) as exc:
             return {"phase": "unavailable", "error": str(exc)}
 
@@ -1882,7 +1878,7 @@ class WebControlPageApi:
         if response := _require_dashboard_user():
             return response
         platform, error = _resolve_platform_from_query()
-        return error if error else jsonify(self._reading_state(platform.platform_id))
+        return error if error else jsonify(self._reading_state(platform))
 
     async def get_reading_events(self):
         if response := _require_dashboard_user():
@@ -1897,13 +1893,17 @@ class WebControlPageApi:
         async def events():
             previous = None
             while True:
-                state = self._reading_state(platform_id)
+                if _live_control_platform(platform_id) is not platform:
+                    return
+                state = self._reading_state(platform)
                 if state != previous:
                     yield "data: " + json.dumps(state, ensure_ascii=False) + "\n\n"
                     previous = state
                 else:
                     yield ": keep-alive\n\n"
-                await asyncio.sleep(1)
+                if state["phase"] == "unavailable":
+                    return
+                await platform.reading_runtime.wait_for_change(state.get("revision"))
 
         return StreamingResponse(
             events(), media_type="text/event-stream",
@@ -1931,13 +1931,15 @@ class WebControlPageApi:
         if error:
             return error
         try:
-            plugin = self._stream_host()
+            runtime = platform.reading_runtime
             if action == "preview":
-                plugin.reading.view(platform.platform_id)
-                return jsonify({"passages": plugin.reading.preview(body.get("text"))})
+                runtime.view(platform.platform_id)
+                return jsonify({"passages": runtime.preview(body.get("text"))})
             if action == "save":
-                return jsonify(await plugin.reading.save(platform.platform_id, body))
-            return jsonify(await plugin.reading_command(platform.platform_id, body))
+                return jsonify(await runtime.save(platform.platform_id, body))
+            return jsonify(await platform.feature_runtime.execute(
+                runtime.descriptor.id, body.get("action"), body,
+            ))
         except ValueError as exc:
             return _error(str(exc), 409)
         except RuntimeError as exc:

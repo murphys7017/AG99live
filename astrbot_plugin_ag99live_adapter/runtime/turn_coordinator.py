@@ -155,7 +155,7 @@ class TurnCoordinator:
             Callable[[], Awaitable[None]] | None
         ) = None
         self._feature_input_context_provider: (
-            Callable[[], Awaitable[list[str]]] | None
+            Callable[[str], Awaitable[list[str]]] | None
         ) = None
         self.speech_ingress = SpeechIngressService(
             media_service=self.media_service,
@@ -170,7 +170,7 @@ class TurnCoordinator:
         )
 
         self._turn_lock = asyncio.Lock()
-        self._feature_message_queue: deque[tuple[str, float]] = deque()
+        self._feature_message_queue: deque[tuple[str, float, int, Callable[[], bool]]] = deque()
         self._feature_message_drain_task: asyncio.Task[None] | None = None
         self._feature_message_is_connected: Callable[[], bool] | None = None
         self._feature_message_can_admit: Callable[[], bool] | None = None
@@ -238,7 +238,9 @@ class TurnCoordinator:
     async def send_feature_message(
         self,
         text: str,
-        ttl_seconds: float = 300.0,
+        ttl_seconds: float,
+        priority: int,
+        current: Callable[[], bool],
     ) -> bool:
         content = str(text or "").strip()
         if (
@@ -265,7 +267,12 @@ class TurnCoordinator:
             float(ttl_seconds),
             _FEATURE_MESSAGE_TTL_LIMIT_SECONDS,
         )
-        self._feature_message_queue.append((content, expires_at))
+        queue = self._feature_message_queue
+        # Never overtake an item already being admitted under the turn lock.
+        draining = self._feature_message_drain_task
+        first = int(bool(draining and not draining.done() and queue))
+        index = next((i for i, item in enumerate(queue) if i >= first and item[2] < priority), len(queue))
+        queue.insert(index, (content, expires_at, priority, current))
         self._schedule_feature_message_drain()
         return True
 
@@ -275,7 +282,7 @@ class TurnCoordinator:
             return
         now = monotonic()
         self._feature_message_queue = deque(
-            item for item in self._feature_message_queue if item[1] > now
+            item for item in self._feature_message_queue if item[1] > now and item[3]()
         )
 
     def _schedule_feature_message_drain(self) -> None:
@@ -328,8 +335,8 @@ class TurnCoordinator:
         if is_connected is None or can_admit is None:
             return
         while self._feature_message_queue:
-            text, expires_at = self._feature_message_queue[0]
-            if expires_at <= monotonic():
+            text, expires_at, _, current = self._feature_message_queue[0]
+            if expires_at <= monotonic() or not current():
                 self._feature_message_queue.popleft()
                 continue
             if not is_connected() or not can_admit():
@@ -342,7 +349,7 @@ class TurnCoordinator:
                 admitted = await self._commit_inbound_message(
                     message_obj,
                     turn_id=f"feature:{uuid4().hex}",
-                    can_admit=can_admit,
+                    can_admit=lambda guard=current: guard() and can_admit(),
                 )
             except asyncio.CancelledError:
                 raise
@@ -706,10 +713,13 @@ class TurnCoordinator:
 
     async def begin_proactive_output_turn(
         self, *, turn_id: str | None = None, event: Any | None = None,
+        can_present: Callable[[], bool] | None = None,
     ) -> str:
         """Create and announce a frontend turn for an AstrBot proactive send."""
         core_id = self._require_turn_id_value(turn_id) if event is not None else turn_id
         async with self._turn_lock:
+            if can_present is not None and not can_present():
+                raise RuntimeError("proactive_output_target_busy")
             if event is not None and event.session_id != self.session_state.client_uid:
                 raise RuntimeError("presentation_session_mismatch")
             if core_id and (
@@ -748,7 +758,7 @@ class TurnCoordinator:
 
     def set_feature_input_context_provider(
         self,
-        provider: Callable[[], Awaitable[list[str]]] | None,
+        provider: Callable[[str], Awaitable[list[str]]] | None,
     ) -> None:
         self._feature_input_context_provider = provider
 
@@ -1003,7 +1013,7 @@ class TurnCoordinator:
                     provider = self._feature_input_context_provider
                     if provider is not None:
                         try:
-                            prompt_messages = await provider()
+                            prompt_messages = await provider(message_obj.message_str)
                         except asyncio.CancelledError:
                             raise
                         except Exception:

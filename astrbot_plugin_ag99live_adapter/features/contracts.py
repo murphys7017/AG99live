@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol, TypeAlias
+from typing import Any, Literal, Protocol, TypeAlias
 
 from .events import FeatureEvent, FeatureEventHandler
 from .state import FeatureStateEntry, FeatureStatePool
@@ -14,6 +14,57 @@ FEATURE_PROMPT_MESSAGES_EXTRA_KEY = "_ag99live_feature_prompt_messages"
 FeatureTaskSpawner: TypeAlias = Callable[
     [Awaitable[Any], str | None],
     asyncio.Task[Any],
+]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Commentary:
+    request_id: str
+    target: str
+    title: str
+    preceding: str
+    can_present: Callable[[], bool]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FeatureCandidate:
+    text: str
+    purpose: str
+    ttl_seconds: float = 300.0
+    priority: int = 0
+    dedup_key: str = ""
+    cooldown_seconds: float = 0.0
+    commentary: Commentary | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureResult:
+    status: Literal[
+        "queued",
+        "suppressed",
+        "played",
+        "silent",
+        "busy",
+        "rejected",
+        "failed",
+        "unknown",
+    ]
+    accepted: bool = False
+    turn_id: str | None = None
+    delivery_turn_id: str | None = None
+    text: str = ""
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Judgment:
+    allow: bool | None
+    reason: str
+
+
+FeatureJudge = Callable[[str, str], Awaitable[Judgment]]
+FeatureCommentarySubmitter = Callable[
+    [Commentary, str, Callable[[], bool]], Awaitable[FeatureResult]
 ]
 
 
@@ -95,9 +146,11 @@ class FeatureContext:
         [str, FeatureEventHandler],
         Callable[[], None],
     ] = field(repr=False)
-    send_message_handler: Callable[[str, str, float], Awaitable[bool]] = field(
+    submit_handler: Callable[[FeatureCandidate], Awaitable[FeatureResult]] = field(
         repr=False
     )
+    proactive_allowed: Callable[[], bool] = field(repr=False)
+    llm_judge: FeatureJudge = field(repr=False)
 
     def spawn(
         self,
@@ -136,14 +189,29 @@ class FeatureContext:
     ) -> Callable[[], None]:
         return self.subscribe_handler(kind, handler)
 
+    async def submit(self, candidate: FeatureCandidate) -> FeatureResult:
+        return await self.submit_handler(candidate)
+
     async def send_message(
         self,
         text: str,
         *,
         purpose: str,
         ttl_seconds: float = 300.0,
-    ) -> bool:
-        return await self.send_message_handler(text, purpose, ttl_seconds)
+        priority: int = 0,
+        dedup_key: str = "",
+        cooldown_seconds: float = 0.0,
+    ) -> FeatureResult:
+        return await self.submit(
+            FeatureCandidate(
+                text=text,
+                purpose=purpose,
+                ttl_seconds=ttl_seconds,
+                priority=priority,
+                dedup_key=dedup_key,
+                cooldown_seconds=cooldown_seconds,
+            )
+        )
 
     def set_state(
         self,
@@ -202,8 +270,14 @@ class FeatureCommandError(ValueError):
 
 __all__ = [
     "FEATURE_PROMPT_MESSAGES_EXTRA_KEY",
+    "Commentary",
+    "FeatureCandidate",
+    "FeatureJudge",
+    "FeatureResult",
+    "Judgment",
     "FeatureCommandDescriptor",
     "FeatureCommandError",
+    "FeatureCommentarySubmitter",
     "FeatureContext",
     "FeatureDescriptor",
     "FeatureModule",

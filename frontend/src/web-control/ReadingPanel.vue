@@ -12,6 +12,8 @@ type ActiveReading = {
   rendered: boolean;
   can_comment?: boolean;
   auto_advance: boolean;
+  audience_only: boolean;
+  judge_comments: boolean;
   activity?: string;
   waiting_for_audience?: boolean;
   hold_seconds: number;
@@ -30,7 +32,7 @@ type ActiveReading = {
 };
 type ReadingView = ActiveReading | { phase: "empty" | "unavailable"; error?: string };
 type ReadingCommand = "start" | "pause" | "previous" | "next" | "comment" | "end" | "retry_persistence";
-type ReadingRhythm = Pick<ActiveReading, "auto_advance" | "hold_seconds" | "interaction_seconds">;
+type ReadingRhythm = Pick<ActiveReading, "auto_advance" | "audience_only" | "judge_comments" | "hold_seconds" | "interaction_seconds">;
 
 const props = defineProps<{ platformId: string }>();
 const view = ref<ReadingView>();
@@ -39,6 +41,9 @@ const title = ref("");
 const text = ref("");
 const passages = ref<string[]>([]);
 const auto = ref(false);
+const audienceOnly = ref(false);
+const judgeComments = ref(false);
+const expanded = ref(false);
 const hold = ref(25);
 const gap = ref(3);
 const displayBackend = ref<ActiveReading["display_backend"]>("obs");
@@ -56,14 +61,15 @@ const commentLabels: Record<string, string> = {
 const outputLabels: Record<string, string> = {
   ready: "角色空闲", busy: "角色忙碌", presentation_offline: "桌面端离线",
   commentary_target_unavailable: "角色暂不支持共读",
-  presentation_session_mismatch: "直播配置与桌面端会话不一致",
+  presentation_session_mismatch: "当前角色与桌面端会话不一致",
 };
 const activityLabels: Record<string, string> = {
   audience: "等待观众活动 · 已留书签",
   conversation: "正在闲聊 · 已留书签", discussion: "正在聊这一段",
   reading: "阅读中",
+  muted: "主动对话已静默 · 对桌宠说“可以说话了”可恢复",
 };
-const locked = computed(() => !props.platformId || busy.value || view.value?.phase === "unavailable");
+const locked = computed(() => !props.platformId || busy.value || !view.value || view.value.phase === "unavailable");
 let generation = 0;
 let subscription: string | undefined;
 
@@ -79,6 +85,8 @@ function applyView(next: ReadingView) {
     if (previous && next.revision < previous.revision) return;
     const sameSession = previous?.session_id === next.session_id;
     if (!sameSession || auto.value === previous?.auto_advance) auto.value = next.auto_advance;
+    if (!sameSession || audienceOnly.value === previous?.audience_only) audienceOnly.value = next.audience_only;
+    if (!sameSession || judgeComments.value === previous?.judge_comments) judgeComments.value = next.judge_comments;
     if (!sameSession || hold.value === previous?.hold_seconds) hold.value = next.hold_seconds;
     if (!sameSession || gap.value === previous?.interaction_seconds) gap.value = next.interaction_seconds;
     if (!sameSession || displayBackend.value === previous?.display_backend) {
@@ -99,7 +107,7 @@ function disconnect() {
 async function refresh() {
   disconnect();
   const platform = props.platformId;
-  if (!platform) return;
+  if (!platform || !expanded.value || document.hidden) return;
   const attempt = generation;
   error.value = "";
   try {
@@ -109,6 +117,7 @@ async function refresh() {
     const initial = await api.apiGet<ReadingView>("control/reading/state", params);
     if (attempt !== generation) return;
     applyView(initial);
+    if (initial.phase === "unavailable") return;
     const id = await api.subscribeSSE("control/reading/events", {
       onMessage: (event) => {
         if (attempt !== generation) return;
@@ -129,6 +138,15 @@ async function refresh() {
   }
 }
 
+function toggle(event: Event) {
+  if (event.target instanceof HTMLDetailsElement) expanded.value = event.target.open;
+}
+function syncSubscription() {
+  if (!expanded.value || document.hidden) disconnect();
+  else void refresh();
+}
+document.addEventListener("visibilitychange", syncSubscription);
+watch(expanded, syncSubscription);
 watch(() => props.platformId, () => {
   view.value = undefined;
   title.value = "";
@@ -138,7 +156,10 @@ watch(() => props.platformId, () => {
   void refresh();
 }, { immediate: true });
 watch(text, () => { passages.value = []; });
-onBeforeUnmount(disconnect);
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", syncSubscription);
+  disconnect();
+});
 
 async function perform<T>(endpoint: string, data: object): Promise<T | undefined> {
   if (locked.value) return;
@@ -194,6 +215,8 @@ async function command(action: ReadingCommand) {
   const rhythm: Partial<ReadingRhythm> = {};
   if (action === "start") {
     if (auto.value !== session.auto_advance) rhythm.auto_advance = auto.value;
+    if (audienceOnly.value !== session.audience_only) rhythm.audience_only = audienceOnly.value;
+    if (judgeComments.value !== session.judge_comments) rhythm.judge_comments = judgeComments.value;
     if (hold.value !== session.hold_seconds) rhythm.hold_seconds = hold.value;
     if (gap.value !== session.interaction_seconds) rhythm.interaction_seconds = gap.value;
   }
@@ -221,6 +244,8 @@ async function copyUrl() {
 </script>
 
 <template>
+  <details class="web-control-feature__settings" @toggle.self="toggle">
+    <summary>材料、阅读进度与评论</summary>
   <div class="reading-panel">
     <div class="reading-row">
       <button type="button" :disabled="!platformId || busy" @click="refresh">刷新</button>
@@ -279,9 +304,13 @@ async function copyUrl() {
         <p class="reading-help">两种方式使用同一个共读地址；选择只记录当前展示方式，阅读节奏不依赖 OBS 展示回执。</p>
         <div class="reading-row reading-options">
           <label><input v-model="auto" type="checkbox" :disabled="locked"> 自动共读</label>
+          <label><input v-model="audienceOnly" type="checkbox" :disabled="locked || !auto"> 仅有直播观众活动时自动共读</label>
+          <label><input v-model="judgeComments" type="checkbox" :disabled="locked || !auto"> 自动评论前请模型判断是否值得说</label>
           <label>最短阅读时间 <input v-model.number="hold" type="number" min="5" max="300" :disabled="locked"> 秒</label>
           <label>互动窗口 <input v-model.number="gap" type="number" min="1" max="30" :disabled="locked"> 秒</label>
         </div>
+        <p v-if="auto && judgeComments" class="reading-help">使用当前会话的聊天模型额外判断一次。判断失败时停在当前段，手动评论不经过此判断。</p>
+        <p v-if="['unknown', 'failed', 'rejected'].includes(current.comment_status)" class="reading-help">本段不会自动重播或翻页。请先点“继续”，再手动评论，或直接切换段落。</p>
         <div v-if="current.persistence_pending" class="reading-row">
           <p class="reading-error" role="alert">共读结果待保存。</p>
           <button type="button" :disabled="locked" @click="command('retry_persistence')">重试保存</button>
@@ -297,10 +326,16 @@ async function copyUrl() {
       </section>
     </template>
   </div>
+  </details>
 </template>
 
 <style scoped>
-.reading-panel, .reading-panel details, .reading-current { display: grid; gap: 12px; }
+.reading-panel, .reading-current { display: grid; gap: 12px; min-width: 0; margin-top: 12px; }
+.reading-panel details[open] { display: grid; gap: 12px; }
+.reading-panel :is(input:not([type="checkbox"]), textarea, select, button) { font: inherit; color: inherit; background: #151b1e; border: 1px solid #47554f; border-radius: 5px; padding: 7px 10px; box-sizing: border-box; }
+.reading-panel button:enabled { cursor: pointer; color: #152c23; background: #b9d7c9; }
+.reading-panel button:disabled { opacity: .55; }
+.reading-panel a { color: #b9d7c9; }
 .reading-panel summary { margin-bottom: 12px; cursor: pointer; }
 .reading-panel label { display: grid; gap: 6px; }
 .reading-panel input:not([type="checkbox"]), .reading-panel textarea { width: 100%; }

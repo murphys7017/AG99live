@@ -3,12 +3,19 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from math import isfinite
+from time import monotonic
 from typing import Any
 
 from .contracts import (
+    FeatureCandidate,
     FeatureCommandError,
+    FeatureCommentarySubmitter,
     FeatureContext,
+    FeatureDescriptor,
+    FeatureJudge,
     FeatureModule,
+    FeatureResult,
     FeatureStatus,
     ManagedFeature,
 )
@@ -16,9 +23,8 @@ from .events import FeatureEvent, FeatureEventBus, FeatureEventHandler
 from .state import FeatureStatePool
 from .values import snapshot_json_value
 
-
 _logger = logging.getLogger(__name__)
-FeatureMessageSender = Callable[[str, float], Awaitable[bool]]
+FeatureMessageSender = Callable[[str, float, int, Callable[[], bool]], Awaitable[bool]]
 
 
 class FeatureRuntimeManager:
@@ -29,11 +35,19 @@ class FeatureRuntimeManager:
         *,
         platform_id: str,
         send_message: FeatureMessageSender,
+        submit_commentary: FeatureCommentarySubmitter,
+        llm_judge: FeatureJudge,
     ) -> None:
         self.platform_id = str(platform_id or "").strip()
         if not self.platform_id:
             raise ValueError("feature_manager_platform_id_required")
         self._send_message = send_message
+        self._submit_commentary = submit_commentary
+        self._judge = llm_judge
+        self._cooldowns: dict[tuple[str, str], float] = {}
+        self._inflight: set[tuple[str, str]] = set()
+        self._muted_until = 0.0
+        self._epoch = 0
         self.events = FeatureEventBus()
         self.states = FeatureStatePool()
         self._features: dict[str, ManagedFeature] = {}
@@ -65,19 +79,20 @@ class FeatureRuntimeManager:
                         _record, awaitable, name
                     ),
                     publish_handler=self.events.publish,
-                    subscribe_handler=lambda kind, handler, _record=record: self._subscribe_event(
-                        _record,
-                        kind,
-                        handler,
-                    ),
-                    send_message_handler=lambda text, purpose, ttl, _record=record: (
-                        self._send_feature_message(
+                    subscribe_handler=lambda kind, handler, _record=record: (
+                        self._subscribe_event(
                             _record,
-                            text,
-                            purpose,
-                            ttl,
+                            kind,
+                            handler,
                         )
                     ),
+                    submit_handler=lambda candidate, _record=record: self._submit(
+                        _record.descriptor, candidate, _record
+                    ),
+                    proactive_allowed=lambda _record=record: (
+                        self._available(_record) and monotonic() >= self._muted_until
+                    ),
+                    llm_judge=self._judge,
                 )
                 record.phase = "starting"
                 record.started = True
@@ -140,6 +155,8 @@ class FeatureRuntimeManager:
                 self._clear_event_subscriptions(record)
                 record.started = False
                 record.phase = "stopped"
+        self._epoch += 1
+        self._cooldowns.clear()
         self.states.clear_scope(self.platform_id)
         self.events.clear_scope(self.platform_id)
         if cancellation_requested:
@@ -161,37 +178,86 @@ class FeatureRuntimeManager:
         record.event_unsubscribers.append(unsubscribe)
         return unsubscribe
 
-    async def _send_feature_message(
-        self,
-        record: ManagedFeature,
-        text: str,
-        purpose: str,
-        ttl_seconds: float,
-    ) -> bool:
-        content = str(text or "").strip()
-        purpose_text = str(purpose or "").strip()
-        if not content or not purpose_text:
-            return False
-        message = (
-            "【消息来源说明】\n"
-            "这是一条由 AG99live 桌面陪伴功能主动发起的系统消息，"
-            "代表功能提供的上下文，不是用户直接输入。\n"
-            f"来源功能：{record.descriptor.label}（{record.descriptor.id}）\n"
-            f"作用：{purpose_text}\n"
-            "请结合正文自然回应，不要复述本说明。\n"
-            f"正文：{content}"
+    def _available(self, record: ManagedFeature | None) -> bool:
+        return self._started and (
+            record is None or record.phase in {"starting", "running"}
         )
+
+    async def _submit(
+        self,
+        descriptor: FeatureDescriptor,
+        candidate: FeatureCandidate,
+        record: ManagedFeature | None = None,
+    ) -> FeatureResult:
+        now = monotonic()
+        if not self._available(record):
+            return FeatureResult("rejected", reason="feature_stopped")
+        if (
+            not candidate.text.strip()
+            or not candidate.purpose.strip()
+            or not isfinite(candidate.ttl_seconds)
+            or candidate.ttl_seconds <= 0
+            or not isfinite(candidate.cooldown_seconds)
+            or candidate.cooldown_seconds < 0
+        ):
+            return FeatureResult("rejected", reason="invalid_candidate")
+        if now < self._muted_until:
+            return FeatureResult("suppressed", reason="muted")
+        key = (descriptor.id, candidate.dedup_key or candidate.purpose)
+        self._cooldowns = {k: t for k, t in self._cooldowns.items() if t > now}
+        if key in self._inflight or key in self._cooldowns:
+            return FeatureResult("suppressed", reason="duplicate")
+        deadline = now + candidate.ttl_seconds
+        epoch = self._epoch
+
+        def current() -> bool:
+            return (
+                self._available(record)
+                and epoch == self._epoch
+                and monotonic() < deadline
+            )
+
+        self._inflight.add(key)
         try:
-            return bool(await self._send_message(message, ttl_seconds))
-        except asyncio.CancelledError:
-            raise
+            request = candidate.commentary
+            if request is not None:
+
+                def can_present() -> bool:
+                    return current() and request.can_present()
+
+                if not can_present():
+                    return FeatureResult("busy", reason="not_current")
+                result = await self._submit_commentary(
+                    request, candidate.text, can_present
+                )
+            else:
+                message = (
+                    "【消息来源说明】\n这是一条由 AG99live 桌面陪伴功能主动发起的系统消息，"
+                    "代表功能提供的上下文，不是用户直接输入。\n"
+                    f"来源功能：{descriptor.label}（{descriptor.id}）\n"
+                    f"作用：{candidate.purpose}\n请结合正文自然回应，不要复述本说明。\n"
+                    f"正文：{candidate.text.strip()}"
+                )
+                queued = await self._send_message(
+                    message, candidate.ttl_seconds, candidate.priority, current
+                )
+                result = (
+                    FeatureResult("queued", True)
+                    if queued
+                    else FeatureResult("rejected", reason="queue_unavailable")
+                )
+            if result.accepted and candidate.cooldown_seconds:
+                self._cooldowns[key] = monotonic() + candidate.cooldown_seconds
+            return result
         except Exception:
             _logger.exception(
-                "Feature message submission failed: feature=%s platform=%s",
-                record.descriptor.id,
+                "Feature submission failed: feature=%s platform=%s",
+                descriptor.id,
                 self.platform_id,
             )
-            return False
+            return FeatureResult("failed", reason="submission_failed")
+        finally:
+            self._inflight.discard(key)
 
     @staticmethod
     def _clear_event_subscriptions(record: ManagedFeature) -> None:
@@ -213,6 +279,8 @@ class FeatureRuntimeManager:
         record: ManagedFeature,
         awaitable: Any,
         name: str | None,
+        *,
+        background: bool = True,
     ) -> asyncio.Task:
         if record.phase not in {"registered", "starting", "running"}:
             close = getattr(awaitable, "close", None)
@@ -224,12 +292,10 @@ class FeatureRuntimeManager:
             name=name or f"ag99live-feature:{record.descriptor.id}",
         )
         record.tasks.add(task)
-        task.add_done_callback(
-            lambda completed, _record=record: self._task_finished(
-                _record,
-                completed,
+        if background:
+            task.add_done_callback(
+                lambda completed: self._task_finished(record, completed)
             )
-        )
         return task
 
     def _task_finished(
@@ -304,12 +370,15 @@ class FeatureRuntimeManager:
             raise FeatureCommandError("feature_not_found", status_code=404)
         if not self._started or record.phase != "running":
             raise FeatureCommandError("feature_unavailable")
-        if command_id not in {command.id for command in record.descriptor.commands}:
+        if not isinstance(command_id, str) or command_id not in {
+            command.id for command in record.descriptor.commands
+        }:
             raise FeatureCommandError("feature_command_not_found", status_code=404)
         task = self._spawn_task(
             record,
             record.module.execute(command_id, arguments or {}),
             f"ag99live-feature-command:{feature_id}:{command_id}",
+            background=False,  # The caller awaits the task and handles command errors.
         )
         try:
             result = await task
@@ -322,23 +391,29 @@ class FeatureRuntimeManager:
     async def send_test_message(self) -> bool:
         if not self._started:
             raise FeatureCommandError("feature_unavailable")
-        text = (
-            "【消息来源说明】\n"
-            "这是一条由 AG99live 桌面陪伴功能主动发起的系统消息，"
-            "用于测试主动对话链路，不是用户直接输入。\n"
-            "来源功能：陪伴功能测试（feature_test）\n"
-            "作用：验证主动消息是否能进入现有对话并驱动桌宠表现。\n"
-            "请结合正文自然回应，不要复述本说明。\n"
-            "正文：这是一次主动对话测试。请像平时陪伴用户一样自然地和我交流，"
-            "不要说明这是测试消息。"
+        result = await self._submit(
+            FeatureDescriptor("feature_test", "陪伴功能测试", "测试主动对话链路"),
+            FeatureCandidate(
+                text="这是一次主动对话测试。请像平时陪伴用户一样自然地和我交流，不要说明这是测试消息。",
+                purpose="验证主动消息是否能进入现有对话并驱动桌宠表现。",
+                ttl_seconds=900,
+            ),
         )
-        if not await self._send_message(text, 15 * 60):
-            raise FeatureCommandError("feature_message_not_accepted", status_code=409)
+        if not result.accepted:
+            raise FeatureCommandError(
+                result.reason or "feature_message_not_accepted", status_code=409
+            )
         return True
 
-    async def consume_input_context(self) -> list[str]:
+    async def consume_input_context(self, user_text: str = "") -> list[str]:
         if not self._started:
             return []
+        intent = (user_text or "").strip(" 。！!，,呀吧")
+        if intent in {"先闭嘴", "闭嘴", "先安静", "先别说话", "不要打扰我", "别打扰我"}:
+            self._muted_until = monotonic() + 1800
+            self._epoch += 1
+        elif intent in {"可以说话了", "继续聊", "继续共读", "继续读"}:
+            self._muted_until = 0.0
 
         messages: list[str] = []
         for record in self._features.values():

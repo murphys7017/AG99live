@@ -698,9 +698,10 @@ class OLVPetPlatformEvent(AstrMessageEvent):
             await super().send(message)
 
     async def begin_plugin_commentary_output(self) -> bool:
+        turn_id = self._adapter_internal_state.core_turn_id
         try:
             await self.adapter.turn_coordinator.begin_proactive_output_turn(
-                turn_id=self._adapter_internal_state.core_turn_id, event=self,
+                turn_id=turn_id, event=self, can_present=self.adapter.commentary_guard(turn_id),
             )
         except RuntimeError as exc:
             if str(exc) != "proactive_output_target_busy":

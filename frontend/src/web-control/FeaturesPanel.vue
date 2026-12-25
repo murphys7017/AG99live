@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
+import ReadingPanel from "./ReadingPanel.vue";
 import SchedulePanel from "./SchedulePanel.vue";
 import SettingsForm from "./SettingsForm.vue";
 import type {
@@ -75,6 +76,8 @@ function phaseLabel(phase: string): string {
     day: "白天",
     disabled: "已关闭",
     failed: "启动失败",
+    faulted: "异常暂停",
+    finished: "已结束",
     ready: "可用",
     registered: "等待启动",
     running: "运行中",
@@ -153,6 +156,9 @@ function featureErrorMessage(cause: unknown): string {
     weather_refresh_too_soon: "手动刷新间隔至少为 60 秒。",
     weather_refresh_blocked: "天气请求已暂停，请先修正凭据或等待限流冷却结束。",
     feature_message_not_accepted: "主动消息未进入队列，请检查桌面端连接或当前对话状态。",
+    queue_unavailable: "主动消息未进入队列，请检查桌面端连接或当前对话状态。",
+    muted: "主动对话已静默，请先对桌宠说“可以说话了”。",
+    duplicate: "刚刚已提交相同消息，请稍后再试。",
     feature_unavailable: "陪伴功能运行时尚未启动。",
   };
   return messages[code] ?? code;
@@ -347,7 +353,8 @@ onBeforeUnmount(() => {
             <span v-else>{{ attribution }}</span>
           </template>
         </p>
-        <footer>
+        <ReadingPanel v-if="feature.id === 'text_co_reading'" :key="platformId" :platform-id="platformId" />
+        <footer v-else>
           <button
             v-for="command in feature.commands"
             :key="command.id"
