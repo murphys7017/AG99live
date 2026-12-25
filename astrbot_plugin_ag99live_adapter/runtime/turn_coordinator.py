@@ -1072,6 +1072,17 @@ class TurnCoordinator:
                         },
                     )
                 )
+            except asyncio.CancelledError:
+                await self._rollback_feature_input_context(current_turn_id)
+                self._require_interaction_orchestrator().remove_active_event(
+                    current_turn_id
+                )
+                await self._finish_turn(
+                    turn_id=current_turn_id,
+                    success=False,
+                    reason="event_commit_cancelled",
+                )
+                raise
             except Exception:
                 await self._rollback_feature_input_context(current_turn_id)
                 self._require_interaction_orchestrator().remove_active_event(

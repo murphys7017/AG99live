@@ -390,6 +390,14 @@ class ScheduleRuntime:
             for item in self._pending_contexts
             if item.get("schedule_id") in context_ids
         ]
+        pending_keys = {
+            (
+                str(item.get("schedule_id") or ""),
+                str(item.get("occurrence") or ""),
+            )
+            for item in self._pending_contexts
+        }
+        self._reserved_contexts.intersection_update(pending_keys)
         self._changed.set()
 
     def list_schedules(self) -> list[dict[str, Any]]:
@@ -751,6 +759,14 @@ class ScheduleRuntime:
             if isinstance(item.get("created_at"), (int, float))
             and now_epoch - float(item["created_at"]) <= _CONTEXT_TTL_SECONDS
         ]
+        pending_keys = {
+            (
+                str(item.get("schedule_id") or ""),
+                str(item.get("occurrence") or ""),
+            )
+            for item in self._pending_contexts
+        }
+        self._reserved_contexts.intersection_update(pending_keys)
 
     async def _save_state(self) -> None:
         payload = {
