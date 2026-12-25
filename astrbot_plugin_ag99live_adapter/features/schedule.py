@@ -15,9 +15,9 @@ from typing import Any
 from .contracts import (
     FeatureContext,
     FeatureDescriptor,
+    FeatureInputContextLease,
     FeatureStatus,
 )
-
 
 _logger = logging.getLogger(__name__)
 _FEATURE_ID = "schedule"
@@ -368,6 +368,7 @@ class ScheduleRuntime:
         self._state_loaded = False
         self._fired: dict[str, dict[str, Any]] = {}
         self._pending_contexts: list[dict[str, Any]] = []
+        self._reserved_contexts: set[tuple[str, str]] = set()
         self.replace_schedules(schedules or [])
 
     def replace_schedules(self, schedules: Any) -> None:
@@ -453,17 +454,66 @@ class ScheduleRuntime:
             ),
         )
 
-    async def consume_input_context(self) -> str | None:
+    async def prepare_input_context(self) -> FeatureInputContextLease | None:
         now_epoch = time()
         async with self._state_lock:
             self._prune_pending_contexts(now_epoch)
-            if not self._pending_contexts:
+            selected = [
+                item
+                for item in self._pending_contexts
+                if (
+                    str(item.get("schedule_id") or ""),
+                    str(item.get("occurrence") or ""),
+                )
+                not in self._reserved_contexts
+            ][-_MAX_PENDING_CONTEXTS:]
+            if not selected:
                 return None
 
-            selected = self._pending_contexts[-_MAX_PENDING_CONTEXTS:]
-            self._pending_contexts.clear()
-            await self._save_state()
+            keys = {
+                (
+                    str(item.get("schedule_id") or ""),
+                    str(item.get("occurrence") or ""),
+                )
+                for item in selected
+            }
+            self._reserved_contexts.update(keys)
 
+        content = self._format_input_context(selected)
+
+        async def acknowledge() -> None:
+            async with self._state_lock:
+                self._pending_contexts = [
+                    item
+                    for item in self._pending_contexts
+                    if (
+                        str(item.get("schedule_id") or ""),
+                        str(item.get("occurrence") or ""),
+                    )
+                    not in keys
+                ]
+                self._reserved_contexts.difference_update(keys)
+                await self._save_state()
+
+        async def rollback() -> None:
+            async with self._state_lock:
+                self._reserved_contexts.difference_update(keys)
+
+        return FeatureInputContextLease(
+            text=content,
+            acknowledge=acknowledge,
+            rollback=rollback,
+        )
+
+    async def consume_input_context(self) -> str | None:
+        lease = await self.prepare_input_context()
+        if lease is None:
+            return None
+        await lease.acknowledge()
+        return lease.text
+
+    @staticmethod
+    def _format_input_context(items: Sequence[Mapping[str, Any]]) -> str:
         blocks = [
             (
                 "【日程情境】\n"
@@ -472,7 +522,7 @@ class ScheduleRuntime:
                 "以上由 AG99live 日程功能提供，仅作为本轮回复的辅助情境，"
                 "不是用户原话或历史消息。请自然结合，不要复述提示。"
             )
-            for item in selected
+            for item in items
         ]
         content = "\n\n".join(blocks)
         if len(content) <= _MAX_PROMPT_CONTEXT_LENGTH:
@@ -655,7 +705,7 @@ class ScheduleRuntime:
                             self._changed.wait(),
                             timeout=_REMINDER_RETRY_SECONDS,
                         )
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         pass
                 else:
                     await self._changed.wait()
@@ -669,7 +719,7 @@ class ScheduleRuntime:
                 delay = min(delay, _REMINDER_RETRY_SECONDS)
             try:
                 await asyncio.wait_for(self._changed.wait(), timeout=delay)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     def _add_pending_context(

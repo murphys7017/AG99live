@@ -363,6 +363,27 @@ def get_platform_feature_settings(
     return deepcopy(dict(feature_settings)) if isinstance(feature_settings, Mapping) else {}
 
 
+def get_effective_platform_feature_settings(
+    platform_id: str,
+    feature_id: str,
+    *,
+    fallback_section: str | None = None,
+) -> dict[str, Any]:
+    """Return global feature defaults overlaid by one platform's overrides.
+
+    Feature policy may vary per Adapter platform, while credentials and shared
+    external-service settings remain in the plugin-level section. Callers must
+    pass the explicit fallback section instead of relying on feature IDs being
+    identical to configuration keys.
+    """
+    config = get_plugin_config_snapshot().config
+    base_key = str(fallback_section or feature_id or "").strip()
+    base = config.get(base_key) if base_key else None
+    result = deepcopy(dict(base)) if isinstance(base, Mapping) else {}
+    result.update(get_platform_feature_settings(platform_id, feature_id))
+    return result
+
+
 def persist_platform_feature_settings(
     platform_id: str,
     feature_id: str,
@@ -384,6 +405,37 @@ def persist_platform_feature_settings(
             platform_settings = {}
             feature_root[platform_key] = platform_settings
         platform_settings[feature_key] = deepcopy(dict(settings))
+        _write_plugin_config_locked(config)
+
+
+def persist_platform_feature_settings_batch(
+    platform_id: str,
+    settings_by_feature: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """Persist several platform feature overlays in one config write."""
+    platform_key = str(platform_id or "").strip()
+    if not platform_key or not isinstance(settings_by_feature, Mapping):
+        raise ValueError("feature_settings_identity_required")
+
+    normalized: dict[str, dict[str, Any]] = {}
+    for feature_id, settings in settings_by_feature.items():
+        feature_key = str(feature_id or "").strip()
+        if not feature_key or not isinstance(settings, Mapping):
+            raise ValueError("feature_settings_invalid")
+        normalized[feature_key] = deepcopy(dict(settings))
+
+    with _state_lock:
+        config = deepcopy(get_plugin_config_snapshot().config)
+        feature_root = config.get(ADAPTER_FEATURE_CONFIG_KEY)
+        if not isinstance(feature_root, dict):
+            feature_root = {}
+            config[ADAPTER_FEATURE_CONFIG_KEY] = feature_root
+        platform_settings = feature_root.get(platform_key)
+        if not isinstance(platform_settings, dict):
+            platform_settings = {}
+            feature_root[platform_key] = platform_settings
+        for feature_key, settings in normalized.items():
+            platform_settings[feature_key] = settings
         _write_plugin_config_locked(config)
 
 

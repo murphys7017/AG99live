@@ -41,9 +41,13 @@ from .runtime.plugin_runtime import (
     DEFAULT_SPEECH_MS_PER_HAN_CHAR,
     MAX_SPEECH_MS_PER_HAN_CHAR,
     apply_plugin_config_patch,
+    get_effective_platform_feature_settings,
     get_live_control_platform,
     get_plugin_context,
+    get_plugin_config_snapshot,
+    get_platform_feature_settings,
     persist_platform_feature_settings,
+    persist_platform_feature_settings_batch,
     get_persisted_desktop_settings,
     reconcile_control_platforms,
     restore_plugin_config_if_current,
@@ -944,6 +948,17 @@ _FIELDS_BY_PATH = {
     for section in CONFIG_SCHEMA
     for field in section.fields
 }
+_PLATFORM_FEATURE_FIELDS: dict[str, frozenset[str] | None] = {
+    "focus_companion": None,
+    "weather": frozenset(
+        {
+            "enabled",
+            "proactive_enabled",
+            "day_night_enabled",
+            "day_night_proactive_enabled",
+        }
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -1576,6 +1591,8 @@ def register_web_control_page(context: Any, plugin: Any) -> bool:
     routes = (
         ("/overview", api.get_overview, ["GET"], "AG99live control page overview"),
         ("/features", api.get_features, ["GET"], "Read Adapter feature status"),
+        ("/features/settings", api.get_feature_settings, ["GET"], "Read platform feature settings"),
+        ("/features/settings", api.save_feature_settings, ["POST"], "Save platform feature settings"),
         ("/features/schedules", api.get_schedules, ["GET"], "Read Adapter schedules"),
         ("/features/schedules", api.save_schedules, ["POST"], "Save Adapter schedules"),
         ("/features/schedules/test", api.test_schedule, ["POST"], "Test an Adapter schedule"),
@@ -1681,6 +1698,93 @@ class WebControlPageApi:
         return jsonify({
             "platform_id": platform.platform_id,
             "features": platform.feature_runtime.snapshot(),
+        })
+
+    async def get_feature_settings(self):
+        if response := _require_dashboard_user():
+            return response
+        platform, error = _resolve_platform_from_query()
+        if error:
+            return error
+        return jsonify({
+            "platform_id": platform.platform_id,
+            "sections": _platform_feature_sections(),
+            "settings": _project_platform_feature_settings(platform.platform_id),
+        })
+
+    async def save_feature_settings(self):
+        if response := _require_dashboard_user():
+            return response
+        body = await _read_json_body()
+        if isinstance(body, tuple):
+            return body[1]
+        platform, error = _resolve_platform_from_body(body)
+        if error:
+            return error
+        try:
+            patch = normalize_settings_patch(body.get("settings"))
+            for section_key, fields in patch.items():
+                allowed_fields = _PLATFORM_FEATURE_FIELDS.get(section_key)
+                if allowed_fields is None and section_key not in _PLATFORM_FEATURE_FIELDS:
+                    raise ConfigValidationError(
+                        "settings_fields_invalid",
+                        section_key,
+                    )
+                if allowed_fields is not None:
+                    unsupported = set(fields) - allowed_fields
+                    if unsupported:
+                        raise ConfigValidationError(
+                            "settings_field_unsupported",
+                            f"{section_key}.{min(unsupported)}",
+                        )
+
+            current_overrides = {
+                section_key: get_platform_feature_settings(
+                    platform.platform_id,
+                    section_key,
+                )
+                for section_key in patch
+            }
+            merged_overrides = {
+                section_key: {
+                    **current_overrides.get(section_key, {}),
+                    **fields,
+                }
+                for section_key, fields in patch.items()
+            }
+            effective_config = deepcopy(get_plugin_config_snapshot().config)
+            for section_key, overrides in merged_overrides.items():
+                base = effective_config.get(section_key)
+                base = dict(base) if isinstance(base, Mapping) else {}
+                effective_config[section_key] = {
+                    **base,
+                    **overrides,
+                }
+            _normalize_cross_field(
+                _project_settings(effective_config),
+                raw_config=effective_config,
+            )
+            async with self._settings_lock:
+                persist_platform_feature_settings_batch(
+                    platform.platform_id,
+                    merged_overrides,
+                )
+                await platform._refresh_runtime_settings_async(
+                    reload_providers=False,
+                )
+        except ConfigValidationError as exc:
+            return jsonify({"ok": False, "error": exc.to_json()})
+        except Exception as exc:
+            logger.exception(
+                "AG99live platform feature settings save failed: platform=%s",
+                platform.platform_id,
+            )
+            return _error("feature_settings_save_failed", 500, detail=str(exc))
+        return jsonify({
+            "ok": True,
+            "platform_id": platform.platform_id,
+            "sections": _platform_feature_sections(),
+            "settings": _project_platform_feature_settings(platform.platform_id),
         })
 
     async def get_schedules(self):
@@ -2464,6 +2568,54 @@ def _project_settings(config: Any) -> dict[str, dict[str, Any]]:
         if section.key == "fast_asr":
             values["source"] = resolve_speech_recognition_source(stored)
         projected[section.key] = values
+    return projected
+
+
+def _platform_feature_sections() -> list[dict[str, Any]]:
+    sections: list[dict[str, Any]] = []
+    for section_key, allowed_fields in _PLATFORM_FEATURE_FIELDS.items():
+        section = _SECTIONS_BY_KEY[section_key]
+        fields = [
+            field.to_json()
+            for field in section.fields
+            if allowed_fields is None or field.key in allowed_fields
+        ]
+        sections.append({
+            **section.to_json(),
+            "fields": fields,
+        })
+    return sections
+
+
+def _project_platform_feature_settings(platform_id: str) -> dict[str, dict[str, Any]]:
+    global_settings = _project_settings(get_plugin_config_snapshot().config)
+    projected: dict[str, dict[str, Any]] = {}
+    for section_key, allowed_fields in _PLATFORM_FEATURE_FIELDS.items():
+        section = _SECTIONS_BY_KEY[section_key]
+        effective = get_effective_platform_feature_settings(
+            platform_id,
+            section_key,
+            fallback_section=section_key,
+        )
+        values: dict[str, Any] = {}
+        for field in section.fields:
+            if allowed_fields is not None and field.key not in allowed_fields:
+                continue
+            if field.kind == "secret":
+                continue
+            raw = effective.get(
+                field.key,
+                global_settings.get(section_key, {}).get(field.key, field.default),
+            )
+            try:
+                values[field.key] = _normalize_setting_value(
+                    f"{section_key}.{field.key}",
+                    field,
+                    raw,
+                )
+            except ConfigValidationError:
+                values[field.key] = field.default
+        projected[section_key] = values
     return projected
 
 

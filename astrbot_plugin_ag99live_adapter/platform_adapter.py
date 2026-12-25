@@ -39,6 +39,7 @@ from .runtime.plugin_runtime import (
     register_control_platform,
     get_plugin_config_snapshot,
     get_plugin_context,
+    get_effective_platform_feature_settings,
     get_platform_feature_settings,
     get_persisted_desktop_settings,
     persist_desktop_settings,
@@ -452,12 +453,20 @@ class OLVPetPlatformAdapter(Platform):
         self.feature_runtime.register(self.passive_behavior_runtime)
         self.focus_break_runtime = FocusBreakRuntime(
             get_settings=lambda: (
-                self.runtime_state.plugin_config.get("focus_companion", {})
+                get_effective_platform_feature_settings(
+                    self.platform_id,
+                    "focus_companion",
+                    fallback_section="focus_companion",
+                )
             ),
         )
         self.feature_runtime.register(self.focus_break_runtime)
         self.weather_runtime = WeatherRuntime(
-            get_settings=lambda: self.runtime_state.plugin_config.get("weather", {})
+            get_settings=lambda: get_effective_platform_feature_settings(
+                self.platform_id,
+                "weather",
+                fallback_section="weather",
+            )
         )
         self.feature_runtime.register(self.weather_runtime)
         self.feature_runtime.register(self.schedule_runtime)
@@ -471,6 +480,10 @@ class OLVPetPlatformAdapter(Platform):
         self.feature_runtime.register(self.reading_runtime)
         self.turn_coordinator.set_feature_input_context_provider(
             self.feature_runtime.consume_input_context
+        )
+        self.turn_coordinator.set_feature_input_context_settlers(
+            acknowledge=self.feature_runtime.acknowledge_input_context,
+            rollback=self.feature_runtime.rollback_input_context,
         )
         self.turn_coordinator.set_passive_behavior_interrupt_handler(
             lambda: self.feature_runtime.interrupt("ambient_motion")

@@ -155,7 +155,13 @@ class TurnCoordinator:
             Callable[[], Awaitable[None]] | None
         ) = None
         self._feature_input_context_provider: (
-            Callable[[str], Awaitable[list[str]]] | None
+            Callable[[str, str], Awaitable[list[str]]] | None
+        ) = None
+        self._feature_input_context_acknowledger: (
+            Callable[[str], Awaitable[None]] | None
+        ) = None
+        self._feature_input_context_rollback: (
+            Callable[[str], Awaitable[None]] | None
         ) = None
         self.speech_ingress = SpeechIngressService(
             media_service=self.media_service,
@@ -758,9 +764,28 @@ class TurnCoordinator:
 
     def set_feature_input_context_provider(
         self,
-        provider: Callable[[str], Awaitable[list[str]]] | None,
+        provider: Callable[[str, str], Awaitable[list[str]]] | None,
     ) -> None:
         self._feature_input_context_provider = provider
+
+    def set_feature_input_context_settlers(
+        self,
+        *,
+        acknowledge: Callable[[str], Awaitable[None]] | None,
+        rollback: Callable[[str], Awaitable[None]] | None,
+    ) -> None:
+        self._feature_input_context_acknowledger = acknowledge
+        self._feature_input_context_rollback = rollback
+
+    async def _acknowledge_feature_input_context(self, turn_id: str) -> None:
+        handler = self._feature_input_context_acknowledger
+        if handler is not None:
+            await handler(turn_id)
+
+    async def _rollback_feature_input_context(self, turn_id: str) -> None:
+        handler = self._feature_input_context_rollback
+        if handler is not None:
+            await handler(turn_id)
 
     async def _begin_proactive_output_turn_locked(
         self, prefix: str, *, turn_id: str | None = None
@@ -1013,7 +1038,10 @@ class TurnCoordinator:
                     provider = self._feature_input_context_provider
                     if provider is not None:
                         try:
-                            prompt_messages = await provider(message_obj.message_str)
+                            prompt_messages = await provider(
+                                message_obj.message_str,
+                                current_turn_id,
+                            )
                         except asyncio.CancelledError:
                             raise
                         except Exception:
@@ -1032,6 +1060,7 @@ class TurnCoordinator:
                     commit_event if commit_event is not None else self._commit_event
                 )
                 submit_event(event)
+                await self._acknowledge_feature_input_context(current_turn_id)
                 await orchestrator.publish_conversation_event(
                     ConversationEvent(
                         kind=ConversationEventKind.TURN_STARTED,
@@ -1044,6 +1073,7 @@ class TurnCoordinator:
                     )
                 )
             except Exception:
+                await self._rollback_feature_input_context(current_turn_id)
                 self._require_interaction_orchestrator().remove_active_event(
                     current_turn_id
                 )

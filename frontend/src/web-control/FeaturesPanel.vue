@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import ReadingPanel from "./ReadingPanel.vue";
 import SchedulePanel from "./SchedulePanel.vue";
 import SettingsForm from "./SettingsForm.vue";
@@ -8,6 +8,7 @@ import type {
   ConfigValues,
   ProviderOption,
 } from "./configSchema";
+import { writeField } from "./configSchema";
 
 type FeatureCommand = {
   id: string;
@@ -30,6 +31,17 @@ type FeatureInfo = {
   config_section: string | null;
   commands: FeatureCommand[];
   status: FeatureStatus;
+};
+
+type FeatureSettingsResponse = {
+  platform_id?: string;
+  sections?: ConfigSection[];
+  settings?: ConfigValues;
+};
+
+type FeatureSettingsSaveResponse = FeatureSettingsResponse & {
+  ok?: boolean;
+  error?: { code?: string; field?: string };
 };
 
 const props = defineProps<{
@@ -63,8 +75,16 @@ const error = ref("");
 const notice = ref("");
 const pendingCommand = ref("");
 const testPending = ref(false);
+const featureConfigSections = ref<ConfigSection[]>([]);
+const featureSettings = ref<ConfigValues>({});
+const featureSavedSettings = ref<ConfigValues>({});
+const featureSettingsSaving = ref(false);
+const featureFieldError = ref("");
+const featureFieldErrorCode = ref("");
 let revision = 0;
 let commandRevision = 0;
+
+const PLATFORM_SCOPED_CONFIG_SECTIONS = new Set(["focus_companion", "weather"]);
 
 function phaseLabel(phase: string): string {
   return ({
@@ -113,11 +133,94 @@ function commandAvailable(feature: FeatureInfo, command: FeatureCommand): boolea
 
 function configSection(feature: FeatureInfo): ConfigSection | undefined {
   if (!feature.config_section) return undefined;
-  return props.configSections.find((section) => section.key === feature.config_section);
+  const sections = PLATFORM_SCOPED_CONFIG_SECTIONS.has(feature.config_section)
+    ? featureConfigSections.value
+    : props.configSections;
+  return sections.find((section) => section.key === feature.config_section);
 }
 
-function forwardChange(path: string, value: string | number | boolean): void {
-  emit("change", path, value);
+function isPlatformScoped(feature: FeatureInfo): boolean {
+  return Boolean(feature.config_section && PLATFORM_SCOPED_CONFIG_SECTIONS.has(feature.config_section));
+}
+
+function featureValues(feature: FeatureInfo): ConfigValues {
+  return isPlatformScoped(feature) ? featureSettings.value : props.settings;
+}
+
+function featureSettingsDirty(): boolean {
+  const patch: ConfigValues = {};
+  for (const section of featureConfigSections.value) {
+    const current = featureSettings.value[section.key];
+    const saved = featureSavedSettings.value[section.key];
+    for (const field of section.fields) {
+      const value = current?.[field.key];
+      if (value !== undefined && value !== saved?.[field.key]) {
+        writeField(patch, `${section.key}.${field.key}`, value);
+      }
+    }
+  }
+  return Object.keys(patch).length > 0;
+}
+
+const featureSettingsDirtyValue = computed(featureSettingsDirty);
+
+function forwardChange(
+  feature: FeatureInfo,
+  path: string,
+  value: string | number | boolean,
+): void {
+  if (!isPlatformScoped(feature)) {
+    emit("change", path, value);
+    return;
+  }
+  writeField(featureSettings.value, path, value);
+  featureFieldError.value = "";
+  featureFieldErrorCode.value = "";
+}
+
+function featureSettingsPatch(): ConfigValues {
+  const patch: ConfigValues = {};
+  for (const section of featureConfigSections.value) {
+    const current = featureSettings.value[section.key];
+    const saved = featureSavedSettings.value[section.key];
+    for (const field of section.fields) {
+      const value = current?.[field.key];
+      if (value !== undefined && value !== saved?.[field.key]) {
+        writeField(patch, `${section.key}.${field.key}`, value);
+      }
+    }
+  }
+  return patch;
+}
+
+async function saveFeatureSettings(): Promise<void> {
+  const platformId = props.platformId;
+  const patch = featureSettingsPatch();
+  if (!platformId || !Object.keys(patch).length || featureSettingsSaving.value) return;
+  featureSettingsSaving.value = true;
+  error.value = "";
+  notice.value = "";
+  try {
+    const response = await props.apiPost("control/features/settings", {
+      platform_id: platformId,
+      settings: patch,
+    }) as FeatureSettingsSaveResponse;
+    if (response.ok !== true || !response.settings) {
+      featureFieldError.value = response.error?.field ?? "";
+      featureFieldErrorCode.value = response.error?.code ?? "feature_settings_save_failed";
+      error.value = "陪伴功能配置未保存。";
+      return;
+    }
+    featureConfigSections.value = response.sections ?? featureConfigSections.value;
+    featureSettings.value = JSON.parse(JSON.stringify(response.settings));
+    featureSavedSettings.value = JSON.parse(JSON.stringify(response.settings));
+    notice.value = "陪伴功能配置已保存。";
+    await load();
+  } catch (cause) {
+    error.value = featureErrorMessage(cause);
+  } finally {
+    featureSettingsSaving.value = false;
+  }
 }
 
 async function testProactiveMessage(): Promise<void> {
@@ -185,9 +288,10 @@ async function load(): Promise<void> {
   loading.value = true;
   error.value = "";
   try {
-    const response = await props.apiGet("control/features", {
-      platform_id: platformId,
-    }) as { platform_id?: string; features?: FeatureInfo[] };
+    const [response, settingsResponse] = await Promise.all([
+      props.apiGet("control/features", { platform_id: platformId }),
+      props.apiGet("control/features/settings", { platform_id: platformId }),
+    ]) as [{ platform_id?: string; features?: FeatureInfo[] }, FeatureSettingsResponse];
     if (
       currentRevision !== revision
       || props.platformId !== platformId
@@ -197,6 +301,17 @@ async function load(): Promise<void> {
       return;
     }
     features.value = response.features;
+    if (
+      settingsResponse.platform_id === platformId
+      && Array.isArray(settingsResponse.sections)
+      && settingsResponse.settings
+    ) {
+      featureConfigSections.value = settingsResponse.sections;
+      featureSettings.value = JSON.parse(JSON.stringify(settingsResponse.settings));
+      featureSavedSettings.value = JSON.parse(JSON.stringify(settingsResponse.settings));
+      featureFieldError.value = "";
+      featureFieldErrorCode.value = "";
+    }
   } catch (cause) {
     if (currentRevision === revision) {
       error.value = cause instanceof Error ? cause.message : String(cause);
@@ -378,27 +493,39 @@ onBeforeUnmount(() => {
           <summary>配置</summary>
           <SettingsForm
             :sections="[configSection(feature)!]"
-            :values="settings"
+            :values="featureValues(feature)"
             :providers="providers"
             :stt-providers="sttProviders"
             :models="models"
-            :field-error-path="fieldErrorPath"
-            :field-error-code="fieldErrorCode"
-            :disabled="settingsSaving"
+            :field-error-path="isPlatformScoped(feature) ? featureFieldError : fieldErrorPath"
+            :field-error-code="isPlatformScoped(feature) ? featureFieldErrorCode : fieldErrorCode"
+            :disabled="isPlatformScoped(feature) ? featureSettingsSaving : settingsSaving"
             :label-for="labelFor"
             :description-for="descriptionFor"
             :message="message"
             embedded
-            @change="forwardChange"
+            @change="(path, value) => forwardChange(feature, path, value)"
           />
           <div class="web-control-feature__settings-actions">
-            <span>{{ settingsDirty ? "有未保存的修改" : "配置已保存" }}</span>
+            <span>
+              {{
+                isPlatformScoped(feature)
+                  ? (featureSettingsDirtyValue ? "有未保存的修改" : "配置已保存")
+                  : (settingsDirty ? "有未保存的修改" : "配置已保存")
+              }}
+            </span>
             <button
               type="button"
-              :disabled="settingsSaving || !settingsDirty"
-              @click="emit('saveSettings')"
+              :disabled="isPlatformScoped(feature)
+                ? featureSettingsSaving || !featureSettingsDirtyValue
+                : settingsSaving || !settingsDirty"
+              @click="isPlatformScoped(feature) ? void saveFeatureSettings() : emit('saveSettings')"
             >
-              {{ settingsSaving ? "保存中…" : "保存配置" }}
+              {{
+                isPlatformScoped(feature)
+                  ? (featureSettingsSaving ? "保存中…" : "保存配置")
+                  : (settingsSaving ? "保存中…" : "保存配置")
+              }}
             </button>
           </div>
         </details>

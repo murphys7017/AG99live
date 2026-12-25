@@ -28,6 +28,15 @@ class Commentary:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class FeatureInputContextLease:
+    """Prompt context held until the inbound Turn is committed or rejected."""
+
+    text: str
+    acknowledge: Callable[[], Awaitable[None]] = field(repr=False)
+    rollback: Callable[[], Awaitable[None]] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class FeatureCandidate:
     text: str
     purpose: str
@@ -273,14 +282,15 @@ __all__ = [
     "FEATURE_PROMPT_MESSAGES_EXTRA_KEY",
     "Commentary",
     "FeatureCandidate",
-    "FeatureJudge",
-    "FeatureResult",
-    "Judgment",
     "FeatureCommandDescriptor",
     "FeatureCommandError",
     "FeatureCommentarySubmitter",
     "FeatureContext",
     "FeatureDescriptor",
+    "FeatureInputContextLease",
+    "FeatureJudge",
     "FeatureModule",
+    "FeatureResult",
     "FeatureStatus",
+    "Judgment",
 ]

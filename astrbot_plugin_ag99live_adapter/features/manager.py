@@ -13,6 +13,7 @@ from .contracts import (
     FeatureCommentarySubmitter,
     FeatureContext,
     FeatureDescriptor,
+    FeatureInputContextLease,
     FeatureJudge,
     FeatureModule,
     FeatureResult,
@@ -51,6 +52,7 @@ class FeatureRuntimeManager:
         self.events = FeatureEventBus()
         self.states = FeatureStatePool()
         self._features: dict[str, ManagedFeature] = {}
+        self._input_context_leases: dict[str, tuple[FeatureInputContextLease, ...]] = {}
         self._started = False
         self._lifecycle_lock = asyncio.Lock()
 
@@ -157,6 +159,10 @@ class FeatureRuntimeManager:
                 record.phase = "stopped"
         self._epoch += 1
         self._cooldowns.clear()
+        leases = tuple(self._input_context_leases.values())
+        self._input_context_leases.clear()
+        for lease_group in leases:
+            await self._settle_input_context_leases(lease_group, acknowledge=False)
         self.states.clear_scope(self.platform_id)
         self.events.clear_scope(self.platform_id)
         if cancellation_requested:
@@ -405,7 +411,11 @@ class FeatureRuntimeManager:
             )
         return True
 
-    async def consume_input_context(self, user_text: str = "") -> list[str]:
+    async def consume_input_context(
+        self,
+        user_text: str = "",
+        turn_id: str | None = None,
+    ) -> list[str]:
         if not self._started:
             return []
         intent = (user_text or "").strip(" 。！!，,呀吧")
@@ -416,14 +426,24 @@ class FeatureRuntimeManager:
             self._muted_until = 0.0
 
         messages: list[str] = []
+        leases: list[FeatureInputContextLease] = []
         for record in self._features.values():
             if not record.started or record.phase != "running":
                 continue
             consume = getattr(record.module, "consume_input_context", None)
-            if not callable(consume):
+            prepare = getattr(record.module, "prepare_input_context", None)
+            if not callable(consume) and not callable(prepare):
                 continue
             try:
-                message = await consume()
+                if callable(prepare):
+                    candidate = await prepare()
+                    if isinstance(candidate, FeatureInputContextLease):
+                        leases.append(candidate)
+                        message = candidate.text
+                    else:
+                        message = candidate
+                else:
+                    message = await consume()
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -435,7 +455,42 @@ class FeatureRuntimeManager:
                 continue
             if isinstance(message, str) and message.strip():
                 messages.append(message.strip())
+        if leases:
+            if turn_id:
+                self._input_context_leases[turn_id] = tuple(leases)
+            else:
+                await self._settle_input_context_leases(
+                    tuple(leases),
+                    acknowledge=True,
+                )
         return messages
+
+    async def acknowledge_input_context(self, turn_id: str) -> None:
+        leases = self._input_context_leases.pop(str(turn_id or "").strip(), ())
+        await self._settle_input_context_leases(leases, acknowledge=True)
+
+    async def rollback_input_context(self, turn_id: str) -> None:
+        leases = self._input_context_leases.pop(str(turn_id or "").strip(), ())
+        await self._settle_input_context_leases(leases, acknowledge=False)
+
+    async def _settle_input_context_leases(
+        self,
+        leases: tuple[FeatureInputContextLease, ...],
+        *,
+        acknowledge: bool,
+    ) -> None:
+        method_name = "acknowledge" if acknowledge else "rollback"
+        for lease in leases:
+            try:
+                await getattr(lease, method_name)()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                _logger.exception(
+                    "Feature input context %s failed: platform=%s",
+                    method_name,
+                    self.platform_id,
+                )
 
     async def interrupt(self, feature_id: str) -> None:
         record = self._features.get(feature_id)

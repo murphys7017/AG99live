@@ -55,7 +55,19 @@ const selectedModelName = ref("");
 const COMPANION_CONFIG_SECTIONS = new Set([
   "passive_behavior",
   "focus_companion",
-  "weather",
+]);
+const GLOBAL_WEATHER_CONFIG_FIELDS = new Set([
+  "api_host",
+  "auth_method",
+  "api_key",
+  "jwt_key_id",
+  "jwt_issuer",
+  "jwt_project_id",
+  "jwt_private_key",
+  "latitude",
+  "longitude",
+  "location_label",
+  "refresh_minutes",
 ]);
 let overviewLoadRevision = 0;
 const {
@@ -77,7 +89,16 @@ const activeTitle = computed(() => ({
 }[section.value]));
 const modelNameOptions = computed(() => activePlatform.value?.available_models ?? []);
 const systemConfigSections = computed(() =>
-  configSections.value.filter((section) => !COMPANION_CONFIG_SECTIONS.has(section.key)),
+  configSections.value
+    .filter((section) => !COMPANION_CONFIG_SECTIONS.has(section.key))
+    .map((section) => {
+      if (section.key !== "weather") return section;
+      return {
+        ...section,
+        fields: section.fields.filter((field) => GLOBAL_WEATHER_CONFIG_FIELDS.has(field.key)),
+      };
+    })
+    .filter((section) => section.fields.length > 0),
 );
 
 function pageBridge() {

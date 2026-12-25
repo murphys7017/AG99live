@@ -15,7 +15,11 @@ from ..features.signals import (
     DESKTOP_INPUT_ACTIVITY_SOURCE,
     DESKTOP_INPUT_ACTIVITY_STATE,
 )
-from .plugin_runtime import get_plugin_config_snapshot, reconcile_control_platforms
+from .plugin_runtime import (
+    get_effective_platform_feature_settings,
+    get_plugin_config_snapshot,
+    reconcile_control_platforms,
+)
 
 
 def _bounded_number(
@@ -103,26 +107,40 @@ class DesktopPresenceCaptureRuntime:
                 plugin_config = get_plugin_config_snapshot().config
                 raw_config = plugin_config.get("desktop_presence_capture", {})
                 config = raw_config if isinstance(raw_config, dict) else {}
-                raw_focus_config = plugin_config.get("focus_companion", {})
-                focus_config = (
-                    raw_focus_config if isinstance(raw_focus_config, dict) else {}
-                )
                 settings, interval, presence_enabled = _presence_settings(
                     config,
-                    activity_idle_seconds=focus_config.get(
-                        "activity_idle_seconds",
-                        90,
-                    ),
+                    activity_idle_seconds=90,
                 )
-                focus_enabled = bool(focus_config.get("enabled", False))
-                enabled = presence_enabled or focus_enabled
-                active: dict[str, Any] = {}
-                if enabled:
+                active: dict[str, tuple[Any, dict[str, int], bool]] = {}
+                platforms = reconcile_control_platforms(self.context)
+                if presence_enabled or platforms:
                     stage = "platform_discovery"
-                    for platform in reconcile_control_platforms(self.context):
+                    for platform in platforms:
                         platform_id = str(
                             getattr(platform, "platform_id", "") or ""
                         ).strip()
+                        focus_config = get_effective_platform_feature_settings(
+                            platform_id,
+                            "focus_companion",
+                            fallback_section="focus_companion",
+                        )
+                        focus_enabled = bool(focus_config.get("enabled", False))
+                        platform_settings = dict(settings)
+                        platform_settings["activity_idle_seconds"] = int(
+                            _bounded_number(
+                                {"value": focus_config.get(
+                                    "activity_idle_seconds",
+                                    90,
+                                )},
+                                "value",
+                                90,
+                                15,
+                                600,
+                                integer=True,
+                            )
+                        )
+                        if not (presence_enabled or focus_enabled):
+                            continue
                         presence = getattr(platform, "desktop_presence", None)
                         transport = getattr(platform, "transport", None)
                         missing = tuple(
@@ -193,33 +211,42 @@ class DesktopPresenceCaptureRuntime:
                             or getattr(transport, "_ws_client", None) is None
                         ):
                             continue
-                        active[platform_id] = platform
-                signature_tail = (
-                    interval,
-                    tuple(settings.items()),
-                    focus_enabled,
-                )
+                        active[platform_id] = (
+                            platform,
+                            platform_settings,
+                            focus_enabled,
+                        )
                 stage = "worker_reconciliation"
                 for key, (owner, previous, task) in list(self._workers.items()):
                     owner_presence = getattr(owner, "desktop_presence", None)
+                    active_entry = active.get(key)
                     current = (
-                        *signature_tail,
-                        getattr(owner_presence, "generation", None),
-                        str(getattr(owner, "client_uid", "") or ""),
+                        (
+                            interval,
+                            tuple(active_entry[1].items()),
+                            active_entry[2],
+                            getattr(owner_presence, "generation", None),
+                            str(getattr(owner, "client_uid", "") or ""),
+                        )
+                        if active_entry is not None
+                        else None
                     )
                     if (
-                        active.get(key) is not owner
+                        active_entry is None
+                        or active_entry[0] is not owner
                         or previous != current
                         or task.done()
                     ):
                         task.cancel()
                         await asyncio.gather(task, return_exceptions=True)
                         del self._workers[key]
-                for key, platform in active.items():
+                for key, (platform, platform_settings, focus_enabled) in active.items():
                     if key in self._workers:
                         continue
                     signature = (
-                        *signature_tail,
+                        interval,
+                        tuple(platform_settings.items()),
+                        focus_enabled,
                         getattr(
                             getattr(platform, "desktop_presence", None),
                             "generation",
@@ -230,7 +257,7 @@ class DesktopPresenceCaptureRuntime:
                     task = asyncio.create_task(
                         self._poll(
                             platform,
-                            settings,
+                            platform_settings,
                             interval,
                             publish_feature_activity=focus_enabled,
                         ),
