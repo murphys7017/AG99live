@@ -67,6 +67,40 @@ class FeatureResult:
 
 
 @dataclass(frozen=True, slots=True)
+class FeatureResultRecord:
+    """A bounded runtime record for one Feature submission."""
+
+    result_id: str
+    feature_id: str
+    platform_id: str
+    purpose: str
+    submitted_at_epoch_ms: int
+    finished_at_epoch_ms: int
+    status: str
+    accepted: bool
+    reason: str | None = None
+    turn_id: str | None = None
+    delivery_turn_id: str | None = None
+    text_preview: str = ""
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "result_id": self.result_id,
+            "feature_id": self.feature_id,
+            "platform_id": self.platform_id,
+            "purpose": self.purpose,
+            "submitted_at_epoch_ms": self.submitted_at_epoch_ms,
+            "finished_at_epoch_ms": self.finished_at_epoch_ms,
+            "status": self.status,
+            "accepted": self.accepted,
+            "reason": self.reason,
+            "turn_id": self.turn_id,
+            "delivery_turn_id": self.delivery_turn_id,
+            "text_preview": self.text_preview,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class Judgment:
     allow: bool | None
     reason: str
@@ -291,6 +325,7 @@ __all__ = [
     "FeatureJudge",
     "FeatureModule",
     "FeatureResult",
+    "FeatureResultRecord",
     "FeatureStatus",
     "Judgment",
 ]

@@ -44,6 +44,21 @@ type FeatureSettingsSaveResponse = FeatureSettingsResponse & {
   error?: { code?: string; field?: string };
 };
 
+type FeatureResultRecord = {
+  result_id: string;
+  feature_id: string;
+  platform_id: string;
+  purpose: string;
+  submitted_at_epoch_ms: number;
+  finished_at_epoch_ms: number;
+  status: string;
+  accepted: boolean;
+  reason: string | null;
+  turn_id: string | null;
+  delivery_turn_id: string | null;
+  text_preview: string;
+};
+
 const props = defineProps<{
   platformId: string;
   active: boolean;
@@ -70,9 +85,11 @@ const emit = defineEmits<{
 }>();
 
 const features = ref<FeatureInfo[]>([]);
+const recentResults = ref<FeatureResultRecord[]>([]);
 const loading = ref(false);
 const error = ref("");
 const notice = ref("");
+const resultsError = ref("");
 const pendingCommand = ref("");
 const testPending = ref(false);
 const featureConfigSections = ref<ConfigSection[]>([]);
@@ -82,9 +99,14 @@ const featureSettingsSaving = ref(false);
 const featureFieldError = ref("");
 const featureFieldErrorCode = ref("");
 let revision = 0;
+let resultsRevision = 0;
 let commandRevision = 0;
 
-const PLATFORM_SCOPED_CONFIG_SECTIONS = new Set(["focus_companion", "weather"]);
+const PLATFORM_SCOPED_CONFIG_SECTIONS = new Set([
+  "focus_companion",
+  "media_companion",
+  "weather",
+]);
 
 function phaseLabel(phase: string): string {
   return ({
@@ -102,6 +124,8 @@ function phaseLabel(phase: string): string {
     registered: "等待启动",
     running: "运行中",
     stopped: "已停止",
+    playing: "播放中",
+    unknown: "未知",
     unavailable: "不可用",
     waiting: "等待连接",
     night: "夜晚",
@@ -111,6 +135,58 @@ function phaseLabel(phase: string): string {
     resting: "休息中",
     stale: "数据过期",
   } as Record<string, string>)[phase] ?? phase;
+}
+
+function resultStatusLabel(status: string): string {
+  return ({
+    queued: "已排队",
+    played: "已完成",
+    silent: "未表达",
+    suppressed: "已抑制",
+    busy: "当前忙碌",
+    rejected: "未接纳",
+    failed: "失败",
+    unknown: "结果未知",
+  } as Record<string, string>)[status] ?? status;
+}
+
+function resultTime(timestamp: number): string {
+  const date = new Date(timestamp);
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleTimeString(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+    : "时间未知";
+}
+
+function featureLabel(featureId: string): string {
+  return features.value.find((feature) => feature.id === featureId)?.label ?? featureId;
+}
+
+async function loadRecentResults(platformId: string): Promise<void> {
+  const currentRevision = ++resultsRevision;
+  try {
+    const response = await props.apiGet("control/features/results", {
+      platform_id: platformId,
+      limit: 20,
+    }) as { platform_id?: string; items?: FeatureResultRecord[] };
+    if (
+      currentRevision !== resultsRevision
+      || props.platformId !== platformId
+      || response.platform_id !== platformId
+      || !Array.isArray(response.items)
+    ) {
+      return;
+    }
+    recentResults.value = response.items;
+    resultsError.value = "";
+  } catch {
+    if (currentRevision === resultsRevision && props.platformId === platformId) {
+      resultsError.value = "最近活动暂时无法读取。";
+    }
+  }
 }
 
 function commandAvailable(feature: FeatureInfo, command: FeatureCommand): boolean {
@@ -280,11 +356,17 @@ async function load(): Promise<void> {
   const currentRevision = ++revision;
   const platformId = props.platformId;
   if (!props.active || !platformId || document.hidden) {
-    if (!props.active || !platformId) features.value = [];
+    if (!props.active || !platformId) {
+      features.value = [];
+      recentResults.value = [];
+      resultsError.value = "";
+      resultsRevision += 1;
+    }
     error.value = "";
     loading.value = false;
     return;
   }
+  void loadRecentResults(platformId);
   loading.value = true;
   error.value = "";
   try {
@@ -357,6 +439,8 @@ watch(
   (current, previous) => {
     if (previous && current[1] !== previous[1]) {
       features.value = [];
+      recentResults.value = [];
+      resultsError.value = "";
       error.value = "";
       notice.value = "";
       pendingCommand.value = "";
@@ -392,6 +476,7 @@ function onVisibilityChange(): void {
   if (document.hidden) {
     stopRefreshTimer();
     revision += 1;
+    resultsRevision += 1;
     loading.value = false;
     return;
   }
@@ -405,6 +490,7 @@ onBeforeUnmount(() => {
   stopRefreshTimer();
   document.removeEventListener("visibilitychange", onVisibilityChange);
   revision += 1;
+  resultsRevision += 1;
 });
 </script>
 
@@ -432,6 +518,31 @@ onBeforeUnmount(() => {
     <div v-else-if="notice" class="web-control-message" role="status">
       {{ notice }}
     </div>
+
+    <details class="web-control-feature-activity">
+      <summary>最近活动 <span>{{ recentResults.length }}</span></summary>
+      <p v-if="resultsError" class="web-control-feature-activity__empty" role="status">
+        {{ resultsError }}
+      </p>
+      <div v-else-if="recentResults.length" class="web-control-feature-activity__list">
+        <article v-for="result in recentResults" :key="result.result_id">
+          <div class="web-control-feature-activity__heading">
+            <strong>{{ featureLabel(result.feature_id) }}</strong>
+            <span :data-status="result.status">{{ resultStatusLabel(result.status) }}</span>
+            <time>{{ resultTime(result.submitted_at_epoch_ms) }}</time>
+          </div>
+          <p>{{ result.purpose }}</p>
+          <p v-if="result.reason" class="web-control-feature-activity__reason">{{ result.reason }}</p>
+          <p v-if="result.text_preview" class="web-control-feature-activity__preview">
+            {{ result.text_preview }}
+          </p>
+          <small v-if="result.turn_id">
+            Turn {{ result.delivery_turn_id || result.turn_id }}
+          </small>
+        </article>
+      </div>
+      <p v-else class="web-control-feature-activity__empty">暂无最近活动。</p>
+    </details>
 
     <div v-if="features.length" class="web-control-feature-list">
       <article v-for="feature in features" :key="feature.id" class="web-control-feature">

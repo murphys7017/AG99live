@@ -1,4 +1,5 @@
 import type { GazeTarget } from "./live2d-runtime";
+import type { DesktopMediaState } from "./desktopMedia";
 import type {
   DesktopAuxWindowRole,
   DesktopLatencyEvent,
@@ -12,6 +13,8 @@ import type {
 } from "./desktop";
 
 export interface Ag99DesktopApi {
+  readDesktopMediaState: () => Promise<DesktopMediaState | null>;
+  onDesktopMediaState: (callback: (state: DesktopMediaState) => void) => () => void;
   readDesktopPresence: (
     request: import("./desktopPresence").DesktopPresenceRequest,
   ) => Promise<import("./desktopPresence").DesktopPresenceSnapshot>;

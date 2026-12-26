@@ -710,6 +710,51 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
         ),
     ),
     ConfigSection(
+        key="media_companion",
+        label="媒体陪伴",
+        description="使用 Windows 系统媒体状态；主动互动默认关闭，并需连续采样确认变化。",
+        fields=(
+            ConfigField(
+                key="enabled",
+                kind="bool",
+                label="启用媒体陪伴功能",
+                description="关闭后 Adapter 不再更新媒体状态池或触发互动；桌面端仍以低频采样上报。",
+                default=True,
+            ),
+            ConfigField(
+                key="proactive_enabled",
+                kind="bool",
+                label="允许媒体主动互动",
+                description="启用后按下方选择，在曲目变化或恢复播放时通过现有对话链路互动。",
+                default=False,
+            ),
+            ConfigField(
+                key="notify_on_track_change",
+                kind="bool",
+                label="曲目变化时互动",
+                description="连续两个媒体采样确认曲目变化后，允许提交一次主动消息。",
+                default=False,
+            ),
+            ConfigField(
+                key="notify_on_playback_resume",
+                kind="bool",
+                label="恢复播放时互动",
+                description="连续两个媒体采样确认从暂停或停止恢复播放后，允许提交一次主动消息。",
+                default=False,
+            ),
+            ConfigField(
+                key="cooldown_seconds",
+                kind="int",
+                label="相同事件冷却（秒）",
+                description="相同曲目或播放恢复事件的最短重复间隔。",
+                default=300,
+                minimum=60,
+                maximum=3600,
+                step=60,
+            ),
+        ),
+    ),
+    ConfigSection(
         key="weather",
         label="天气环境",
         description="通过和风天气获取配置位置的天气及日出日落；密钥不由控制页接口回显。",
@@ -950,6 +995,7 @@ _FIELDS_BY_PATH = {
 }
 _PLATFORM_FEATURE_FIELDS: dict[str, frozenset[str] | None] = {
     "focus_companion": None,
+    "media_companion": None,
     "weather": frozenset(
         {
             "enabled",
@@ -1591,6 +1637,7 @@ def register_web_control_page(context: Any, plugin: Any) -> bool:
     routes = (
         ("/overview", api.get_overview, ["GET"], "AG99live control page overview"),
         ("/features", api.get_features, ["GET"], "Read Adapter feature status"),
+        ("/features/results", api.get_feature_results, ["GET"], "Read recent Feature results"),
         ("/features/settings", api.get_feature_settings, ["GET"], "Read platform feature settings"),
         ("/features/settings", api.save_feature_settings, ["POST"], "Save platform feature settings"),
         ("/features/schedules", api.get_schedules, ["GET"], "Read Adapter schedules"),
@@ -1698,6 +1745,24 @@ class WebControlPageApi:
         return jsonify({
             "platform_id": platform.platform_id,
             "features": platform.feature_runtime.snapshot(),
+        })
+
+    async def get_feature_results(self):
+        if response := _require_dashboard_user():
+            return response
+        platform, error = _resolve_platform_from_query()
+        if error:
+            return error
+        raw_limit = request.args.get("limit", "20")
+        try:
+            limit = int(raw_limit)
+        except (TypeError, ValueError):
+            return _error("feature_results_limit_invalid", 400)
+        if limit < 1 or limit > 50:
+            return _error("feature_results_limit_invalid", 400)
+        return jsonify({
+            "platform_id": platform.platform_id,
+            "items": platform.feature_runtime.result_history(limit=limit),
         })
 
     async def get_feature_settings(self):

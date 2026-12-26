@@ -809,3 +809,6 @@ export interface SystemDesktopObservationRequestPayload {
   schema_version: "ag99live.desktop_observation.v2";
   request_id: string;
 }
+
+export type SystemDesktopMediaStatePayload =
+  import("./desktopMedia.js").DesktopMediaState;

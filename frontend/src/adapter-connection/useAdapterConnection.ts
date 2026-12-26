@@ -14,6 +14,7 @@ import type {
 } from "../types/desktop";
 import type {
   ProtocolEnvelope,
+  SystemDesktopMediaStatePayload,
   SystemDesktopSettingsSyncCompletePayload,
   SystemDesktopRuntimeSettingsPayload,
   SystemMotionRuntimeContextPayload,
@@ -111,6 +112,7 @@ export interface AdapterConnectionInstance {
   setPreActionObserver: (observer: ((event: PreActionEvent) => void) | null) => void;
   setAmbientActionObserver: (observer: ((event: AmbientActionEvent) => void) | null) => void;
   sendAmbientActionState: (payload: AmbientActionState) => boolean;
+  sendDesktopMediaState: (payload: SystemDesktopMediaStatePayload) => boolean;
   sendMotionRuntimeContext: (payload: SystemMotionRuntimeContextPayload) => boolean;
   setMotionPreviewHandler: (handler: MotionPreviewHandler) => void;
   readonly state: DeepReadonly<ReturnType<typeof createAdapterConnectionState>>;
@@ -1259,6 +1261,10 @@ export function createAdapterConnection(
       { ...payload, schema_version: SCHEMA_AMBIENT_ACTION_STATE_V1 },
       null,
       payload.kind === "lifecycle" ? payload.action_id : undefined,
+    ),
+    sendDesktopMediaState: (payload) => outboundClient.send(
+      OUTBOUND_MESSAGE_TYPES.SYSTEM_DESKTOP_MEDIA_STATE,
+      payload,
     ),
     sendMotionRuntimeContext: (payload) => outboundClient.send(
       OUTBOUND_MESSAGE_TYPES.SYSTEM_MOTION_RUNTIME_CONTEXT,

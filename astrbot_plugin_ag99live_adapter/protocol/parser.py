@@ -28,8 +28,9 @@ from .constants import (
     TYPE_INPUT_AUDIO_STREAM_SEAL,
     TYPE_INPUT_AUDIO_STREAM_START,
     TYPE_INPUT_TEXT,
-    TYPE_SYSTEM_DESKTOP_RUNTIME_SETTINGS,
     TYPE_SYSTEM_AMBIENT_ACTION_STATE,
+    TYPE_SYSTEM_DESKTOP_MEDIA_STATE,
+    TYPE_SYSTEM_DESKTOP_RUNTIME_SETTINGS,
     TYPE_SYSTEM_DESKTOP_SETTINGS_RESULT,
     TYPE_SYSTEM_MOTION_PREVIEW_RESULT,
     TYPE_SYSTEM_MOTION_RUNTIME_CONTEXT,
@@ -95,6 +96,8 @@ def parse_inbound_message(
         raise ProtocolError(f"{result_type}_must_not_have_turn")
     if message_type == TYPE_SYSTEM_AMBIENT_ACTION_STATE and turn_id is not None:
         raise ProtocolError("ambient_action_state_must_not_have_turn")
+    if message_type == TYPE_SYSTEM_DESKTOP_MEDIA_STATE and turn_id is not None:
+        raise ProtocolError("desktop_media_state_must_not_have_turn")
     if message_type == TYPE_SYSTEM_MOTION_RUNTIME_CONTEXT and turn_id is not None:
         raise ProtocolError("motion_runtime_context_must_not_have_turn")
     if (
@@ -268,6 +271,14 @@ def _validate_payload(message_type: str, payload: dict[str, Any]) -> None:
                 f"`{message_type}` requires `payload.persona_segment_stream_enabled` "
                 "to be a boolean."
             )
+        return
+    if message_type == TYPE_SYSTEM_DESKTOP_MEDIA_STATE:
+        from .desktop_media import validate_media_state
+
+        try:
+            validate_media_state(payload)
+        except (TypeError, ValueError) as exc:
+            raise ProtocolError(str(exc)) from exc
         return
     if message_type == TYPE_SYSTEM_AMBIENT_ACTION_STATE:
         from .ambient_action import validate_ambient_action_state

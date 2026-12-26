@@ -10,6 +10,8 @@ import { registerEsp32DisplayIpc, shutdownEsp32DisplayBridge } from "./esp32-dis
 import { startDevInputApi, type DevInputApiHandle } from "./dev-input-api";
 import { SpoutSender } from "./spout-sender";
 import { createDesktopPresenceMonitor } from "./desktop-presence";
+import { startDesktopMediaMonitor, type DesktopMediaMonitor } from "./desktop-media";
+import type { DesktopMediaState } from "../../src/types/desktopMedia";
 import type {
   DesktopPttEventAck,
   DesktopPttEventKind,
@@ -24,6 +26,8 @@ let menuManager: MenuManager;
 let webControl: WebControlLauncher;
 let spoutSender: SpoutSender | null = null;
 let desktopPresence: ReturnType<typeof createDesktopPresenceMonitor> | null = null;
+let desktopMedia: DesktopMediaMonitor | null = null;
+let latestDesktopMediaState: DesktopMediaState | null = null;
 let devInputApi: DevInputApiHandle | null = null;
 const WM_DWMCOMPOSITIONCHANGED = 0x031e;
 const WINDOW_RECOVERY_DEBOUNCE_MS = 5000;
@@ -470,6 +474,13 @@ function watchWindowShortcuts(window: BrowserWindow): void {
 }
 
 function setupIpc(): void {
+  ipcMain.handle("desktop:read-media-state", (event) => {
+    const petWindow = windowManager.getWindow("pet");
+    if (!petWindow || petWindow.isDestroyed() || petWindow.webContents !== event.sender) {
+      throw new Error("desktop_media_sender_invalid");
+    }
+    return latestDesktopMediaState;
+  });
   ipcMain.handle("desktop:read-presence", (event, request: unknown) => {
     const petWindow = windowManager.getWindow("pet");
     if (!petWindow || petWindow.isDestroyed() || petWindow.webContents !== event.sender) {
@@ -856,6 +867,10 @@ app.whenReady().then(async () => {
   powerMonitor.on("resume", notifyPetSystemResumed);
   desktopPresence = createDesktopPresenceMonitor();
   setupIpc();
+  desktopMedia = startDesktopMediaMonitor((state) => {
+    latestDesktopMediaState = state;
+    broadcastToAllWindows("desktop:media-state", state);
+  });
   setupNativeMicrophoneIpc();
   registerEsp32DisplayIpc();
   if (!app.isPackaged) {
@@ -917,6 +932,7 @@ app.on("before-quit", (event) => {
     return;
   }
   desktopPresence?.stop();
+  desktopMedia?.stop();
   powerMonitor.removeListener("resume", notifyPetSystemResumed);
   windowManager?.markAppQuitting();
   menuManager?.dispose();

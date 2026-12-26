@@ -60,6 +60,7 @@ from .protocol.ambient_action import (
 )
 from .protocol.constants import (
     TYPE_SYSTEM_AMBIENT_ACTION_STATE,
+    TYPE_SYSTEM_DESKTOP_MEDIA_STATE,
     TYPE_SYSTEM_DESKTOP_RUNTIME_SETTINGS,
     TYPE_SYSTEM_DESKTOP_SETTINGS_RESULT,
     TYPE_SYSTEM_DESKTOP_SETTINGS_UPDATE,
@@ -69,14 +70,15 @@ from .protocol.constants import (
     TYPE_SYSTEM_SPEECH_ONLY_MOTION_REQUEST,
 )
 from .protocol.binary_frame import FRAME_TYPE_DESKTOP_IMAGE, parse_binary_frame
+from .protocol.desktop_media import normalize_media_state
 from .protocol.parser import build_message_envelope
 from .runtime.desktop_settings_broker import DesktopSettingsBroker
 from .runtime.desktop_capture_broker import DesktopFrameBroker, SCHEMA
 from .runtime.desktop_context import DesktopScreenshotCadence
 from .runtime.desktop_presence_broker import DesktopPresenceBroker
+from .protocol.desktop_presence import SCHEMA as PRESENCE_SCHEMA
 from .runtime.desktop_state import DesktopStateStore
 from .runtime.desktop_snapshot_reader import read_latest_desktop_frame
-from .protocol.desktop_presence import SCHEMA as PRESENCE_SCHEMA
 from .protocol.schema_versions import (
     MOTION_INTENT_V4_SCHEMA_VERSION,
     PARAMETER_PLAN_V3_SCHEMA_VERSION,
@@ -91,6 +93,7 @@ from .features.co_reading import CoReadingRuntime
 from .features.contracts import Commentary, FeatureResult, Judgment
 from .features.ambient_motion import AmbientMotionScheduler
 from .features.focus_break import FocusBreakRuntime
+from .features.media import MediaCompanionRuntime
 from .features.schedule import ScheduleRuntime
 from .features.weather import WeatherRuntime
 from .runtime.interaction_orchestrator import InteractionOrchestrator, ProviderEvent
@@ -461,6 +464,14 @@ class OLVPetPlatformAdapter(Platform):
             ),
         )
         self.feature_runtime.register(self.focus_break_runtime)
+        self.media_runtime = MediaCompanionRuntime(
+            get_settings=lambda: get_effective_platform_feature_settings(
+                self.platform_id,
+                "media_companion",
+                fallback_section="media_companion",
+            )
+        )
+        self.feature_runtime.register(self.media_runtime)
         self.weather_runtime = WeatherRuntime(
             get_settings=lambda: get_effective_platform_feature_settings(
                 self.platform_id,
@@ -1129,6 +1140,23 @@ class OLVPetPlatformAdapter(Platform):
 
     async def _handle_frontend_system(self, message: Any) -> None:
         # TurnCoordinator hands over a parsed ProtocolMessage, not the raw dict.
+        if message.type == TYPE_SYSTEM_DESKTOP_MEDIA_STATE:
+            try:
+                media_state = normalize_media_state(message.payload)
+            except (TypeError, ValueError) as exc:
+                logger.warning(
+                    "Ignoring invalid desktop media state: reason=%s",
+                    str(exc),
+                )
+                return
+            await self.feature_runtime.publish_external_event(
+                source_id="desktop",
+                kind="desktop.media_state",
+                payload=media_state,
+                ttl_seconds=30,
+                coalesce_key="latest",
+            )
+            return
         if message.type == TYPE_SYSTEM_AMBIENT_ACTION_STATE:
             await self.feature_runtime.publish_external_event(
                 source_id="desktop",

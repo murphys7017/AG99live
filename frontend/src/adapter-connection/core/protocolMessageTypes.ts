@@ -25,6 +25,7 @@ export const INBOUND_MESSAGE_TYPES = {
 export const OUTBOUND_MESSAGE_TYPES = {
   SYSTEM_AMBIENT_ACTION_STATE: "system.ambient_action_state",
   SYSTEM_MOTION_RUNTIME_CONTEXT: "system.motion_runtime_context",
+  SYSTEM_DESKTOP_MEDIA_STATE: "system.desktop_media_state",
   SYSTEM_DESKTOP_PRESENCE_RESULT: "system.desktop_presence_result",
   SYSTEM_DESKTOP_OBSERVATION_RESULT: "system.desktop_observation_result",
   CONTROL_AUDIO_CREDIT: "control.audio_credit",

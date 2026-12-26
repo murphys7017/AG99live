@@ -40,6 +40,7 @@ import type {
   DesktopMotionPlaybackRecord,
   DesktopMotionTuningSample,
 } from "../types/desktop";
+import type { DesktopMediaState } from "../types/desktopMedia.js";
 import type {
   MotionPlanPayload,
   SystemMotionRuntimeContextPayload,
@@ -67,6 +68,7 @@ import {
   type PresenceConversationPhase,
   type PresenceRendererStatus,
 } from "../presence/presenceStateStore";
+import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";
 
 export interface PetDesktopRuntime {
   sessionStore: TurnPlaybackSessionPort;
@@ -207,12 +209,19 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       () => sessionStore.getActiveSession()?.id ?? null,
       () => sessionStore.getActiveSession()?.phase ?? null,
       () => sessionStore.getActiveSession()?.interrupted ?? false,
+      () => sessionStore.getActiveSession()?.backend.turnFinished ?? false,
     ],
     () => {
       const session = sessionStore.getActiveSession();
       let phase: Exclude<PresenceConversationPhase, "preparing" | "speaking"> = "idle";
       if (session?.interrupted) {
         phase = "interrupted";
+      } else if (
+        session?.backend.turnFinished
+        && session.phase !== "completed"
+        && session.phase !== "failed"
+      ) {
+        phase = "settling";
       } else if (session) {
         switch (session.phase) {
           case "collecting":
@@ -881,7 +890,17 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     if (adapter.state.isPlayingAudio) {
       return "speaking";
     }
-    if (sessionStore.getSessions().some((session) => !isTerminalPhase(session.phase))) {
+    const activeSession = sessionStore.getActiveSession();
+    if (
+      activeSession
+      && !activeSession.interrupted
+      && !activeSession.backend.turnFinished
+      && (
+        activeSession.phase === "collecting"
+        || activeSession.phase === "ready"
+        || activeSession.phase === "playing"
+      )
+    ) {
       return "thinking";
     }
     if (adapter.state.micCapturing) {
@@ -1070,10 +1089,26 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   });
 
   const detachBridgeListener = bridge.onCommand(commandHandler.handleCommand);
+  let detachDesktopMediaListener: (() => void) | null = null;
+  let runtimeUnmounted = false;
 
   onMounted(async () => {
     await adapter.initialize();
+    if (runtimeUnmounted) return;
     await adapter.connect();
+    if (runtimeUnmounted) return;
+    const desktopApi = desktopHostPort.getApi();
+    if (desktopApi) {
+      const publishMediaState = (mediaState: DesktopMediaState) => {
+        if (!runtimeUnmounted) adapter.sendDesktopMediaState(mediaState);
+      };
+      detachDesktopMediaListener = desktopApi.onDesktopMediaState(publishMediaState);
+      void desktopApi.readDesktopMediaState().then((mediaState) => {
+        if (mediaState) publishMediaState(mediaState);
+      }).catch((error: unknown) => {
+        console.warn("[DesktopMedia] failed to read current system media state.", error);
+      });
+    }
     pushToTalk.install();
     try {
       await adapter.waitUntilDesktopSettingsReady();
@@ -1086,6 +1121,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   });
 
   onBeforeUnmount(async () => {
+    runtimeUnmounted = true;
     expressionWatch?.stop();
     const cleanupErrors: unknown[] = [];
     const cleanupSteps: Array<readonly [string, () => void]> = [
@@ -1120,6 +1156,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       }],
       ["motion Timeline run tracker clear", () => motionTimelineRunTracker.clear()],
       ["ModelEngine stop", () => modelEngine.stop("unmount")],
+      ["Desktop media listener detach", () => detachDesktopMediaListener?.()],
       ["desktop bridge listener detach", detachBridgeListener],
       ["runtime snapshot publisher dispose", () => snapshotPublisher?.dispose()],
     ];

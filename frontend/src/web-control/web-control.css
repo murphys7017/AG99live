@@ -270,6 +270,124 @@
   gap: 10px;
 }
 
+.web-control-feature-activity {
+  margin: 12px 0 14px;
+  border: 1px solid #394144;
+  border-radius: 6px;
+  background: #202528;
+}
+
+.web-control-feature-activity > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+  padding: 0 14px;
+  color: #d5dfdc;
+  cursor: pointer;
+  font-size: 12px;
+  list-style: none;
+}
+
+.web-control-feature-activity > summary::-webkit-details-marker {
+  display: none;
+}
+
+.web-control-feature-activity > summary::after {
+  margin-left: auto;
+  padding-left: 9px;
+  color: #90a69c;
+  content: "＋";
+}
+
+.web-control-feature-activity[open] > summary::after {
+  content: "−";
+}
+
+.web-control-feature-activity > summary span {
+  margin-left: 8px;
+  color: #9eaaa7;
+  font-size: 11px;
+}
+
+.web-control-feature-activity__list {
+  display: grid;
+  border-top: 1px solid #343c3f;
+}
+
+.web-control-feature-activity__list article {
+  min-width: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid #343c3f;
+}
+
+.web-control-feature-activity__list article:last-child {
+  border-bottom: 0;
+}
+
+.web-control-feature-activity__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.web-control-feature-activity__heading strong {
+  color: #e0e8e5;
+  font-size: 12px;
+}
+
+.web-control-feature-activity__heading span {
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: #394144;
+  color: #d5dfdc;
+  font-size: 10px;
+}
+
+.web-control-feature-activity__heading span[data-status="played"] {
+  background: #29463b;
+  color: #b8e3cd;
+}
+
+.web-control-feature-activity__heading span[data-status="failed"],
+.web-control-feature-activity__heading span[data-status="rejected"] {
+  background: #4a3431;
+  color: #e7bcb3;
+}
+
+.web-control-feature-activity__heading time {
+  margin-left: auto;
+  color: #99a4a2;
+  font-size: 10px;
+}
+
+.web-control-feature-activity__list article p,
+.web-control-feature-activity__list article small,
+.web-control-feature-activity__empty {
+  margin: 5px 0 0;
+  color: #a7b2af;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.web-control-feature-activity__list article .web-control-feature-activity__reason {
+  color: #e7bcb3;
+}
+
+.web-control-feature-activity__list article .web-control-feature-activity__preview {
+  color: #c1cbc7;
+}
+
+.web-control-feature-activity__list article small {
+  display: block;
+}
+
+.web-control-feature-activity__empty {
+  padding: 0 14px 12px;
+}
+
 .web-control-feature {
   padding: 16px 18px;
   border: 1px solid #394144;

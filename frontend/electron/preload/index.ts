@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopPresenceRequest, DesktopPresenceSnapshot } from "../../src/types/desktopPresence";
+import type { DesktopMediaState } from "../../src/types/desktopMedia";
 import type {
   DesktopAuxWindowRole,
   DesktopLatencyEvent,
@@ -13,6 +14,13 @@ import type {
 } from "../../src/types/desktop";
 
 const api = {
+  readDesktopMediaState: () =>
+    ipcRenderer.invoke("desktop:read-media-state") as Promise<DesktopMediaState | null>,
+  onDesktopMediaState: (callback: (state: DesktopMediaState) => void) => {
+    const handler = (_event: unknown, state: DesktopMediaState) => callback(state);
+    ipcRenderer.on("desktop:media-state", handler);
+    return () => ipcRenderer.removeListener("desktop:media-state", handler);
+  },
   readDesktopPresence: (request: DesktopPresenceRequest) =>
     ipcRenderer.invoke("desktop:read-presence", request) as Promise<DesktopPresenceSnapshot>,
   getWebControlUrl: () => ipcRenderer.invoke("desktop:get-web-control-url") as Promise<string>,

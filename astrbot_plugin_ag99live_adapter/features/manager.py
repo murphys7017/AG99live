@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from math import isfinite
-from time import monotonic
+from time import monotonic, time
 from typing import Any
+from uuid import uuid4
 
 from .contracts import (
     FeatureCandidate,
@@ -17,6 +19,7 @@ from .contracts import (
     FeatureJudge,
     FeatureModule,
     FeatureResult,
+    FeatureResultRecord,
     FeatureStatus,
     ManagedFeature,
 )
@@ -53,6 +56,7 @@ class FeatureRuntimeManager:
         self.states = FeatureStatePool()
         self._features: dict[str, ManagedFeature] = {}
         self._input_context_leases: dict[str, tuple[FeatureInputContextLease, ...]] = {}
+        self._result_history: deque[FeatureResultRecord] = deque(maxlen=50)
         self._started = False
         self._lifecycle_lock = asyncio.Lock()
 
@@ -165,6 +169,7 @@ class FeatureRuntimeManager:
             await self._settle_input_context_leases(lease_group, acknowledge=False)
         self.states.clear_scope(self.platform_id)
         self.events.clear_scope(self.platform_id)
+        self._result_history.clear()
         if cancellation_requested:
             raise asyncio.CancelledError
 
@@ -195,24 +200,59 @@ class FeatureRuntimeManager:
         candidate: FeatureCandidate,
         record: ManagedFeature | None = None,
     ) -> FeatureResult:
+        result_id = uuid4().hex
+        submitted_at_epoch_ms = int(time() * 1000)
+
+        def finish(result: FeatureResult) -> FeatureResult:
+            text = candidate.text.strip() if isinstance(candidate.text, str) else ""
+            self._result_history.append(
+                FeatureResultRecord(
+                    result_id=result_id,
+                    feature_id=descriptor.id,
+                    platform_id=self.platform_id,
+                    purpose=(
+                        candidate.purpose.strip()[:160]
+                        if isinstance(candidate.purpose, str)
+                        else ""
+                    ),
+                    submitted_at_epoch_ms=submitted_at_epoch_ms,
+                    finished_at_epoch_ms=int(time() * 1000),
+                    status=result.status,
+                    accepted=bool(result.accepted),
+                    reason=(
+                        result.reason[:256]
+                        if isinstance(result.reason, str)
+                        else None
+                    ),
+                    turn_id=result.turn_id,
+                    delivery_turn_id=result.delivery_turn_id,
+                    text_preview=text[:160],
+                )
+            )
+            return result
+
         now = monotonic()
         if not self._available(record):
-            return FeatureResult("rejected", reason="feature_stopped")
+            return finish(FeatureResult("rejected", reason="feature_stopped"))
+        candidate_text = candidate.text if isinstance(candidate.text, str) else ""
+        candidate_purpose = (
+            candidate.purpose if isinstance(candidate.purpose, str) else ""
+        )
         if (
-            not candidate.text.strip()
-            or not candidate.purpose.strip()
+            not candidate_text.strip()
+            or not candidate_purpose.strip()
             or not isfinite(candidate.ttl_seconds)
             or candidate.ttl_seconds <= 0
             or not isfinite(candidate.cooldown_seconds)
             or candidate.cooldown_seconds < 0
         ):
-            return FeatureResult("rejected", reason="invalid_candidate")
+            return finish(FeatureResult("rejected", reason="invalid_candidate"))
         if now < self._muted_until:
-            return FeatureResult("suppressed", reason="muted")
+            return finish(FeatureResult("suppressed", reason="muted"))
         key = (descriptor.id, candidate.dedup_key or candidate.purpose)
         self._cooldowns = {k: t for k, t in self._cooldowns.items() if t > now}
         if key in self._inflight or key in self._cooldowns:
-            return FeatureResult("suppressed", reason="duplicate")
+            return finish(FeatureResult("suppressed", reason="duplicate"))
         deadline = now + candidate.ttl_seconds
         epoch = self._epoch
 
@@ -232,7 +272,7 @@ class FeatureRuntimeManager:
                     return current() and request.can_present()
 
                 if not can_present():
-                    return FeatureResult("busy", reason="not_current")
+                    return finish(FeatureResult("busy", reason="not_current"))
                 result = await self._submit_commentary(
                     request, candidate.text, can_present
                 )
@@ -241,8 +281,8 @@ class FeatureRuntimeManager:
                     "【消息来源说明】\n这是一条由 AG99live 桌面陪伴功能主动发起的系统消息，"
                     "代表功能提供的上下文，不是用户直接输入。\n"
                     f"来源功能：{descriptor.label}（{descriptor.id}）\n"
-                    f"作用：{candidate.purpose}\n请结合正文自然回应，不要复述本说明。\n"
-                    f"正文：{candidate.text.strip()}"
+                    f"作用：{candidate_purpose.strip()}\n请结合正文自然回应，不要复述本说明。\n"
+                    f"正文：{candidate_text.strip()}"
                 )
                 queued = await self._send_message(
                     message, candidate.ttl_seconds, candidate.priority, current
@@ -254,14 +294,17 @@ class FeatureRuntimeManager:
                 )
             if result.accepted and candidate.cooldown_seconds:
                 self._cooldowns[key] = monotonic() + candidate.cooldown_seconds
-            return result
+            return finish(result)
+        except asyncio.CancelledError:
+            finish(FeatureResult("unknown", reason="submission_cancelled"))
+            raise
         except Exception:
             _logger.exception(
                 "Feature submission failed: feature=%s platform=%s",
                 descriptor.id,
                 self.platform_id,
             )
-            return FeatureResult("failed", reason="submission_failed")
+            return finish(FeatureResult("failed", reason="submission_failed"))
         finally:
             self._inflight.discard(key)
 
@@ -364,6 +407,23 @@ class FeatureRuntimeManager:
                 }
             )
         return result
+
+    def result_history(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Return recent submission results in newest-first order."""
+
+        try:
+            requested = int(limit)
+        except (TypeError, ValueError):
+            requested = 20
+        requested = max(1, min(50, requested))
+        return [
+            record.to_json()
+            for record in sorted(
+                self._result_history,
+                key=lambda item: (item.submitted_at_epoch_ms, item.result_id),
+                reverse=True,
+            )[:requested]
+        ]
 
     async def execute(
         self,
