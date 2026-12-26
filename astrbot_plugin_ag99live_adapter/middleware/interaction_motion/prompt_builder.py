@@ -285,6 +285,7 @@ def _build_motion_runtime_payload(
     previous_motion_payload = _build_motion_variation_payload(
         turn_coordinator,
         runtime_state=runtime_state,
+        semantic_profile=capability_payload.get("semantic_profile"),
     )
     if previous_motion_payload:
         payload.update(previous_motion_payload)

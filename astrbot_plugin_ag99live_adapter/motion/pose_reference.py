@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from ..prompts.semantic_axis_prompt import profile_prompt_axes
+from ..protocol.schema_versions import SEMANTIC_MOTION_TRANSFORM_VERSION
 
 _SKELETON_GROUPS = ("head", "body", "gaze")
 _NON_EMOTIVE_EXPRESSION_TOKENS = {
@@ -91,16 +92,24 @@ def _build_user_tuning_candidates(
         return []
 
     profile_id = str(semantic_profile.get("profile_id") or "").strip()
+    model_id = str(semantic_profile.get("model_id") or "").strip()
+    profile_hash = str(semantic_profile.get("source_hash") or "").strip()
     try:
         profile_revision = int(semantic_profile.get("revision") or 0)
     except (TypeError, ValueError):
         profile_revision = 0
-    model_id = str(semantic_profile.get("model_id") or "").strip()
     candidates: list[dict[str, Any]] = []
     for index, sample in enumerate(samples, start=1):
         if not isinstance(sample, dict):
             continue
         if not bool(sample.get("enabled_for_llm_reference")):
+            continue
+        if (
+            str(sample.get("transform_version") or "").strip()
+            != SEMANTIC_MOTION_TRANSFORM_VERSION
+        ):
+            continue
+        if model_id and str(sample.get("model_name") or "").strip() != model_id:
             continue
         if profile_id and str(sample.get("profile_id") or "").strip() != profile_id:
             continue
@@ -110,7 +119,23 @@ def _build_user_tuning_candidates(
             sample_revision = 0
         if profile_revision and sample_revision != profile_revision:
             continue
-        if model_id and str(sample.get("model_name") or sample.get("model_id") or "").strip() != model_id:
+        if profile_hash and str(sample.get("profile_hash") or "").strip() != profile_hash:
+            continue
+        compiled_motion = sample.get("compiled_semantic_motion")
+        diagnostics = (
+            compiled_motion.get("diagnostics")
+            if isinstance(compiled_motion, dict)
+            else None
+        )
+        trace = diagnostics.get("transformTrace") if isinstance(diagnostics, dict) else None
+        if (
+            not isinstance(trace, dict)
+            or str(trace.get("transformVersion") or "").strip()
+            != SEMANTIC_MOTION_TRANSFORM_VERSION
+            or str(trace.get("profileHash") or "").strip() != profile_hash
+            or type(trace.get("profileRevision")) is not int
+            or trace.get("profileRevision") != profile_revision
+        ):
             continue
         axes = _filter_axes(sample.get("adjusted_axes"), semantic_profile)
         if not axes:

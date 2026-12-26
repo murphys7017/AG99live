@@ -40,6 +40,7 @@ PERFORMANCE_CURVE_HINT_SCHEMA_VERSION: Final[str] = _SCHEMAS[
 SEMANTIC_AXIS_PROFILE_SCHEMA_VERSION: Final[str] = _SCHEMAS[
     "semantic_axis_profile"
 ]
+SEMANTIC_MOTION_TRANSFORM_VERSION: Final[str] = "semantic_motion_transform.v7"
 SEMANTIC_AXIS_RELATION_GRAPH_SCHEMA_VERSION: Final[str] = _SCHEMAS[
     "semantic_axis_relation_graph"
 ]

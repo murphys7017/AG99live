@@ -36,6 +36,7 @@ def _record_motion_prompt_reference_observation(
     runtime_payload: dict[str, Any],
     reference_diagnostics: list[str],
     source_route: str = "persona_effect",
+    segment_index: int | None = None,
 ) -> None:
     semantic_profile = capability_payload.get("semantic_profile")
     profile = semantic_profile if isinstance(semantic_profile, dict) else {}
@@ -59,6 +60,7 @@ def _record_motion_prompt_reference_observation(
             if isinstance(reference_examples, list)
             else [],
             "reference_example_diagnostics": list(reference_diagnostics),
+            "segment_index": segment_index,
         },
     )
 
@@ -128,8 +130,12 @@ def _build_motion_variation_payload(
     turn_coordinator: Any,
     *,
     runtime_state: Any,
+    semantic_profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    history = _resolve_prompt_motion_history(turn_coordinator)
+    history = _resolve_prompt_motion_history(
+        turn_coordinator,
+        semantic_profile=semantic_profile,
+    )
     if not history:
         return {}
     snapshot = history[-1]
@@ -312,13 +318,36 @@ def _resolve_prompt_variation_axis_ids(
             break
     return result
 
-def _resolve_prompt_motion_history(turn_coordinator: Any) -> list[dict[str, Any]]:
+def _resolve_prompt_motion_history(
+    turn_coordinator: Any,
+    *,
+    semantic_profile: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     observations = getattr(turn_coordinator, "motion_observations", None)
     get_history = getattr(observations, "get_prompt_motion_history", None)
     if not callable(get_history):
         return []
     history = get_history()
-    return [snapshot for snapshot in history if isinstance(snapshot, dict)]
+    snapshots = [snapshot for snapshot in history if isinstance(snapshot, dict)]
+    if not isinstance(semantic_profile, dict):
+        return snapshots
+    model_id = str(semantic_profile.get("model_id") or "").strip()
+    profile_id = str(semantic_profile.get("profile_id") or "").strip()
+    profile_revision = semantic_profile.get(
+        "profile_revision",
+        semantic_profile.get("revision"),
+    )
+    if not model_id or not profile_id or type(profile_revision) is not int:
+        return []
+    return [
+        snapshot
+        for snapshot in snapshots
+        if (
+            str(snapshot.get("model_id") or "").strip() == model_id
+            and str(snapshot.get("profile_id") or "").strip() == profile_id
+            and snapshot.get("profile_revision") == profile_revision
+        )
+    ]
 
 
 def _resolve_snapshot_axis_values(snapshot: dict[str, Any]) -> dict[str, float]:

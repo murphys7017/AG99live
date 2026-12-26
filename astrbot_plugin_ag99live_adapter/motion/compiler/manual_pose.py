@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import math
+from collections.abc import Mapping
 from typing import Any
 
 from ...protocol.schema_versions import (
@@ -11,6 +11,7 @@ from ...protocol.schema_versions import (
     PARAMETER_PLAN_V3_SCHEMA_VERSION,
     SEMANTIC_AXIS_PROFILE_SCHEMA_VERSION,
     SEMANTIC_AXIS_RELATION_GRAPH_SCHEMA_VERSION,
+    SEMANTIC_MOTION_TRANSFORM_VERSION,
 )
 from .contracts import MotionCompileResult
 from .plan_validation import validate_parameter_plan
@@ -248,7 +249,7 @@ def compile_manual_pose_intent(
             "motionIntensityScale": intensity_scale,
             "semanticAxisCount": len(semantic_axes),
             "transformTrace": {
-                "transformVersion": "semantic_motion_transform.v7",
+                "transformVersion": SEMANTIC_MOTION_TRANSFORM_VERSION,
                 "profileRevision": profile["revision"],
                 "profileHash": _text(profile.get("source_hash")),
                 "rawAxes": dict(raw_values),

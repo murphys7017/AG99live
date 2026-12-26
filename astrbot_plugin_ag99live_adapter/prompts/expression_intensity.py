@@ -98,6 +98,9 @@ def build_expression_intensity_guidance(settings: Any = None) -> str:
     level_3_primary = normalized["level_3_primary_travel_percent"]
     level_3_secondary = normalized["level_3_secondary_travel_percent"]
     return (
+        "segment.expression_intensity.level 和 tendency 只控制眼、眉、嘴等情绪表情轴的方向与幅度；"
+        "它们不控制、取消或缩小 segment.actions 指定的动作。即使 tendency 缺失或为中性，"
+        "也必须执行 segment.actions。下列行程规则仅适用于情绪表情轴。\n"
         "表情幅度按 segment.expression_intensity.level 执行，并结合 tendency 的具体情绪方向。"
         f"最高有效 tendency 分值按区间映射等级：0–{neutral_max} 为 level 0，"
         f"{neutral_max + 1}–{level_1_max} 为 level 1，"
@@ -105,6 +108,7 @@ def build_expression_intensity_guidance(settings: Any = None) -> str:
         f"{level_2_max + 1}–10 为 level 3。"
         "这里的百分比表示从该轴 neutral 到对应语义端点的行程比例，不是统一的轴值。"
         f"level 0 对应最高有效 tendency 分值不超过 {neutral_max}；"
+        "level 0 仅表示情绪表情轴使用 neutral，不代表取消动作或身体姿态。"
         "等级只按 tendency 分值区间确定，不因台词措辞另行升降级。"
         f"level 1 的主要表情轴使用 {level_1_primary}% 行程，配合轴使用 {level_1_secondary}%；"
         f"level 2 分别使用 {level_2_primary}% 和 {level_2_secondary}%；"

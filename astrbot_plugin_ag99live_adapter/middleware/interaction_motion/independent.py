@@ -47,9 +47,6 @@ from .prompt_context import (
 )
 from ...prompts.expression_axes import describe_expression_axis
 from ...prompts.expression_examples import resolve_expression_examples
-from ...prompts.trained_expression import (
-    build_trained_expression_prompts, trained_expression_record, uses_trained_expression_prompt,
-)
 from ...prompts.expression_intensity import (
     attach_expression_intensity_metadata,
     build_expression_intensity,
@@ -351,28 +348,19 @@ async def _prepare_independent_motion_context(
         bundle.runtime_state, include_materials=False,
     )
     capability = _build_motion_capability_prompt_payload(capability_payload)
-    axes = {axis["id"]: axis for axis in capability.get("axes", [])}
-    resolution = resolve_expression_examples(bundle.runtime_state, axes, current_user_text)
-    examples = [{"speech": item["assistant_text"], "output": item["output"]}
-                for item in resolution["examples"]]
-    runtime_payload = {"reference_examples": examples}
-    reference_diagnostics = resolution["diagnostics"]
-    _record_motion_prompt_reference_observation(
-        bundle=bundle,
-        event=event,
-        capability_payload=capability_payload,
-        runtime_payload=runtime_payload,
-        reference_diagnostics=reference_diagnostics,
-        source_route="independent_provider",
-    )
-    runtime_payload["recent_executed_motions"] = _resolve_prompt_motion_history(bundle.turn_coordinator)[-3:]
+    runtime_payload = {
+        "recent_executed_motions": _resolve_prompt_motion_history(
+            bundle.turn_coordinator,
+            semantic_profile=capability_payload.get("semantic_profile"),
+        )[-3:]
+    }
     return IndependentMotionContext(
         current_user_text=current_user_text,
         contexts=contexts,
         capability_payload=capability_payload,
         capability=capability,
         runtime_payload=runtime_payload,
-        reference_diagnostics=tuple(reference_diagnostics),
+        reference_diagnostics=(),
         persona_guidance=get_interaction_persona_prompt_projection(event),
     )
 
@@ -1030,9 +1018,41 @@ async def generate_independent_motion(
         if prepared_context is None:
             prepared_context = await _prepare_independent_motion_context(event, bundle)
         contexts = list(prepared_context.contexts)
-        runtime_payload = prepared_context.runtime_payload
+        intent = segment_intent if isinstance(segment_intent, Mapping) else {}
+        capability = prepared_context.capability
+        if capability is None:
+            raise RuntimeError("independent_motion_capability_unavailable")
+        resolution = resolve_expression_examples(
+            bundle.runtime_state,
+            {
+                str(axis["id"]): axis
+                for axis in capability.get("axes", [])
+                if isinstance(axis, Mapping) and str(axis.get("id") or "").strip()
+            },
+            current_user_text,
+            assistant_text=assistant_text,
+            actions=intent.get("actions", ()),
+            tendency=intent.get("tendency", {}),
+        )
+        examples = [
+            {"speech": item["assistant_text"], "output": item["output"]}
+            for item in resolution["examples"]
+            if item.get("assistant_text")
+        ]
+        runtime_payload = {
+            **prepared_context.runtime_payload,
+            "reference_examples": examples,
+        }
+        _record_motion_prompt_reference_observation(
+            bundle=bundle,
+            event=event,
+            capability_payload=prepared_context.capability_payload,
+            runtime_payload=runtime_payload,
+            reference_diagnostics=resolution["diagnostics"],
+            source_route="independent_provider",
+            segment_index=segment_index,
+        )
 
-        trained = uses_trained_expression_prompt(provider, provider_id)
         neurobrain_state = shadow_emotion
         if not shadow and segment_intent is not None:
             neurobrain_state = read_motion_emotion(
@@ -1043,39 +1063,27 @@ async def generate_independent_motion(
             "expression_intensity_settings",
             None,
         )
-        capability = prepared_context.capability
-        if capability is None:
-            raise RuntimeError("independent_motion_capability_unavailable")
-        if trained:
-            system_prompt, prompt = build_trained_expression_prompts(
-                capability.get("axes", []),
-                current_user_text,
-                assistant_text,
-                segment_intent,
-                expression_intensity_settings=expression_intensity_settings,
-            )
-        else:
-            system_prompt = _build_independent_system_prompt(
-                capability=capability,
-                persona_guidance=prepared_context.persona_guidance,
-                expression_intensity_settings=expression_intensity_settings,
-            )
-            prompt = _build_current_turn_prompt(
-                current_user_text=current_user_text,
-                assistant_text=assistant_text,
-                speech_ms_per_han_char=getattr(
-                    bundle.runtime_state,
-                    "independent_motion_speech_ms_per_han_char",
-                    DEFAULT_SPEECH_MS_PER_HAN_CHAR,
-                ),
-                segment_intent=segment_intent,
-                neurobrain_state=neurobrain_state,
-                expression_intensity_settings=expression_intensity_settings,
-                motion_guidance=_motion_guidance_for_prompt(
-                    capability,
-                    runtime_payload,
-                ),
-            )
+        system_prompt = _build_independent_system_prompt(
+            capability=capability,
+            persona_guidance=prepared_context.persona_guidance,
+            expression_intensity_settings=expression_intensity_settings,
+        )
+        prompt = _build_current_turn_prompt(
+            current_user_text=current_user_text,
+            assistant_text=assistant_text,
+            speech_ms_per_han_char=getattr(
+                bundle.runtime_state,
+                "independent_motion_speech_ms_per_han_char",
+                DEFAULT_SPEECH_MS_PER_HAN_CHAR,
+            ),
+            segment_intent=segment_intent,
+            neurobrain_state=neurobrain_state,
+            expression_intensity_settings=expression_intensity_settings,
+            motion_guidance=_motion_guidance_for_prompt(
+                capability,
+                runtime_payload,
+            ),
+        )
         supports_stream = bundle.runtime_state.supports_text_chat_stream
         expected_transport = "stream" if supports_stream(provider) else "unsupported"
         sample_input_context = {
@@ -1087,13 +1095,13 @@ async def generate_independent_motion(
                 "candidate_role": "shadow" if shadow else "primary",
                 "prompt": prompt,
                 "system_prompt": system_prompt,
-                "prompt_format": "timed_ms" if trained else "timed_manual",
+                "prompt_format": "timed_ms",
                 "training_axes": [
                     {k: axis[k] for k in ("id", "negative_semantics", "positive_semantics", "value_range", "neutral") if k in axis}
                     for axis in capability.get("axes", [])
                 ],
-                "neurobrain_state": None if trained else neurobrain_state,
-                "runtime_references": {} if trained else runtime_payload,
+                "neurobrain_state": neurobrain_state,
+                "runtime_references": runtime_payload,
                 "transport": expected_transport,
                 "image_count": len(images),
                 "image_payloads_persisted": False,
@@ -1221,7 +1229,7 @@ async def generate_independent_motion(
                 persona_result_id=persona_result_id,
                 segment_index=segment_index,
                 on_complete_json=(
-                    None if shadow or trained else publish_completed_motion_record
+                    None if shadow else publish_completed_motion_record
                 ),
             )
 
@@ -1276,10 +1284,7 @@ async def generate_independent_motion(
                 image_count=len(images),
             )
         try:
-            raw_arguments = (
-                trained_expression_record(response_text) if trained
-                else timed_expression_record(response_text)
-            )
+            raw_arguments = timed_expression_record(response_text)
             sample_raw_output = {
                 "provider_text": response_text,
                 "parsed_arguments": raw_arguments,
@@ -1559,8 +1564,11 @@ def _build_independent_system_prompt(
         for axis in capability.get("axes", []) if isinstance(axis, Mapping)
     ]
     prompt = (
-        "为直播角色编排 segment.speech 这句台词的动作。actions 给出本段指定的动作意图；"
-        "结合台词和 tendency 选择需要变化的部位。舞台上的主动作要让小画面里的观众看得清。\n"
+        "为角色编排当前 segment.speech 对应的动作。segment.actions 是本段明确且优先的动作意图；"
+        "只要角色能力轴允许，就必须清楚落实每项指定动作。不得因为 tendency 缺失、偏低或中性而取消、"
+        "缩小或改写 actions。segment.speech 用于理解动作时机、方向、对象和配合节奏，只能补充动作意图，"
+        "不能抵消 actions。tendency 与 expression_intensity 只用于情绪表情方向和面部轴幅度。"
+        "actions 为空时，再根据台词选择自然的支持性动作。舞台上的主动作要让小画面里的观众看得清。\n"
         "参数说明：id 是输出时使用的轴名，description 说明它控制的部位和动作。"
         "数值是 value_range 内的目标位置。neutral 是该轴的自然姿态；"
         "数值减小时看 negative_semantics，增大时看 positive_semantics。"
@@ -1571,6 +1579,8 @@ def _build_independent_system_prompt(
         "当存在两个及以上互补的可用面部轴时，有明确情绪就优先组合至少两个。"
         "笑意通常同时改变左右笑眼、嘴角或嘴形和眉形；惊讶通常同时改变左右眼睑、眉形和视线；"
         "疑惑、悲伤、愤怒和眨眼也要选择相互配合的面部轴。单独的视线变化只适合表示看向某处。"
+        "示例只说明动作表达方式，不覆盖当前 actions；recent_end_poses 只用于连续性参考，"
+        "不得把上一动作当作本段语义，也不得为了避免重复而反转当前动作意图。"
         "头部和身体动作用于补充重心、节奏和舞台强调，不要用转头或摆身体替代表情。"
         "每一步只写新开始控制或确实改变的轴，表情变化尽量在同一步成组进入，"
         "再用停留或回到自然状态的步骤收束。\n"

@@ -103,6 +103,9 @@ class MotionObservationRecorder:
             "schema_version": MOTION_INTENT_V4_SCHEMA_VERSION,
             "source": str(source or "").strip(),
             "intent_tags": normalized_tags,
+            "model_id": str(motion_payload.get("model_id") or "").strip(),
+            "profile_id": str(motion_payload.get("profile_id") or "").strip(),
+            "profile_revision": motion_payload.get("profile_revision"),
         }
         if isinstance(motion_steps, list):
             snapshot["motion_steps"] = [

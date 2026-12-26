@@ -14,6 +14,7 @@ from ...prompts.semantic_axis_prompt import profile_prompt_axes
 from ...protocol.schema_versions import (
     MOTION_TUNING_SAMPLE_SCHEMA_VERSION,
     PERFORMANCE_CURVE_HINT_SCHEMA_VERSION,
+    SEMANTIC_MOTION_TRANSFORM_VERSION,
 )
 
 MOTION_TUNING_STORE_SCHEMA_VERSION = "ag99.motion_tuning_store.v1"
@@ -175,8 +176,15 @@ class MotionTuningStore:
             return
 
         profile_id = str(profile.get("profile_id") or "").strip()
+        model_id = str(profile.get("model_id") or "").strip()
+        profile_hash = str(profile.get("source_hash") or "").strip()
         profile_revision = profile.get("revision")
-        if not profile_id or not isinstance(profile_revision, int) or profile_revision <= 0:
+        if (
+            not profile_id
+            or not model_id
+            or not isinstance(profile_revision, int)
+            or profile_revision <= 0
+        ):
             self.reference_examples = []
             return
         try:
@@ -208,9 +216,30 @@ class MotionTuningStore:
                 continue
             if not bool(sample.get("enabled_for_llm_reference")):
                 continue
+            if str(sample.get("model_name") or "").strip() != model_id:
+                continue
             if str(sample.get("profile_id") or "").strip() != profile_id:
                 continue
             if int(sample.get("profile_revision") or 0) != profile_revision:
+                continue
+            sample_profile_hash = str(sample.get("profile_hash") or "").strip()
+            if profile_hash and sample_profile_hash != profile_hash:
+                projection_diagnostics.append(
+                    "motion_tuning_reference_sample_rejected:"
+                    f"id={str(sample.get('id') or '').strip() or '<empty>'}:"
+                    "reason=profile_hash_mismatch"
+                )
+                continue
+            if not self._sample_transform_is_current(
+                sample,
+                profile_hash=profile_hash,
+                profile_revision=profile_revision,
+            ):
+                projection_diagnostics.append(
+                    "motion_tuning_reference_sample_rejected:"
+                    f"id={str(sample.get('id') or '').strip() or '<empty>'}:"
+                    "reason=transform_profile_identity_mismatch"
+                )
                 continue
             projected_output, reference_error = (
                 self._project_sample_reference_output(
@@ -264,6 +293,67 @@ class MotionTuningStore:
             )
         self.reference_examples = normalized_examples
         self.fewshot_diagnostics.extend(projection_diagnostics)
+
+    @staticmethod
+    def _sample_transform_is_current(
+        sample: dict[str, Any],
+        *,
+        profile_hash: str,
+        profile_revision: int,
+    ) -> bool:
+        if str(sample.get("transform_version") or "").strip() != (
+            SEMANTIC_MOTION_TRANSFORM_VERSION
+        ):
+            return False
+        compiled_motion = sample.get("compiled_semantic_motion")
+        diagnostics = (
+            compiled_motion.get("diagnostics")
+            if isinstance(compiled_motion, dict)
+            else None
+        )
+        trace = diagnostics.get("transformTrace") if isinstance(diagnostics, dict) else None
+        if not MotionTuningStore._trace_matches_profile(
+            trace,
+            profile_hash=profile_hash,
+            profile_revision=profile_revision,
+        ):
+            return False
+        if compiled_motion.get("kind") == "sequence":
+            steps = compiled_motion.get("steps")
+            if not isinstance(steps, list):
+                return False
+            for step in steps:
+                step_diagnostics = (
+                    step.get("diagnostics") if isinstance(step, dict) else None
+                )
+                step_trace = (
+                    step_diagnostics.get("transformTrace")
+                    if isinstance(step_diagnostics, dict)
+                    else None
+                )
+                if not MotionTuningStore._trace_matches_profile(
+                    step_trace,
+                    profile_hash=profile_hash,
+                    profile_revision=profile_revision,
+                ):
+                    return False
+        return True
+
+    @staticmethod
+    def _trace_matches_profile(
+        trace: Any,
+        *,
+        profile_hash: str,
+        profile_revision: int,
+    ) -> bool:
+        return (
+            isinstance(trace, dict)
+            and str(trace.get("transformVersion") or "").strip()
+            == SEMANTIC_MOTION_TRANSFORM_VERSION
+            and str(trace.get("profileHash") or "").strip() == profile_hash
+            and type(trace.get("profileRevision")) is int
+            and trace.get("profileRevision") == profile_revision
+        )
 
     @staticmethod
     def _build_sample_intent_tags(sample: dict[str, Any]) -> list[str]:

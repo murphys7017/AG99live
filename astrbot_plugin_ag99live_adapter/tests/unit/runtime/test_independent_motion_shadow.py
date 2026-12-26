@@ -10,7 +10,7 @@ import pytest
 
 
 @pytest.mark.parametrize("small_is_primary", [False, True])
-def test_each_motion_provider_receives_its_prompt_in_either_role(
+def test_motion_providers_share_one_prompt_and_output_contract(
     install_fake_astrbot,
     monkeypatch,
     small_is_primary,
@@ -36,7 +36,7 @@ def test_each_motion_provider_receives_its_prompt_in_either_role(
             return self.name
 
     manual = Provider("deepseek-flash")
-    small = Provider("ag99-qwen35-q8:latest")
+    small = Provider("local-motion-model:latest")
     primary, shadow = (small, manual) if small_is_primary else (manual, small)
     context = module.IndependentMotionContext(
         current_user_text="请安慰我",
@@ -51,6 +51,8 @@ def test_each_motion_provider_receives_its_prompt_in_either_role(
         independent_motion_shadow_provider_id=shadow.name,
         independent_motion_shadow_timeout_seconds=5.0,
         selected_independent_motion_shadow_provider=shadow,
+        supports_text_chat_stream=lambda _provider: True,
+        motion_tuning_fewshot_enabled=False,
         plugin_context=object(),
         motion_lab_recorder=object(),
     )
@@ -65,10 +67,6 @@ def test_each_motion_provider_receives_its_prompt_in_either_role(
                 "_interaction_persona_segment_stream_active": True,
             }.get(key, default)
 
-    weighted_steps = [
-        {"axis_values": {"head_pitch": 50 + index}, "ms": 400}
-        for index in range(9)
-    ]
     timed_steps = [{"axis_values": {"head_pitch": 65}, "ms": 220}]
 
     async def request_text(provider, **kwargs):
@@ -76,12 +74,7 @@ def test_each_motion_provider_receives_its_prompt_in_either_role(
         if len(requests) == 2:
             both_requests_started.set()
         await asyncio.wait_for(both_requests_started.wait(), timeout=1)
-        if provider is small:
-            return json.dumps({ "motion_steps": weighted_steps}), "stream"
-        return (
-            '[{"ms":220,"head_pitch":65}]',
-            "stream",
-        )
+        return '[{"ms":220,"head_pitch":65}]', "stream"
 
     def record_sample(_recorder, **kwargs):
         samples.append(kwargs)
@@ -126,20 +119,29 @@ def test_each_motion_provider_receives_its_prompt_in_either_role(
 
         assert result.motion_payload == {
             "schema_version": "engine.motion_intent.v4",
-            "motion_steps": weighted_steps if small_is_primary else timed_steps,
+            "motion_steps": timed_steps,
+            "expression_intensity": {
+                "level": 0,
+                "peak_score": 0,
+                "primary_travel_percent": 0,
+                "secondary_travel_percent": 0,
+            },
         }
         assert len(requests) == 2
         primary_request = next(item for item in requests if item["provider"] is primary)
         shadow_request = next(item for item in requests if item["provider"] is shadow)
-        trained = next(item for item in requests if item["provider"] is small)
         general = next(item for item in requests if item["provider"] is manual)
+        small_request = next(item for item in requests if item["provider"] is small)
+        assert general["system_prompt"] == small_request["system_prompt"]
+        assert general["prompt"] == small_request["prompt"]
         assert "参数说明：" in general["system_prompt"]
-        assert "ms" in trained["system_prompt"]
-        assert "max_motion_steps" not in trained["system_prompt"]
         assert "motion_guidance" in json.loads(general["prompt"])
-        assert set(json.loads(trained["prompt"])) == {"user", "segment"}
+        assert {
+            item["input_context"]["motion_request"]["prompt_format"]
+            for item in samples
+        } == {"timed_ms"}
         assert primary_request["contexts"] == shadow_request["contexts"]
-        assert callable(primary_request["on_complete_json"]) == (not small_is_primary)
+        assert callable(primary_request["on_complete_json"])
         assert shadow_request["on_complete_json"] is None
         assert any(
             item["record_stage"] == "motion_result"
