@@ -10,6 +10,7 @@ export const SCHEMA_MOTION_TUNING_SAMPLE_V2 = "ag99.motion_tuning_sample.v2" as 
 export const SCHEMA_OUTPUT_SEGMENT_V7 = "output.segment.v7" as const;
 export const SCHEMA_AUDIO_FEATURES_V1 = "ag99.audio_features.v1" as const;
 export const SCHEMA_SPEECH_ONLY_MOTION_V1 = "ag99.speech_only_motion.v1" as const;
+export const SCHEMA_BODY_MOTION_TRACK_V1 = "engine.body_motion_track.v1" as const;
 export const SCHEMA_AMBIENT_ACTION_V1 = "ag99.ambient_action.v1" as const;
 export const SCHEMA_AMBIENT_ACTION_STATE_V1 = "ag99.ambient_action_state.v1" as const;
 export const SCHEMA_MOTION_RUNTIME_CONTEXT_V1 = "ag99.motion_runtime_context.v1" as const;
@@ -31,6 +32,7 @@ export const PROTOCOL_SCHEMAS = {
   output_segment: SCHEMA_OUTPUT_SEGMENT_V7,
   audio_features: SCHEMA_AUDIO_FEATURES_V1,
   speech_only_motion: SCHEMA_SPEECH_ONLY_MOTION_V1,
+  body_motion_track: SCHEMA_BODY_MOTION_TRACK_V1,
   ambient_action: SCHEMA_AMBIENT_ACTION_V1,
   ambient_action_state: SCHEMA_AMBIENT_ACTION_STATE_V1,
   motion_runtime_context: SCHEMA_MOTION_RUNTIME_CONTEXT_V1,

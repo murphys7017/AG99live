@@ -5,6 +5,7 @@ import type {
   DirectParameterPlanTerminalStatus,
   IdleParameterPlanTerminalCallback,
 } from "./direct-parameter-plan";
+import type { BodyMotionPlaybackTrack } from "./bodyMotionTrack";
 
 export type {
   DirectParameterPlanInput,
@@ -117,6 +118,8 @@ declare global {
         physicsResponseScale: number;
         protectedPhysicsOutputParameterIds: string[];
       }) => void;
+      startBodyMotionTrack?: (track: BodyMotionPlaybackTrack) => boolean;
+      releaseBodyMotionTrack?: (trackId?: string) => void;
       startDirectParameterPlan?: (
         plan: DirectParameterPlanInput,
         options?: DirectParameterPlanStartOptions,

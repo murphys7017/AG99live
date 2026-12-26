@@ -21,6 +21,7 @@ export function useWebMotionLab(inputs: MotionLabInputs) {
   const connected = ref(false);
   const previewPending = ref(false);
   const previewStatus = ref("");
+  const ardyPreviewStatus = ref("");
   const playbackRecords = computed(() => extractMotionPlaybackRecords(events.value));
 
   let subscription: string | undefined;
@@ -42,6 +43,7 @@ export function useWebMotionLab(inputs: MotionLabInputs) {
     status.value = "";
     connected.value = false;
     previewStatus.value = "";
+    ardyPreviewStatus.value = "";
     previewGeneration += 1;
     previewPending.value = false;
   }
@@ -199,6 +201,48 @@ export function useWebMotionLab(inputs: MotionLabInputs) {
     }
   }
 
+  async function previewArdyMotion(prompt: string): Promise<void> {
+    const platformId = inputs.platformId.value;
+    const normalizedPrompt = prompt.trim();
+    if (!platformId || previewPending.value || !normalizedPrompt) return;
+
+    const generation = ++previewGeneration;
+    previewPending.value = true;
+    ardyPreviewStatus.value = "";
+    try {
+      const result = await inputs.api.post<{ ok: boolean; reason: string }>(
+        "control/motion-lab/ardy-preview",
+        { platform_id: platformId, prompt: normalizedPrompt },
+      );
+      if (!isCurrentPreview(generation, platformId)) return;
+      const reasons: Record<string, string> = {
+        ardy_motion_disabled: "请先在系统设置中启用 ARDY 身体动作验证。",
+        ardy_executable_path_required: "请先配置 ARDY CLI 可执行文件路径。",
+        ardy_model_dir_required: "请先配置 ARDY 模型目录。",
+        ardy_motion_preview_payload_too_large: "ARDY 提示词请求内容过大。",
+        ardy_executable_not_found: "找不到配置的 ARDY CLI 可执行文件。",
+        ardy_model_dir_not_found: "找不到配置的 ARDY 模型目录。",
+        ardy_profile_unavailable: "当前模型没有可用的 Semantic Axis Profile。",
+        ardy_prompt_invalid: "请输入不超过 512 个字符的单行英文动作提示词。",
+        body_motion_track_rejected: "桌面端拒绝了这条身体动作轨迹。",
+        desktop_client_offline: "桌面端已断开连接。",
+        desktop_client_send_failed: "动作轨迹未能送达桌面端。",
+        motion_preview_desktop_busy: "桌面端正在对话、录音或播放，请稍后再试。",
+        motion_preview_busy: "已有动作预览请求正在处理。",
+        motion_preview_timeout: "桌面端未在时限内确认动作轨迹。",
+      };
+      ardyPreviewStatus.value = result.ok
+        ? "桌面端已接受 ARDY 身体动作轨迹。"
+        : reasons[result.reason] ?? `ARDY 动作预览失败（${result.reason}）。`;
+    } catch (error) {
+      if (isCurrentPreview(generation, platformId)) {
+        ardyPreviewStatus.value = `ARDY 预览请求失败：${error instanceof Error ? error.message : String(error)}`;
+      }
+    } finally {
+      if (generation === previewGeneration) previewPending.value = false;
+    }
+  }
+
   function isCurrentPreview(generation: number, platformId: string): boolean {
     return generation === previewGeneration && inputs.platformId.value === platformId;
   }
@@ -206,7 +250,9 @@ export function useWebMotionLab(inputs: MotionLabInputs) {
   return {
     connected,
     events,
+    ardyPreviewStatus,
     playbackRecords,
+    previewArdyMotion,
     previewMotion,
     previewPending,
     previewStatus,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import MotionLabActivityPanel from "../components/MotionLabActivityPanel.vue";
+import ArdyMotionPreviewPanel from "../components/ArdyMotionPreviewPanel.vue";
 import MotionTuningPanel from "../components/MotionTuningPanel.vue";
 import ReactionActionCatalogPanel from "../components/ReactionActionCatalogPanel.vue";
 import {
@@ -190,6 +191,8 @@ const {
   events: motionLabEvents,
   playbackRecords: motionPlaybackRecords,
   previewMotion,
+  previewArdyMotion,
+  ardyPreviewStatus,
   previewPending: motionPreviewPending,
   previewStatus: motionPreviewStatus,
   status: motionLabStatus,
@@ -487,6 +490,12 @@ onMounted(() => void loadOverview());
 
       <section v-else-if="section === 'action-lab'" class="web-control-content">
         <div class="web-control-section-heading"><div><p>MOTION / REFERENCES</p><h2>动作样例与 Prompt 参考</h2></div></div>
+        <ArdyMotionPreviewPanel
+          :can-preview="motionLabConnected && !!profile && selectedModelName === activePlatform?.selected_model"
+          :pending="motionPreviewPending"
+          :status="ardyPreviewStatus"
+          @preview="previewArdyMotion"
+        />
         <MotionLabActivityPanel
           :events="motionLabEvents"
           :status="motionLabStatus"

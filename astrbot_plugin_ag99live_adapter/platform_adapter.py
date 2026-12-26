@@ -47,6 +47,12 @@ from .runtime.plugin_runtime import (
 )
 from .runtime.state import RuntimeState
 from .motion.compiler import MotionPlanService
+from .motion.ardy import (
+    ArdyMotionError,
+    ArdyMotionSettings,
+    ArdySidecarClient,
+    retarget_ardy_chunk,
+)
 from .motion.material_composer import MaterialMotionComposer
 from .motion.motion_intent import (
     resolve_selected_semantic_axis_profile,
@@ -60,6 +66,8 @@ from .protocol.ambient_action import (
 )
 from .protocol.constants import (
     TYPE_SYSTEM_AMBIENT_ACTION_STATE,
+    TYPE_SYSTEM_BODY_MOTION_PREVIEW,
+    TYPE_SYSTEM_BODY_MOTION_PREVIEW_RESULT,
     TYPE_SYSTEM_DESKTOP_MEDIA_STATE,
     TYPE_SYSTEM_DESKTOP_RUNTIME_SETTINGS,
     TYPE_SYSTEM_DESKTOP_SETTINGS_RESULT,
@@ -309,6 +317,7 @@ class OLVPetPlatformAdapter(Platform):
             self.desktop_state_store,
         )
         self._motion_preview_pending: dict[str, asyncio.Future[str]] = {}
+        self.ardy_sidecar = ArdySidecarClient()
         self.motion_plan_service = MotionPlanService(
             get_profile_snapshot=lambda: resolve_selected_semantic_axis_profile(
                 runtime_state=self.runtime_state,
@@ -967,6 +976,15 @@ class OLVPetPlatformAdapter(Platform):
         await self.runtime_state.refresh_async(
             reload_providers=reload_providers,
         )
+        raw_ardy_settings = get_plugin_config_snapshot().config.get("ardy_motion")
+        try:
+            ardy_settings = ArdyMotionSettings.from_mapping(
+                raw_ardy_settings if isinstance(raw_ardy_settings, dict) else {}
+            )
+        except ArdyMotionError:
+            await self.ardy_sidecar.close()
+        else:
+            await self.ardy_sidecar.reconcile_settings(ardy_settings)
         self._sync_client_profile_from_runtime_state()
         self._sync_schedule_settings()
         focus_runtime = getattr(self, "focus_break_runtime", None)
@@ -1138,6 +1156,67 @@ class OLVPetPlatformAdapter(Platform):
         finally:
             self._motion_preview_pending.pop(request_id, None)
 
+    async def request_ardy_body_motion_preview(self, prompt: str) -> str:
+        """Generate one isolated ARDY window and ask the desktop to play its track."""
+        if self._motion_preview_pending:
+            return "motion_preview_busy"
+        try:
+            send = self.transport.bind_current_client_sender()
+        except RuntimeError:
+            return "desktop_client_offline"
+
+        request_id = uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        self._motion_preview_pending[request_id] = future
+        try:
+            config = get_plugin_config_snapshot().config
+            raw_settings = config.get("ardy_motion")
+            settings = ArdyMotionSettings.from_mapping(
+                raw_settings if isinstance(raw_settings, dict) else {}
+            )
+            if not settings.enabled:
+                await self.ardy_sidecar.reconcile_settings(settings)
+                return "ardy_motion_disabled"
+            profile = resolve_selected_semantic_axis_profile(
+                runtime_state=self.runtime_state,
+                require_prompt_axes=False,
+            )
+            chunk = await self.ardy_sidecar.generate_one(prompt, settings)
+            track = retarget_ardy_chunk(chunk, profile)
+            async with asyncio.timeout(3):
+                if not await send(
+                    build_message_envelope(
+                        TYPE_SYSTEM_BODY_MOTION_PREVIEW,
+                        source="adapter",
+                        turn_id=None,
+                        message_id=request_id,
+                        payload={
+                            "expires_at_epoch_ms": int(time.time() * 1000) + 3000,
+                            "track": track,
+                        },
+                    )
+                ):
+                    return "desktop_client_send_failed"
+                return await future
+        except ArdyMotionError as exc:
+            reason = str(exc)
+            logger.warning(
+                "ARDY body motion preview rejected: request_id=%s reason=%s",
+                request_id,
+                reason,
+            )
+            return reason
+        except RuntimeError:
+            logger.warning(
+                "ARDY body motion preview has no current semantic profile: request_id=%s",
+                request_id,
+            )
+            return "ardy_profile_unavailable"
+        except TimeoutError:
+            return "motion_preview_timeout"
+        finally:
+            self._motion_preview_pending.pop(request_id, None)
+
     async def _handle_frontend_system(self, message: Any) -> None:
         # TurnCoordinator hands over a parsed ProtocolMessage, not the raw dict.
         if message.type == TYPE_SYSTEM_DESKTOP_MEDIA_STATE:
@@ -1222,6 +1301,11 @@ class OLVPetPlatformAdapter(Platform):
             if preview is not None and not preview.done():
                 preview.set_result("" if message.payload["ok"] else message.payload["error"])
             return
+        if message.type == TYPE_SYSTEM_BODY_MOTION_PREVIEW_RESULT:
+            preview = self._motion_preview_pending.get(message.payload["request_id"])
+            if preview is not None and not preview.done():
+                preview.set_result("" if message.payload["ok"] else message.payload["error"])
+            return
         if message.type == TYPE_SYSTEM_DESKTOP_SETTINGS_RESULT:
             if not self.desktop_settings_broker.resolve(message.payload):
                 logger.warning(
@@ -1245,6 +1329,7 @@ class OLVPetPlatformAdapter(Platform):
             except Exception:
                 logger.exception("AG99live runtime cleanup failed during terminate()")
             await self.feature_runtime.stop()
+            await self.ardy_sidecar.close()
             await self.turn_coordinator.output_segments.close()
             await self.interaction_orchestrator.close()
             self.desktop_settings_broker.fail_pending("adapter_terminated")

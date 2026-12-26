@@ -36,6 +36,7 @@ from .constants import (
     TYPE_SYSTEM_MOTION_RUNTIME_CONTEXT,
     TYPE_SYSTEM_SPEECH_ONLY_MOTION_REQUEST,
     TYPE_SYSTEM_DESKTOP_SETTINGS_UPDATE,
+    TYPE_SYSTEM_BODY_MOTION_PREVIEW_RESULT,
     TYPE_SYSTEM_MOTION_LAB_RAW_EVENT,
     TYPE_SYSTEM_MOTION_TUNING_SAMPLE_DELETE,
     TYPE_SYSTEM_MOTION_TUNING_SAMPLE_SAVE,
@@ -91,7 +92,11 @@ def parse_inbound_message(
             turn_id=turn_id,
             message_id=message_id,
         )
-    if message_type in {"system.desktop_observation_result", "system.desktop_presence_result"} and turn_id is not None:
+    if message_type in {
+        "system.desktop_observation_result",
+        "system.desktop_presence_result",
+        TYPE_SYSTEM_BODY_MOTION_PREVIEW_RESULT,
+    } and turn_id is not None:
         result_type = message_type.removeprefix("system.")
         raise ProtocolError(f"{result_type}_must_not_have_turn")
     if message_type == TYPE_SYSTEM_AMBIENT_ACTION_STATE and turn_id is not None:
@@ -457,6 +462,14 @@ def _validate_payload(message_type: str, payload: dict[str, Any]) -> None:
 
 
     if message_type == TYPE_SYSTEM_MOTION_PREVIEW_RESULT:
+        _require_payload_string(message_type, payload, "request_id")
+        if not isinstance(payload.get("ok"), bool):
+            raise ProtocolError(f"`{message_type}` requires `payload.ok` to be a boolean.")
+        if not payload["ok"]:
+            _require_payload_string(message_type, payload, "error")
+        return
+
+    if message_type == TYPE_SYSTEM_BODY_MOTION_PREVIEW_RESULT:
         _require_payload_string(message_type, payload, "request_id")
         if not isinstance(payload.get("ok"), bool):
             raise ProtocolError(f"`{message_type}` requires `payload.ok` to be a boolean.")

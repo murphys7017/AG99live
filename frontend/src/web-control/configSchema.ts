@@ -70,6 +70,8 @@ export const CONFIG_ERROR_FALLBACKS: Record<string, string> = {
   settings_provider_unknown: "所选 Provider 在 AstrBot 中已不存在，请重新选择。",
   performance_curve_provider_required: "启用表演曲线后必须选择一个 Provider。",
   independent_motion_provider_required: "启用独立动作生成后必须选择一个 Provider。",
+  ardy_executable_path_required: "启用 ARDY 身体动作验证后必须填写 CLI 可执行文件路径。",
+  ardy_model_dir_required: "启用 ARDY 身体动作验证后必须填写模型目录。",
   expression_intensity_thresholds_invalid: "情绪等级分数上限必须按中性、一级、二级依次递增，且二级上限低于 10。",
   passive_behavior_provider_required: "启用后台被动动作后必须选择一个 Provider。",
   weather_api_host_invalid: "请输入和风天气控制台提供的专属 API Host。",

@@ -69,9 +69,11 @@ import type {
 } from "../../../types/live2d-runtime";
 import {
   ActiveParameterRuntime,
+  type ActiveBodyMotionTrack,
   type ActiveParameterFrameFailure,
   type ExternalAudioSignalSourceOptions,
 } from "./activeparameterruntime";
+import type { BodyMotionPlaybackTrack } from "../../../types/bodyMotionTrack.js";
 import { TextureInfo } from "./lapptexturemanager";
 import { CubismMoc } from "@framework/model/cubismmoc";
 import {
@@ -1988,6 +1990,55 @@ export class LAppModel extends CubismUserModel {
 
   public releaseIdleParameterPlan(actionId?: string, reason?: string): void {
     this._activeParameterRuntime.releaseIdlePlan(actionId, reason);
+  }
+
+  public startBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean {
+    if (!this._model || this._state !== LoadStep.CompleteSetup) return false;
+    if (
+      !track.track_id.trim()
+      || track.fps !== 20
+      || track.frame_count !== 40
+      || track.channels.length === 0
+      || track.channels.length > 6
+    ) {
+      return false;
+    }
+    const parameterIndices = new Set<number>();
+    const channels: ActiveBodyMotionTrack["channels"] = [];
+    for (const channel of track.channels) {
+      const parameterIndex = this.resolveWritableParameterIndex(channel.parameter_id);
+      if (parameterIndex === null || parameterIndices.has(parameterIndex)) return false;
+      const minimum = this._model.getParameterMinimumValue(parameterIndex);
+      const maximum = this._model.getParameterMaximumValue(parameterIndex);
+      if (
+        !Number.isFinite(minimum)
+        || !Number.isFinite(maximum)
+        || minimum > maximum
+        || !channel.values.every(
+          (value) => Number.isFinite(value) && value >= minimum && value <= maximum,
+        )
+      ) {
+        return false;
+      }
+      parameterIndices.add(parameterIndex);
+      channels.push({
+        axisId: channel.axis_id,
+        parameterIdRaw: channel.parameter_id,
+        parameterIndex,
+        weight: channel.weight,
+        values: channel.values,
+      });
+    }
+    return this._activeParameterRuntime.startBodyMotionTrack({
+      trackId: track.track_id,
+      fps: track.fps,
+      frameCount: track.frame_count,
+      channels,
+    });
+  }
+
+  public releaseBodyMotionTrack(trackId?: string): void {
+    this._activeParameterRuntime.releaseBodyMotionTrack(trackId);
   }
 
   public updateDirectParameterStream(runId: string, open: boolean, plan?: DirectParameterPlanInput, fromMs = 0): boolean {

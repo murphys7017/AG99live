@@ -12,6 +12,7 @@ const SECTION_GROUPS: Record<string, string> = {
   general: "基础与会话",
   live2d_input: "模型与输入",
   independent_motion: "动作生成",
+  ardy_motion: "动作生成",
   expression_intensity: "动作生成",
   pre_action: "动作生成",
   performance_curve: "动作节奏",
@@ -71,7 +72,17 @@ function localError(field: ConfigField, sectionKey: string): string {
     || field.kind === "provider"
   ) {
     const text = String(value).trim();
-    if (field.required && !text) return props.message("errors.settings_value_required", "");
+    const ardyPathRequired = sectionKey === "ardy_motion"
+      && props.values.ardy_motion?.enabled === true
+      && (field.key === "executable_path" || field.key === "model_dir");
+    if ((field.required || ardyPathRequired) && !text) {
+      const code = field.key === "executable_path"
+        ? "ardy_executable_path_required"
+        : field.key === "model_dir"
+          ? "ardy_model_dir_required"
+          : "settings_value_required";
+      return props.message(`errors.${code}`, "");
+    }
     if (field.maxLength !== undefined && text.length > field.maxLength) {
       return props.message("errors.settings_value_too_long", "");
     }

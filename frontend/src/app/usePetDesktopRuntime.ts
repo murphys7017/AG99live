@@ -32,6 +32,7 @@ import { usePlaybackCompletionCoordinator } from "../turn-playback/usePlaybackCo
 import { cloneCompiledSemanticMotion } from "../model-engine/history/compiledSemanticMotionParser.js";
 import { normalizeMotionPayload } from "../model-engine/normalize.js";
 import { parseSemanticParameterPlan } from "../model-engine/planParser.js";
+import { parseBodyMotionPreview } from "../model-engine/bodyMotionTrack.js";
 import { useMotionPlaybackRecorder } from "../playback-integrations/useMotionPlaybackRecorder";
 import { useTurnPlaybackOrchestrator } from "../turn-playback/useTurnPlaybackOrchestrator";
 import type { TurnPlaybackSessionPort } from "../turn-playback/sessionStorePort.js";
@@ -921,6 +922,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       });
       clearPresencePreparation(event.turnId);
       modelEngine.cancelManualPreview();
+      live2dRuntime.releaseBodyMotionTrack();
       modelEngine.handoffPreAction(event.turnId);
       modelEngine.startThinkingSway(event.turnId);
       return;
@@ -960,6 +962,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       console.info("[PreAction] execution admission.", { turnId: event.turnId, requestId: event.requestId, started });
     } else if (event.action === "input") {
       modelEngine.cancelManualPreview();
+      live2dRuntime.releaseBodyMotionTrack();
       clearPresencePreparation();
       modelEngine.cancelPreAction();
     } else {
@@ -975,6 +978,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     }
     if (!context.modelReady) return "motion_preview_model_unavailable";
 
+    live2dRuntime.releaseBodyMotionTrack();
     const plan = parseSemanticParameterPlan(motion);
     if (plan.ok) {
       if (modelEngine.previewRecordedParameterPlan(plan.value, null, requestId)) return "";
@@ -985,6 +989,31 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     }
     return modelEngine.state.lastCompileReason || "motion_preview_failed";
   });
+  adapter.setBodyMotionPreviewHandler((requestId, payload) => {
+    const context = getAmbientActionContext();
+    if (context.conversationPreparing || context.conversationActive
+      || context.speechInputActive || context.audioPlaying) {
+      return "motion_preview_desktop_busy";
+    }
+    const profile = selectedModel.value?.semantic_axis_profile;
+    if (!context.modelReady || !profile) return "motion_preview_model_unavailable";
+    const parsed = parseBodyMotionPreview(requestId, payload, profile);
+    if (!parsed.ok) return parsed.reason;
+    modelEngine.cancelManualPreview();
+    if (!live2dRuntime.startBodyMotionTrack(parsed.track)) {
+      return "body_motion_track_rejected";
+    }
+    return "";
+  });
+  const stopBodyMotionConnectionWatch = watch(
+    () => adapter.state.status,
+    (status) => {
+      if (status !== "connected") {
+        live2dRuntime.releaseBodyMotionTrack();
+      }
+    },
+    { immediate: true },
+  );
   adapter.setAmbientActionObserver((event) => {
     if (event.turnId === null) {
       ambientActionDirector.admit(event.candidate);
@@ -1033,6 +1062,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     ].join(":");
   }, () => {
     ambientActionDirector.releaseAll("model_profile_changed");
+    live2dRuntime.releaseBodyMotionTrack();
     modelEngine.cancelMaterialRecipes(undefined, "model_profile_changed");
     modelEngine.cancelPreAction();
     clearPresencePreparation();
@@ -1129,6 +1159,11 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       ["Thinking sway release", () => {
         adapter.setTurnLifecycleObserver(null);
         modelEngine.releaseThinkingSway();
+      }],
+      ["Body-motion preview handler detach", () => {
+        adapter.setBodyMotionPreviewHandler(null);
+        stopBodyMotionConnectionWatch();
+        live2dRuntime.releaseBodyMotionTrack();
       }],
       ["Ambient context watch stop", stopAmbientContextWatch],
       ["Ambient action director dispose", () => ambientActionDirector.dispose()],

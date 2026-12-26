@@ -28,6 +28,7 @@ export const PARAMETER_MIX_PRIORITY = {
   speechPosture: 110,
   interactionSway: 105,
   interactionGaze: 60,
+  bodyMotion: 90,
   directPlan: 100,
   automaticBlink: 180,
   lipSync: 200,
@@ -54,6 +55,7 @@ export type ParameterContributionOwner =
   | "speech_posture"
   | "interaction_sway"
   | "interaction_gaze"
+  | "body_motion"
   | "direct_plan"
   | "pose_release"
   | "lip_sync"
@@ -1405,6 +1407,7 @@ function isParameterContributionOwner(
     || owner === "pose_release"
     || owner === "interaction_sway"
     || owner === "interaction_gaze"
+    || owner === "body_motion"
     || owner === "direct_plan"
     || owner === "lip_sync"
     || owner === "drag"
@@ -1427,7 +1430,8 @@ function resolveParameterHandoffKey(
         && contribution.owner !== "direct_plan"
         && contribution.owner !== "speech_posture"
         && contribution.owner !== "interaction_sway"
-        && contribution.owner !== "interaction_gaze")
+        && contribution.owner !== "interaction_gaze"
+        && contribution.owner !== "body_motion")
     ) {
       continue;
     }

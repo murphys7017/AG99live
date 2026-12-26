@@ -31,6 +31,7 @@ export type { ExternalAudioSignalSourceOptions, ExternalAudioSignalFrame };
 // The director admits one ambient candidate at a time. Keep a bounded release
 // overlap budget so source handoffs can fade out without growing the runtime map.
 const MAX_IDLE_PLAN_INSTANCES = 6;
+const BODY_MOTION_RELEASE_MS = 160;
 
 export interface ActiveParameterFrameFailure {
   owner: ParameterFrameOwner;
@@ -41,6 +42,24 @@ export interface ActiveParameterFrameResult {
   failure: ActiveParameterFrameFailure | null;
   directPlanReleased: boolean;
   parameters: readonly ResolvedParameterFrameEntry[];
+}
+
+export interface ActiveBodyMotionTrack {
+  trackId: string;
+  fps: number;
+  frameCount: number;
+  channels: Array<{
+    axisId: string;
+    parameterIdRaw: string;
+    parameterIndex: number;
+    weight: number;
+    values: number[];
+  }>;
+}
+
+interface ActiveBodyMotionTrackState extends ActiveBodyMotionTrack {
+  startedAtMs: number;
+  releaseStartedAtMs: number | null;
 }
 
 interface PendingLipSyncDiagnosticFrame {
@@ -69,6 +88,7 @@ export class ActiveParameterRuntime {
   private interactionSway: ActiveInteractionSwayState | null = null;
   private interactionGaze: ActiveInteractionGazeState | null = null;
   private readonly idlePlans = new Map<string, ActiveIdlePlan>();
+  private bodyMotionTrack: ActiveBodyMotionTrackState | null = null;
   private idlePlanSequence = 0;
   private pendingLipSyncDiagnosticFrame: PendingLipSyncDiagnosticFrame | null = null;
 
@@ -123,6 +143,51 @@ export class ActiveParameterRuntime {
     }
   }
 
+  public startBodyMotionTrack(track: ActiveBodyMotionTrack): boolean {
+    if (this.bodyMotionTrack !== null) return false;
+    if (
+      !track.trackId.trim()
+      || track.fps !== 20
+      || track.frameCount !== 40
+      || track.channels.length === 0
+      || track.channels.length > 6
+    ) {
+      return false;
+    }
+    const parameterIndices = new Set<number>();
+    for (const channel of track.channels) {
+      if (
+        !channel.axisId.trim()
+        || !channel.parameterIdRaw.trim()
+        || !Number.isInteger(channel.parameterIndex)
+        || channel.parameterIndex < 0
+        || parameterIndices.has(channel.parameterIndex)
+        || !Number.isFinite(channel.weight)
+        || channel.weight <= 0
+        || channel.weight > 1
+        || channel.values.length !== track.frameCount
+        || channel.values.some((value) => !Number.isFinite(value))
+      ) {
+        return false;
+      }
+      parameterIndices.add(channel.parameterIndex);
+    }
+    this.bodyMotionTrack = {
+      ...track,
+      startedAtMs: performance.now(),
+      releaseStartedAtMs: null,
+    };
+    return true;
+  }
+
+  public releaseBodyMotionTrack(trackId?: string): void {
+    const active = this.bodyMotionTrack;
+    if (!active || (trackId && active.trackId !== trackId)) return;
+    if (active.releaseStartedAtMs === null) {
+      active.releaseStartedAtMs = performance.now();
+    }
+  }
+
   public reset(): void {
     for (const plan of [...this.idlePlans.values()]) {
       this.removeIdlePlanState(plan.state, {
@@ -136,6 +201,7 @@ export class ActiveParameterRuntime {
     this.interactionSway = null;
     this.interactionGaze = null;
     this.idlePlans.clear();
+    this.bodyMotionTrack = null;
     this.pendingLipSyncDiagnosticFrame = null;
     this.mixer.reset();
   }
@@ -305,15 +371,20 @@ export class ActiveParameterRuntime {
         presentation: { node: binding.presentation, elapsedMs, timing: null },
       };
     }) : [];
-    let execution = this.mixer.resolveActiveFrame({
+    const frameInput = {
       ...input,
       speechRemainingMs: posture?.remainingMs,
       speechPosture,
+      externalContributions: [
+        ...(input.externalContributions ?? []),
+        ...this.collectBodyMotionContributions(input.model),
+      ],
       idlePlans: [...this.idlePlans.values()],
       interactionSway: this.interactionSway,
       interactionGaze: this.interactionGaze,
       getSpeechAudioGain: this.getSpeechAudioGain,
-    });
+    };
+    let execution = this.mixer.resolveActiveFrame(frameInput);
     if (execution.ok === false && execution.owner === "idle_motion") {
       console.warn("[IdleMotion] mixer source rejected.", execution.reason);
       for (const state of execution.failedIdlePlans ?? []) {
@@ -325,14 +396,9 @@ export class ActiveParameterRuntime {
         });
       }
       execution = this.mixer.resolveActiveFrame({
-        ...input,
-        speechRemainingMs: posture?.remainingMs,
-        speechPosture,
+        ...frameInput,
         deltaTimeSeconds: 0,
         idlePlans: [...this.idlePlans.values()],
-        interactionSway: this.interactionSway,
-        interactionGaze: this.interactionGaze,
-        getSpeechAudioGain: this.getSpeechAudioGain,
       });
     }
     if (execution.ok === false) {
@@ -430,6 +496,46 @@ export class ActiveParameterRuntime {
     }
   }
 
+  private collectBodyMotionContributions(
+    model: CubismModel | null,
+  ): ParameterContribution[] {
+    const active = this.bodyMotionTrack;
+    if (!active || !model) return [];
+    const now = performance.now();
+    const durationMs = active.frameCount / active.fps * 1000;
+    const trackEndMs = active.startedAtMs + durationMs;
+    if (active.releaseStartedAtMs === null && now >= trackEndMs) {
+      active.releaseStartedAtMs = trackEndMs;
+    }
+    if (
+      active.releaseStartedAtMs !== null
+      && now >= active.releaseStartedAtMs + BODY_MOTION_RELEASE_MS
+    ) {
+      this.bodyMotionTrack = null;
+      return [];
+    }
+
+    const elapsedMs = Math.max(0, Math.min(durationMs, now - active.startedAtMs));
+    const framePosition = elapsedMs * active.fps / 1000;
+    const frameIndex = Math.min(active.frameCount - 1, Math.floor(framePosition));
+    const nextFrameIndex = Math.min(active.frameCount - 1, frameIndex + 1);
+    const frameRatio = framePosition - frameIndex;
+    const releaseWeight = active.releaseStartedAtMs === null
+      ? 1
+      : 1 - smoothstep((now - active.releaseStartedAtMs) / BODY_MOTION_RELEASE_MS);
+    return active.channels.map((channel) => ({
+      parameterIdRaw: channel.parameterIdRaw,
+      parameterIndex: channel.parameterIndex,
+      owner: "body_motion",
+      source: `body_motion:${active.trackId}:${channel.axisId}`,
+      handoffKey: `body_motion:${active.trackId}`,
+      value: channel.values[frameIndex]
+        + (channel.values[nextFrameIndex] - channel.values[frameIndex]) * frameRatio,
+      weight: channel.weight * releaseWeight,
+      priority: PARAMETER_MIX_PRIORITY.bodyMotion,
+    }));
+  }
+
   public disableLipSync(reason: string): void {
     this.speechSignals.disableLipSync(reason);
   }
@@ -465,6 +571,11 @@ export class ActiveParameterRuntime {
     }
     return true;
   }
+}
+
+function smoothstep(value: number): number {
+  const x = Math.max(0, Math.min(1, value));
+  return x * x * (3 - 2 * x);
 }
 
 function isWritableParameterIndex(model: CubismModel, parameterIndex: number): boolean {

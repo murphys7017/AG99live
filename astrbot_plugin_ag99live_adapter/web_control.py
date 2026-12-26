@@ -57,6 +57,7 @@ from .protocol.schema_versions import (
     MOTION_INTENT_V4_SCHEMA_VERSION,
     PARAMETER_PLAN_V3_SCHEMA_VERSION,
 )
+from .motion.ardy import ArdyMotionError, normalize_ardy_prompt
 from .prompts.expression_intensity import DEFAULT_EXPRESSION_INTENSITY_SETTINGS
 from .services.history_service import HistoryNotFoundError
 from .services.remote_asr import parse_asr_endpoint
@@ -397,6 +398,61 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
                 minimum=0,
                 maximum=60,
                 step=0.5,
+            ),
+        ),
+    ),
+    ConfigSection(
+        key="ardy_motion",
+        label="ARDY 身体动作验证",
+        description="独立运行 ARDY sidecar 并预览 Core27 到当前 Live2D Profile 的身体动作映射；不接入对话链路。",
+        fields=(
+            ConfigField(
+                key="enabled",
+                kind="bool",
+                label="允许 ARDY 动作验证",
+                description="只允许动作实验室主动触发预览，不会自动启动或参与普通对话。",
+                default=False,
+            ),
+            ConfigField(
+                key="executable_path",
+                kind="text",
+                label="ARDY CLI 可执行文件",
+                description="填写 ardy-cli.exe 的完整路径。进程会在首次预览时启动并保持常驻。",
+                default="",
+                max_length=1024,
+                required=False,
+            ),
+            ConfigField(
+                key="model_dir",
+                kind="text",
+                label="ARDY 模型目录",
+                description="填写包含 model.json 和 ONNX 模型文件的目录。",
+                default="",
+                max_length=1024,
+                required=False,
+            ),
+            ConfigField(
+                key="device",
+                kind="choice",
+                label="推理设备",
+                description="必须与当前 ardy-cli 构建可用的推理 Provider 一致。",
+                default="cuda",
+                options=(
+                    ("cpu", "CPU"),
+                    ("dml", "DirectML"),
+                    ("cuda", "CUDA"),
+                    ("auto", "自动选择"),
+                ),
+            ),
+            ConfigField(
+                key="timeout_seconds",
+                kind="int",
+                label="单次生成超时（秒）",
+                description="首次模型加载也计入本次请求超时。",
+                default=120,
+                minimum=10,
+                maximum=300,
+                step=1,
             ),
         ),
     ),
@@ -1537,6 +1593,18 @@ def _normalize_cross_field(
             "passive_behavior_provider_required",
             "passive_behavior.provider_id",
         )
+    ardy_motion = normalized.get("ardy_motion")
+    if ardy_motion and ardy_motion.get("enabled"):
+        if not str(ardy_motion.get("executable_path") or "").strip():
+            raise ConfigValidationError(
+                "ardy_executable_path_required",
+                "ardy_motion.executable_path",
+            )
+        if not str(ardy_motion.get("model_dir") or "").strip():
+            raise ConfigValidationError(
+                "ardy_model_dir_required",
+                "ardy_motion.model_dir",
+            )
     expression_intensity = normalized.get("expression_intensity")
     if expression_intensity and not (
         expression_intensity["neutral_max_score"]
@@ -1659,6 +1727,7 @@ def register_web_control_page(context: Any, plugin: Any) -> bool:
         ("/reading/command", api.command_reading, ["POST"], "Control a reading session"),
         ("/motion-lab/events", api.get_motion_lab_events, ["GET"], "Subscribe to Motion Lab events"),
         ("/motion-lab/preview", api.preview_motion, ["POST"], "Preview Motion Lab motion"),
+        ("/motion-lab/ardy-preview", api.preview_ardy_motion, ["POST"], "Preview ARDY body motion"),
         ("/profile", api.get_profile, ["GET"], "Read a Live2D semantic profile"),
         ("/profile", api.save_profile, ["POST"], "Save a Live2D semantic profile"),
         ("/samples", api.get_samples, ["GET"], "Read motion tuning samples"),
@@ -2192,6 +2261,24 @@ class WebControlPageApi:
         reason = await platform.request_motion_preview(
             motion,
         )
+        return jsonify({"ok": not reason, "reason": reason})
+
+    async def preview_ardy_motion(self):
+        if response := _require_dashboard_user():
+            return response
+        if request.content_length is not None and request.content_length > 512 * 1024:
+            return jsonify({"ok": False, "reason": "ardy_motion_preview_payload_too_large"})
+        body = await _read_json_body()
+        if isinstance(body, tuple):
+            return body[1]
+        platform, error = _resolve_platform_from_body(body)
+        if error:
+            return error
+        try:
+            prompt = normalize_ardy_prompt(body.get("prompt"))
+        except ArdyMotionError as exc:
+            return jsonify({"ok": False, "reason": str(exc)})
+        reason = await platform.request_ardy_body_motion_preview(prompt)
         return jsonify({"ok": not reason, "reason": reason})
 
     async def _history_response(

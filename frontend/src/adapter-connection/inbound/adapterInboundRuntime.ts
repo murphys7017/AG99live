@@ -35,6 +35,7 @@ import { INBOUND_MESSAGE_TYPES } from "../core/protocolMessageTypes.js";
 
 export interface AdapterInboundRuntimeDeps {
   onAmbientAction?: (event: AmbientActionEvent) => void;
+  onBodyMotionPreview?: (envelope: ProtocolEnvelope<unknown>) => void;
   onMotionPreview?: (envelope: ProtocolEnvelope<unknown>) => void;
   onPreAction: (event: PreActionEvent) => void;
   state: AdapterConnectionState;
@@ -155,6 +156,12 @@ export function createAdapterInboundRuntime(deps: AdapterInboundRuntimeDeps) {
     if (envelope.type === "system.motion_preview") {
       if (deps.state.serverInfo !== null && envelope.turn_id === null) {
         deps.onMotionPreview?.(envelope);
+      }
+      return;
+    }
+    if (envelope.type === INBOUND_MESSAGE_TYPES.SYSTEM_BODY_MOTION_PREVIEW) {
+      if (deps.state.serverInfo !== null && envelope.turn_id === null) {
+        deps.onBodyMotionPreview?.(envelope);
       }
       return;
     }

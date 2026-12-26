@@ -106,6 +106,7 @@ export interface AdapterTurnLifecycleEvent {
 }
 
 type MotionPreviewHandler = (requestId: string, motion: unknown) => string;
+type BodyMotionPreviewHandler = (requestId: string, payload: unknown) => string;
 
 export interface AdapterConnectionInstance {
   reportSegmentPresented: (turnId: string | null, messageId: string, kind: "speech" | "motion" | "text") => void;
@@ -115,6 +116,7 @@ export interface AdapterConnectionInstance {
   sendDesktopMediaState: (payload: SystemDesktopMediaStatePayload) => boolean;
   sendMotionRuntimeContext: (payload: SystemMotionRuntimeContextPayload) => boolean;
   setMotionPreviewHandler: (handler: MotionPreviewHandler) => void;
+  setBodyMotionPreviewHandler: (handler: BodyMotionPreviewHandler | null) => void;
   readonly state: DeepReadonly<ReturnType<typeof createAdapterConnectionState>>;
   readonly modelSync: ModelSyncInstance;
   initialize: () => Promise<void>;
@@ -223,6 +225,7 @@ export function createAdapterConnection(
   let preActionObserver: ((event: PreActionEvent) => void) | null = null;
   let ambientActionObserver: ((event: AmbientActionEvent) => void) | null = null;
   let motionPreviewHandler: MotionPreviewHandler | null = null;
+  let bodyMotionPreviewHandler: BodyMotionPreviewHandler | null = null;
   const receivedAmbientActionIds = new Set<string>();
   let preActionInputId: string | null = null;
   const preActionReceived = new Set<string>();
@@ -509,6 +512,21 @@ export function createAdapterConnection(
         }
       }
       outboundClient.send(OUTBOUND_MESSAGE_TYPES.SYSTEM_MOTION_PREVIEW_RESULT, {
+        request_id: message_id,
+        ok: !error,
+        ...(error ? { error } : {}),
+      });
+    },
+    onBodyMotionPreview: ({ message_id, payload }) => {
+      let error = "body_motion_preview_payload_invalid";
+      try {
+        error = bodyMotionPreviewHandler?.(message_id, payload)
+          ?? "body_motion_preview_unavailable";
+      } catch (cause) {
+        console.warn("[ARDYMotion] desktop preview failed.", cause);
+        error = "body_motion_preview_failed";
+      }
+      outboundClient.send(OUTBOUND_MESSAGE_TYPES.SYSTEM_BODY_MOTION_PREVIEW_RESULT, {
         request_id: message_id,
         ok: !error,
         ...(error ? { error } : {}),
@@ -1272,6 +1290,9 @@ export function createAdapterConnection(
     ),
     setMotionPreviewHandler: (handler) => {
       motionPreviewHandler = handler;
+    },
+    setBodyMotionPreviewHandler: (handler) => {
+      bodyMotionPreviewHandler = handler;
     },
     interruptCurrentTurn,
     saveMotionTuningSample,
