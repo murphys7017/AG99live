@@ -76,6 +76,9 @@ export interface TurnPlaybackSessionPort {
   markMotionStarted(turnId: string | null, messageId: string): void;
   markMotionCompleted(turnId: string | null, messageId: string): void;
   markMotionFailed(turnId: string | null, messageId: string, reason?: string): void;
+  markArdyBodyStarted(turnId: string | null, messageId: string): void;
+  markArdyBodyCompleted(turnId: string | null, messageId: string): void;
+  markArdyBodyFailed(turnId: string | null, messageId: string, reason: string): void;
   markTurnStarted(turnId: string): void;
   markSynthFinished(turnId: string | null, success: boolean, reason: string): void;
   markTurnFinished(turnId: string | null, success: boolean, reason?: string): boolean;

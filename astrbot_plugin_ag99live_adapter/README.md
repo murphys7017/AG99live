@@ -9,7 +9,7 @@ AG99 插件 `astrbot_plugin_ag99live_adapter` 将 AG99 的对话、TTS 和动作
 ## 职责
 
 - 接收文本、流式麦克风、图片和平台事件输入，并提交到 AG99 的正常对话流程。
-- 收集一条逻辑消息的文本、TTS、动作和媒体，提交原子 `output.segment` 消息，其 Payload Schema 为 `output.segment.v7`。
+- 收集一条逻辑消息的文本、TTS、动作和媒体，提交原子 `output.segment` 消息，其 Payload Schema 为 `output.segment.v8`。
 - 校验 `ag99live.motion`，提供模型扫描、profile、动作资源和媒体的本机服务。
 - 管理 Turn、段、取消、Motion Lab 记录、可选 performance curve 与连接清理。
 
@@ -57,7 +57,7 @@ AG99 Persona
   -> Adapter 严格校验
   -> engine.motion_intent.v4
   -> Adapter MotionPlanService 编译 engine.parameter_plan.v3
-  -> output.segment（schema: output.segment.v7）
+  -> output.segment（schema: output.segment.v8）
   -> 前端校验身份、绑定播放时钟并执行计划或受控资源
 ```
 
@@ -65,7 +65,19 @@ AG99 Persona
 
 桌面端按当前角色的语义轴和取值范围校验表情。Mk6 的多条轴以 50 为中性，每个角色的具体中性值以 `neutral` 为准。
 
-### 动作生成模式
+### ARDY 身体动作预览（可选）
+
+在 **系统设置 → 动作生成 → ARDY 身体动作验证** 保存设置，再到 **动作实验室 → ARDY 身体动作预览** 输入单行英文提示词，点击「生成并播放」。当前仅供手动验证，不改变下方 `independent_motion` 的选择，不调用 Persona 或 TTS。
+
+| `ardy_motion` 字段 | 默认 | 用途 |
+| --- | --- | --- |
+| `enabled` | `false` | 允许手动生成。关闭时取消仍在处理的请求，已接纳的轨迹按桌面时钟收尾。 |
+| `service_url` | 空 | 从 Adapter 可达的 `ws://主机:端口` 或 `wss://主机:端口`，无账号、查询串或自定义路径。直接连接 Windows 服务使用 `ws://`。 |
+| `timeout_seconds` | `120` | 10–300 秒，包含连接、首次加载、生成和收包。桌面发送与等待回执另计，合计最多 3 秒。 |
+
+模型目录、推理设备和 CLI 路径只在服务主机设置。Adapter 通过 `motion/ardy/` 接收和校验 Core27 窗口，按当前 Profile 将受许可的头身轴映射为 `engine.body_motion_track.v1`。桌面离线、正在交互或 Profile 不一致时，先解决对应状态再重试。详见[部署与故障定位](../docs/部署与运行.md#ardy)。
+
+### 对话动作生成模式
 
 Persona Effect 使用 `motion_steps` 编排带 `axis_values` 和 `ms` 的姿态，也可以用 `motion_resource_id` 选择完整动作资源。每段台词对应一个 1 到 8 步的毫秒数组。例如，下面的 Mk6 表情先移开视线，停留片刻，再看回来。
 
@@ -101,7 +113,7 @@ Persona Effect 使用 `motion_steps` 编排带 `axis_values` 和 `ms` 的姿态�
 
 当同一 AstrBot 进程加载并启用 `astrbot_plugin_neurobrain` 时，独立动作路径直接通过无参数 `get_state()` 读取当前完整快照。读取不等待本轮情绪输入处理完成，不触发推理；模型在独立线程中持续演化。动作 prompt 中仅包含经过范围校验的当前 `emotion` 和 `behavior`。最近一次输入刺激 `last_tendency` 与内部步数 `step` 只保留在 NeuroBrain 快照和诊断侧，不作为动作模型的决策输入。模型未就绪时省略状态。AG99live 不直接连接 NeuroBrain WebSocket，也不提交刺激。
 
-NeuroBrain 状态只是动作选择的辅助信号，不是动作命令；动作结果先通过现有校验和 `engine.motion_intent.v4` 进入 Adapter MotionPlanService，再以 `engine.parameter_plan.v3` 写入 `output.segment.v7`。该接入不改变段身份和播放时钟。
+NeuroBrain 状态只是动作选择的辅助信号，不是动作命令；动作结果先通过现有校验和 `engine.motion_intent.v4` 进入 Adapter MotionPlanService，再以 `engine.parameter_plan.v3` 写入 `output.segment.v8`。该接入不改变段身份和播放时钟。
 
 ### OLV 后台被动动作实验链路
 
@@ -149,7 +161,7 @@ python -m services.asr_server --model-dir /path/to/zipformer-model --host SERVER
 
 **对话历史** 支持只读查看、新建、显式载入和确认删除。只读查看不会切换当前会话；新建或载入会话会改变桌宠后续聊天的上下文。API 检查会话所属的 Adapter 平台及 Client UID，不允许跨实例操作；新建的空会话也会保留在列表中。此功能直接复用 AG99 会话服务，不依赖桌面 WebSocket 在线，也不占用第二条连接。页面按需读取历史，会话和消息每页最多渲染 100 项。
 
-麦克风、全局快捷键和 Spout/ESP32 等本机功能仍由 AG99live 桌面运行时执行，配置由 Adapter 的 canonical snapshot 统一保存，Web 页面经桌面设置 broker 读写。TS 与 Native 客户端只负责应用同一份配置；Native 尚未实现的设置会保留在 snapshot 中，并在兼容客户端连接后重新尝试下发。Electron 还支持从 Web 修改鼠标凝视参数与托盘使用的 WebUI 基址；native runtime 以实际支持的设置项为准。历史管理统一通过 Web 控制台。桌面动作实验室提供调整后的动作预览。
+麦克风、全局快捷键和 Spout/ESP32 等本机功能由桌面运行时执行，配置由 Adapter 统一保存，Web 页面经桌面设置 broker 读写。Electron 也支持从 Web 修改鼠标凝视参数与托盘使用的 WebUI 基址。历史管理、Profile 编辑和动作实验室均位于 Web 控制台；预览由当前连接的桌宠呈现。
 
 Electron 托盘和桌宠右键的 **打开 Web 控制面板** 会在默认浏览器打开本插件页面。默认 WebUI 基址为 `http://127.0.0.1:6185/`；使用其他地址或反向代理时，在桌面 **本机工具 > 本机设置** 或已连接的 Web 本机配置中设置。登录继续由 AG99 管理。
 
@@ -182,7 +194,7 @@ python -m pip install -r astrbot_plugin_ag99live_adapter/requirements.txt
 
 ### 普通模式的后到动作
 
-普通文件音频已就绪、同段动作仍在生成时，`output.segment.v7` 使用 `motion.state=pending` 先交付文本和完整音频；后续 `output.segment_motion` 使用相同 turn_id/message_id 交付一次终态动作槽位。它不复用 PCM 增量事件。后端在动作结果发送完成后才关闭 synth；断连/取消回收任务。桌面端将播放中的后到动作挂到原音频时间线，音频已经结束的过期动作显式失败，不重播声音。纯动作和音频合成失败继续按既有完整交付处理。两端须匹配 v7 manifest，旧桌面会在握手拒绝，升级后再重连。
+普通文件音频已就绪、同段动作仍在生成时，`output.segment.v8` 使用 `motion.state=pending` 先交付文本和完整音频；后续 `output.segment_motion` 使用相同 turn_id/message_id 交付一次终态动作槽位。它不复用 PCM 增量事件。后端在动作结果发送完成后才关闭 synth；断连/取消回收任务。桌面端将播放中的后到动作挂到原音频时间线，音频已经结束的过期动作显式失败，不重播声音。纯动作和音频合成失败继续按既有完整交付处理。两端须匹配 v8 manifest，旧桌面会在握手拒绝，升级后再重连。
 
 OLV motion revision 使用 `olv.incremental_output.v2`，其 motion payload 是 Adapter MotionPlanService 编译后的累计 `engine.parameter_plan.v3`。桌面校验身份、Profile 与只追加前缀，然后绑定既有 Segment playback clock；它不对 OLV revision 执行语义编译。
 

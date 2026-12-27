@@ -8,7 +8,7 @@ export {
   SCHEMA_MODEL_INFO_V4,
   SCHEMA_MOTION_INTENT_V4,
   SCHEMA_MOTION_TUNING_SAMPLE_V2,
-  SCHEMA_OUTPUT_SEGMENT_V7,
+  SCHEMA_OUTPUT_SEGMENT_V8,
   SCHEMA_AUDIO_FEATURES_V1,
   SCHEMA_SPEECH_ONLY_MOTION_V1,
   SCHEMA_BODY_MOTION_TRACK_V1,
@@ -26,7 +26,7 @@ import {
   SCHEMA_MODEL_INFO_V4,
   SCHEMA_MOTION_INTENT_V4,
   SCHEMA_MOTION_TUNING_SAMPLE_V2,
-  SCHEMA_OUTPUT_SEGMENT_V7,
+  SCHEMA_OUTPUT_SEGMENT_V8,
   SCHEMA_AUDIO_FEATURES_V1,
   SCHEMA_SPEECH_ONLY_MOTION_V1,
   SCHEMA_BODY_MOTION_TRACK_V1,
@@ -158,13 +158,19 @@ export type OutputSegmentSpeechSlot =
   | { state: "present"; cues: OutputSegmentSpeechCue[] }
   | { state: "absent" };
 
+export type OutputSegmentArdyBodySlot =
+  | { state: "present"; track: unknown }
+  | { state: "absent" }
+  | { state: "failed"; reason: string };
+
 export interface OutputSegmentPayload {
-  schema_version: typeof SCHEMA_OUTPUT_SEGMENT_V7;
+  schema_version: typeof SCHEMA_OUTPUT_SEGMENT_V8;
   sequence: number;
   text: OutputSegmentTextSlot;
   audio: OutputSegmentAudioSlot;
   motion: OutputSegmentMotionSlot;
   speech: OutputSegmentSpeechSlot;
+  ardy_body?: OutputSegmentArdyBodySlot;
   images: string[];
   speaker_name: string;
   avatar: string;

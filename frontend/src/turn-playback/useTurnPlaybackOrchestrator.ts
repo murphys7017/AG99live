@@ -1,6 +1,9 @@
 import { watch, type DeepReadonly } from "vue";
 import type { TurnPlaybackSessionPort } from "./sessionStorePort.js";
 import type { OutputSegmentMotionExecutionPayload } from "../types/motion.js";
+import type { SemanticAxisProfile } from "../types/semantic-axis-profile.js";
+import type { BodyMotionPlayer } from "../types/bodyMotionTrack.js";
+import { parseBodyMotionTrack } from "../model-engine/bodyMotionTrack.js";
 import { cloneJson } from "../utils/cloneJson.js";
 import {
   canReleaseAudio,
@@ -9,13 +12,18 @@ import {
 } from "./selectors.js";
 import { isSegmentLocallySettled, type TurnPlaybackSegment } from "./session.js";
 import { createSegmentIdentity, segmentIdentityKey } from "./identity.js";
-import type { PlaybackTimelineRuntime } from "../playback-timeline/playbackTimelineRuntime.js";
+import type {
+  PlaybackTimelineRuntime,
+  PlaybackTimelineSegmentLifecycleEvent,
+} from "../playback-timeline/playbackTimelineRuntime.js";
 
 type SessionStore = TurnPlaybackSessionPort;
 const MAX_LATE_MOTION_TAIL_MS = 1800;
 
 interface TurnPlaybackOrchestratorOptions {
   sessionStore: SessionStore;
+  getArdyProfile: () => SemanticAxisProfile | null;
+  bodyMotionPlayer: BodyMotionPlayer;
   timelineRuntime: Pick<
     PlaybackTimelineRuntime<OutputSegmentMotionExecutionPayload>,
     | "startSegmentJob"
@@ -23,6 +31,7 @@ interface TurnPlaybackOrchestratorOptions {
     | "startIncrementalMotion"
     | "rejectMotionBeforeStart"
     | "subscribeExecutionStateChanges"
+    | "subscribeSegmentLifecycle"
     | "prepareActiveAudioMotion"
   >;
 }
@@ -56,6 +65,72 @@ export function useTurnPlaybackOrchestrator(
     const identity = createSegmentIdentity(segment.turnId, segment.messageId);
     if (!identity) throw new Error("playback_segment_identity_missing");
     return segmentIdentityKey(identity);
+  }
+
+  function failArdyBody(
+    turnId: string | null,
+    messageId: string,
+    reason: string,
+  ): void {
+    options.sessionStore.markArdyBodyFailed(turnId, messageId, reason);
+  }
+
+  function handleArdyBodyTimelineEvent(
+    event: PlaybackTimelineSegmentLifecycleEvent,
+  ): void {
+    const segment = options.sessionStore.getSegment(event.turnId, event.messageId);
+    if (!segment || segment.ardyBody?.state !== "present") return;
+    const playback = segment.ardyBodyPlayback;
+    const trackId = executionKey(event);
+    if (event.phase === "terminal") {
+      options.bodyMotionPlayer.releaseBodyMotionTrack(trackId);
+      if (playback.state === "pending" || playback.state === "started") {
+        if (event.terminal === "completed") {
+          options.sessionStore.markArdyBodyCompleted(event.turnId, event.messageId);
+        } else {
+          failArdyBody(
+            event.turnId,
+            event.messageId,
+            event.reason || `ardy_body_timeline_${event.terminal}`,
+          );
+        }
+      }
+      return;
+    }
+    if (playback.state !== "pending") return;
+    const snapshot = event.snapshot;
+    const profile = options.getArdyProfile();
+    if (!snapshot || !event.clockReader || snapshot.clockSource !== "audio"
+      || snapshot.phase !== "playing" || !profile) {
+      failArdyBody(event.turnId, event.messageId, "ardy_body_audio_clock_unavailable");
+      return;
+    }
+    const parsed = parseBodyMotionTrack(trackId, segment.ardyBody.track, profile);
+    if (!parsed.ok) {
+      failArdyBody(event.turnId, event.messageId, parsed.reason);
+      return;
+    }
+    const timelineId = snapshot.timelineId;
+    const playbackTrack = {
+      ...parsed.track,
+      playbackClockReader: {
+        getElapsedMs() {
+          const current = event.clockReader?.getSnapshot();
+          if (!current || current.timelineId !== timelineId
+            || current.clockSource !== "audio") return null;
+          return current.currentTimeMs;
+        },
+      },
+      onComplete() {
+        options.sessionStore.markArdyBodyCompleted(event.turnId, event.messageId);
+      },
+    };
+    const started = options.bodyMotionPlayer.startBodyMotionTrack(playbackTrack);
+    if (!started) {
+      failArdyBody(event.turnId, event.messageId, "ardy_body_player_start_rejected");
+      return;
+    }
+    options.sessionStore.markArdyBodyStarted(event.turnId, event.messageId);
   }
 
   function releaseReadySegments(): void {
@@ -208,6 +283,35 @@ export function useTurnPlaybackOrchestrator(
       }
       return;
     }
+    if (segment.ardyBody?.state === "present"
+      && segment.ardyBodyPlayback.state === "pending") {
+      if (!segment.audio.url) {
+        failArdyBody(
+          segment.turnId,
+          segment.messageId,
+          `ardy_body_audio_unavailable:${segment.audio.reason || segment.audio.terminal}`,
+        );
+        return;
+      }
+      const profile = options.getArdyProfile();
+      if (!profile) {
+        failArdyBody(segment.turnId, segment.messageId, "ardy_body_profile_unavailable");
+        return;
+      }
+      const parsed = parseBodyMotionTrack(
+        executionKey(segment),
+        segment.ardyBody.track,
+        profile,
+      );
+      if (!parsed.ok) {
+        failArdyBody(segment.turnId, segment.messageId, parsed.reason);
+        return;
+      }
+      if (!options.bodyMotionPlayer.canStartBodyMotionTrack(parsed.track)) {
+        failArdyBody(segment.turnId, segment.messageId, "ardy_body_player_preflight_rejected");
+        return;
+      }
+    }
     const session = options.sessionStore.getSession(segment.turnId);
     if (session?.phase === "collecting") {
       options.sessionStore.markPhase(segment.turnId, "ready");
@@ -315,10 +419,19 @@ export function useTurnPlaybackOrchestrator(
   }
 
   // Segments are committed atomically; only readiness and lifecycle replacements matter here.
+  const unsubscribeSegmentLifecycle = options.timelineRuntime.subscribeSegmentLifecycle(
+    handleArdyBodyTimelineEvent,
+  );
   const stopSessionWatch = watch(
     () => options.sessionStore.getSessions().map((session) => ({
       id: session.id,
       phase: session.phase,
+      ardyProfile: (() => {
+        const profile = options.getArdyProfile();
+        return profile
+          ? `${profile.model_id}:${profile.profile_id}:${profile.revision}:${profile.source_hash}:${profile.status}`
+          : null;
+      })(),
       backendSynthFinished: session.backend.synthFinished,
       segments: session.segmentOrder.map((messageId) => {
         const segment = session.segments.get(messageId);
@@ -337,6 +450,7 @@ export function useTurnPlaybackOrchestrator(
           motionAbsent: segment.motion.absent,
           motionFailed: segment.motion.failed,
           motionCompleted: segment.motion.completed,
+          ardyBodyPlayback: segment.ardyBodyPlayback.state,
           speechCueCount: segment.speech.cues.length,
         } : null;
       }),
@@ -353,6 +467,7 @@ export function useTurnPlaybackOrchestrator(
       disposed = true;
       stopSessionWatch();
       unsubscribeExecutionStateChanges();
+      unsubscribeSegmentLifecycle();
     },
   };
 }

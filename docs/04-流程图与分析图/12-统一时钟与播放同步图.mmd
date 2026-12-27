@@ -35,12 +35,12 @@ sequenceDiagram
         Projection->>Store: audio.duration
 
         alt motion.state = present
-            TL->>Engine: prepare semantic motion with duration snapshot
-            Engine->>Engine: 编译 axis graph / gesture / timing / curve
+            TL->>Engine: prepare parameter plan / resource
+            Engine->>Engine: 核对 Profile 与计划，预检资源
             Engine-->>TL: prepared plan / explicit failure
-        else motion.state = absent 且 voice-following 可用
-            TL->>Engine: prepare internal speech_only request
-            Engine->>Engine: 在编译边界适配为 parameter plan
+        else motion.state = absent 且有可用说话随动计划
+            TL->>Engine: prepare speech_only plan
+            Engine->>Engine: 校验 Adapter 已编译的参数计划
             Engine-->>TL: prepared / not_applicable / failure
             opt prepared
                 TL->>TL: 升级并注册 required motion sink<br/>requiredForStart=false
@@ -60,8 +60,8 @@ sequenceDiagram
             TL->>Sinks: release segment canonical subtitle
             Sinks-->>Store: text.delivered
         and 启动口型
-            TL->>Lip: attach/start same AudioElement
-            Lip->>Lip: WebAudio analyser RMS
+            TL->>Lip: 绑定同一段时钟与 audio_features
+            Lip->>Lip: 按当前播放进度采样特征
             Lip->>SDK: source-scoped active state + mouth value
             Lip-->>TL: lip_sync.started
         and 唤醒已准备动作
@@ -84,7 +84,7 @@ sequenceDiagram
             Clock-->>Engine: 可用的 segment-scoped 时间上下文
             SDK->>SDK: Mixer 采样 plan / speech gesture raw target 并合成最终目标
             SDK->>SDK: ParameterPresentation 对非口型目标执行一次 dynamics
-            Lip->>SDK: 同一音频 source 的 active state + RMS mouth value
+            Lip->>SDK: 本段的 source 活跃状态与口型值
             SDK->>SDK: ActiveParameterMixer 以即时路径写入口型；direct-only response state 不被污染
         end
 
@@ -111,7 +111,7 @@ sequenceDiagram
             Sinks-->>Store: text.delivered
         end
         TL->>Clock: 创建 explicit synthetic motion-only clock
-        TL->>Engine: compile/start motion-only plan
+        TL->>Engine: validate/start motion-only plan
         Engine->>SDK: parameter plan
         SDK-->>TL: motion started/terminal
         TL->>Projection: project motion facts

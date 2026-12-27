@@ -184,6 +184,10 @@ export class LAppAdapter implements BodyMotionPlayer {
     return this.getModel()?.startBodyMotionTrack(track) ?? false;
   }
 
+  public canStartBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean {
+    return this.getModel()?.canStartBodyMotionTrack(track) ?? false;
+  }
+
   public releaseBodyMotionTrack(trackId?: string): void {
     this.getModel()?.releaseBodyMotionTrack(trackId);
   }

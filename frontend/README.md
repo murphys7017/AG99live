@@ -1,6 +1,6 @@
 # AG99live Frontend
 
-Electron + Vue 桌面客户端负责模型展示、用户交互、播放编排和 Live2D 执行。它连接本机 Adapter，接收完整的 `output.segment` 消息（Payload Schema 为 `output.segment.v6`），并把每段回复呈现为同步的音频、字幕、动作、口型和 Physics。
+Electron + Vue 桌面客户端负责模型展示、用户交互、播放编排和 Live2D 执行。它连接本机或局域网的 Adapter，接收完整回复段（`output.segment.v8`）或 OLV 增量输出（`olv.incremental_output.v2`），按段协调音频、字幕、动作与口型。完整段可选携带 ARDY 身体轨迹；实验对话模式在该段音频时间轴上同步采样。
 
 ## 边界
 
@@ -17,13 +17,22 @@ AdapterConnection
 - `adapter-connection/` 负责连接、协议解析和入站分发。
 - `turn-playback/` 保存段事实、顺序和播放投影。
 - `playback-timeline/` 负责时钟、sink 生命周期与终态。
-- `model-engine/` 把语义动作编译为参数计划或预检资源。
-- `model-engine/compiler/` 在编译边界执行动作预算、重复方向抑制和连续性释放衔接；它只处理内部语义和参数计划，不改变 Prompt 或 wire schema。
+- `model-engine/` 校验参数计划、模型身份与可播资源，衔接前后动作。语义编译、素材组合、动作预算和音频特征提取由 Python Adapter 完成。
 - `live2d/`、`live2d-renderer/` 负责模型加载、参数融合、口型、Physics 和绘制。
 - `spout/` 与 `electron/main/spout-sender.ts` 发布透明 Live2D 画布给 `AG99live.Live2D` Sender。
 - `motion-lab/`、`action-lab/`、`views/` 和 `desktop-bridge/` 提供动作调校、窗口和桌面能力；动作实验室仅保留在 Web 控制面板。
 
 SessionStore 不播放媒体，Timeline 不解释动作语义，ModelEngine 不创建第二个时钟，Live2D runtime 不读取 Turn 业务状态。迟到动作有独立的 1.8 秒尾部窗口；超过窗口的动作进入失败结算，不重播已经完成的音频。
+
+### 单独预览身体动作
+
+Web 动作实验室发起请求，Adapter 交付 `system.body_motion_preview`。`usePetDesktopRuntime.ts` 检查桌面是否空闲，`model-engine/bodyMotionTrack.ts` 核对 Profile 和参数许可，`runtimePort → LAppAdapter → LAppModel` 将轨迹交给 `ActiveParameterRuntime`。它用本地单调时钟插值，按 `body_motion` 来源参与现有混合器；独立预览没有音频、Turn 或段回执。
+
+桌面只连接 Adapter，不填 ARDY 地址。回执表示接纳，不能确认实际位移。联调时同时更新 Web 控制页和 Electron，见[预览操作](../docs/部署与运行.md#ardy)。
+
+### ARDY 对话模式
+
+Adapter 可按每个 Persona 回复段并行准备 TTS、面部步骤和 ARDY 身体轨迹。所有材料结算并通过桌面预检后，才一起起播；身体轨迹跟随本段音频时钟。设置默认仍为 `legacy`，新模式不支持 OLV 或无音频段，且尚待用户实机验收。详见 [ARDY 1B 集成与验收](../docs/02-设计文档/26-ARDY分段同步起播/00-并行开发与集成.md)。
 
 ## 开发
 
@@ -40,6 +49,7 @@ npm run dev
 | `npm run typecheck` | 检查 renderer、WebSDK 和 Electron main-process 类型。 |
 | `npm run build` | 类型检查后构建桌面端。 |
 | `npm run build:web` | 检查并构建 Web renderer。 |
+| `npm run build:astrbot-page` | 从 `src/web-control/` 等源码构建插件控制页到 `../astrbot_plugin_ag99live_adapter/views/control-panel/`。部署时带上入口 HTML 及其引用的资源。 |
 | `npm run build:spout-sender` | 使用 MSVC x64 重建 Windows Spout2 Sender。 |
 | `npm run package:win` | 重建 Spout、构建 Electron 并生成 Windows x64 安装包。 |
 | `npm run package:win:dir` | 重建并生成未压缩的 Windows x64 可运行目录，用于安装包前验收。 |

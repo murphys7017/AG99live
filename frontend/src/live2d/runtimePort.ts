@@ -99,6 +99,9 @@ export function createWindowLive2dRuntimePort(
     startBodyMotionTrack(track) {
       return getAdapter()?.startBodyMotionTrack(track) ?? false;
     },
+    canStartBodyMotionTrack(track) {
+      return getAdapter()?.canStartBodyMotionTrack(track) ?? false;
+    },
     releaseBodyMotionTrack(trackId) {
       getAdapter()?.releaseBodyMotionTrack(trackId);
     },

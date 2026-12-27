@@ -12,6 +12,10 @@ flowchart TB
         MW[middleware<br/>Persona Effect / Prompt / Result]:::module
         RT[runtime<br/>Turn / Output Segment / Motion Observation / Curve]:::module
         SVC[services<br/>系统命令 / 音频 / 历史]:::module
+        COMPILE[语义编译 / 素材组合 / 音频特征]:::module
+        PREVIEW[ARDY 请求 / Core27 校验 / Profile 映射]:::module
+        PLUGIN --> COMPILE
+        PLUGIN --> PREVIEW
         PROTO[protocol + transport<br/>parser / builder / WebSocket server]:::module
         PYCORE --> PLUGIN
         PLUGIN --> MW
@@ -45,11 +49,11 @@ flowchart TB
 
     subgraph BROWSER[Renderer 内浏览器媒体与图形运行时]
         MEDIA[HTMLAudioElement]:::io
-        WEBAUDIO[WebAudio Analyser]:::io
+        WEBAUDIO[Web Audio / PCM 播放]:::io
         WEBGL[WebGL Canvas]:::io
         CUBISM[Cubism SDK for Web]:::io
         RAF[requestAnimationFrame]:::io
-        MEDIA --> WEBAUDIO
+        TL --> WEBAUDIO
         CUBISM --> WEBGL
         RAF --> CUBISM
     end
@@ -66,17 +70,29 @@ flowchart TB
     DEVICE[麦克风 / 键盘钩子 / ESP32]:::external
 
     PYCORE <--> PROVIDERS
-    PROTO <-->|仅同机回环，127.0.0.1:12396，JSON 或二进制音频| ADAPTER
+    CONTROL[Web 控制台]:::external
+    subgraph WINDOWS[可选 Windows 推理主机]
+        ARDY[ARDY WebSocket 服务]:::process
+        CLI[常驻 CLI / 模型]:::runtime
+        ARDY <-->|stdin / JSONL| CLI
+    end
+    CONTROL -->|HTTP 插件视图| PLUGIN
+    PREVIEW <-->|独立 WebSocket 8765| ARDY
+    PREVIEW -->|身体参数轨迹| PROTO
+    PROTO <-->|桌面 WebSocket 12396 / JSON 与二进制帧| ADAPTER
     IPC <-->|Electron IPC| APP
     ADAPTER --> TL
     TL --> MEDIA
     MEDIA -.playing / time / terminal.-> TL
-    WEBAUDIO -.RMS.-> L2D
+    WEBAUDIO -.PCM 进度与终态.-> TL
+    COMPILE -->|计划及音频特征| PROTO
+    TL -.按同段时钟采样特征.-> L2D
+    ADAPTER -.独立身体预览.-> L2D
     ENGINE --> PLAYER --> L2D --> CUBISM
     TL -.audio-start snapshot.-> ENGINE
     CUBISM --> WEBGL --> OBS
 
-    MODELS --> CUBISM
+    MODELS -->|Adapter HTTP 12397| CUBISM
     MODELS -.scanner / profile.-> PLUGIN
     RT --> DB
     APP --> IDB
@@ -84,7 +100,7 @@ flowchart TB
     DEVICE <--> APP
 
     note1[进程边界规则：<br/>Python 不持有浏览器音频时钟；<br/>Renderer 不读取 AstrBot 内部对象；<br/>Main 不参与播放状态机。]:::external
-    note2[当前部署限制：<br/>桌宠 WS / 模型音频 HTTP<br/>固定使用 127.0.0.1；<br/>无远程认证与 IPv6 支持。]:::external
+    note2[端口为默认值。桌面连 Adapter；<br/>仅 Adapter 连接 ARDY 服务。]:::external
     note1 -.约束.-> PYCORE
     note1 -.约束.-> APP
     note1 -.约束.-> MAINPROC

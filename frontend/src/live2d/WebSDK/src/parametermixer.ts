@@ -256,6 +256,7 @@ export interface ActiveParameterFrameInput {
   motionResourceFrame?: MotionResourceParameterFrame;
   speechRemainingMs?: number | null;
   externalContributions?: readonly ParameterContribution[];
+  bodyMotionParameterIndices?: ReadonlySet<number>;
   speechPosture?: readonly ParameterContribution[];
   model: CubismModel | null;
   directPlan: ActiveDirectParameterFrameState | null;
@@ -572,6 +573,22 @@ export class ActiveParameterMixer implements CubismParameterFrame {
       }
     }
     contributions.push(...directPlan.contributions);
+    const bodyMotionParameterIndices = input.bodyMotionParameterIndices;
+    if (bodyMotionParameterIndices?.size) {
+      let writeIndex = 0;
+      for (const contribution of contributions) {
+        if (
+          bodyMotionParameterIndices.has(contribution.parameterIndex)
+          && contribution.owner !== "body_motion"
+          && contribution.owner !== "lip_sync"
+        ) {
+          continue;
+        }
+        contributions[writeIndex] = contribution;
+        writeIndex += 1;
+      }
+      contributions.length = writeIndex;
+    }
     // Once a source has gone, finish its visible response on the render clock.
     // This also covers ambient plans whose timed fade ends before the pose settles.
     for (const contribution of contributions) {

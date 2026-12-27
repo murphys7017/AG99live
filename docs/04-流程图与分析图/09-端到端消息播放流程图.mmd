@@ -49,7 +49,7 @@ flowchart TD
         MOTIONRESOLVE{动作预期与 payload 结果}:::backend
         MOTIONFAILSLOT[motion.state=failed<br/>保留明确 reason]:::failure
         MOTIONABSENTSLOT[motion.state=absent<br/>明确未安排动作]:::backend
-        SEGMENT["output.segment schema v6<br/>text + audio URL + motion<br/>speech cues slot 当前为 absent"]:::protocol
+        SEGMENT["output.segment schema v7<br/>text + audio URL + motion<br/>speech cues slot 当前为 absent"]:::protocol
         SYNTH[control.synth_finished<br/>所有段发送完成后]:::protocol
 
         INPUT --> TURN
@@ -77,15 +77,19 @@ flowchart TD
         MOTIONRESOLVE -->|not expected| MOTIONABSENTSLOT --> SEGMENT
         MOTIONRESOLVE -->|expected + missing/invalid| MOTIONFAILSLOT --> SEGMENT
         CURVE -. 已完成结果 .-> CURVECHECK
-        CURVECHECK -->|ready: 附加 hint| SEGMENT
-        CURVECHECK -->|未 ready: 取消并跳过| SEGMENT
+        CURVECHECK -->|有可用提示| COMPILE[Adapter MotionPlanService]:::backend
+        CURVECHECK -->|无可用提示| COMPILE
+        COMPILE -->|计划或资源| SEGMENT
+        COMPILE -->|失败| MOTIONFAILSLOT
+        MOTIONRESOLVE -->|可延后| PENDING[motion.state=pending]:::backend --> SEGMENT
+        PENDING -.同段结果就绪后.-> PATCH[output.segment_motion<br/>一次终态更新]:::protocol
         SEGMENT -. 可存在多个完整逻辑段 .-> SYNTH
     end
 
     subgraph I[前端协议入口与原子提交]
         STARTIN[Inbound Dispatcher<br/>control.turn_started]:::protocol
         CREATE[创建 TurnPlaybackSession]:::state
-        SEGIN["Inbound Dispatcher<br/>握手后接收 output.segment schema v6"]:::protocol
+        SEGIN["Inbound Dispatcher<br/>握手后接收 output.segment schema v7"]:::protocol
         PARSE[信封与 slot parser]:::protocol
         SCHEMA{信封、身份与 slot<br/>结构是否合法？}:::protocol
         PARSEREJECT[parser 拒绝<br/>不写 SessionStore]:::failure
@@ -98,6 +102,7 @@ flowchart TD
         MATERIALSTATE{material.state}:::state
         REJECTCOMMIT[SessionStore 原子写入 rejected 段<br/>不释放播放材料 / 已结算失败]:::failure
         COMMIT[SessionStore.commitOutputSegment<br/>原子写入 text / audio / motion 事实]:::state
+        PATCH -->|同段 pending 身份校验| COMMIT
 
         START --> STARTIN --> CREATE
         SEGMENT --> SEGIN --> PARSE --> SCHEMA
@@ -130,23 +135,23 @@ flowchart TD
     subgraph P[统一 Timeline 与执行分支]
         AUDIOSTART[Audio sink<br/>播放 HTMLAudioElement]:::timeline
         DURATION[loadedmetadata / duration ready]:::timeline
-        PREPARE[ModelEngine 预编译<br/>semantic intent / internal speech_only request]:::engine
+        PREPARE[ModelEngine 预检<br/>参数计划 / 资源 / speech_only]:::engine
         PREPRESULT{动作准备结果}:::engine
         REGSINK[仅 prepared 时注册<br/>required motion sink<br/>requiredForStart=false]:::timeline
         PREPFAIL[显式动作准备失败<br/>写入 motion failed]:::failure
         PLAYING[Audio playing<br/>事件携带本段 AudioElement clock]:::timeline
         SUBTITLE[若 text present<br/>释放 canonical subtitle]:::timeline
         SUBTITLEFAIL[字幕队列不变量失败<br/>原子停止整段所有 sink]:::failure
-        LIPSINK[Lip-sync sink<br/>同一 AudioElement + WebAudio RMS]:::timeline
+        LIPSINK[Lip-sync sink<br/>按同段进度采样 Adapter 音频特征]:::timeline
         MOTIONSTATE{motion.state}:::state
         SEMANTIC[立即启动已准备语义动作<br/>入场由 performance curve 控制]:::timeline
-        SPEECHCHECK{模型是否支持<br/>voice-following profile？}:::timeline
+        SPEECHCHECK{有可用的说话随动计划？}:::timeline
         SPEECHONLY[立即启动已准备<br/>internal speech_only plan]:::timeline
         NOMOTION[仅播放音频与口型<br/>不伪造默认动作]:::timeline
         FAILEDMOTIONAUDIO[仅播放合法音频与字幕<br/>保留 motion failed]:::failure
         ABSENTMOTION{motion.state}:::state
         SYNTHCLOCK[Synthetic motion-only clock]:::timeline
-        SYNTHMOTION[同步编译并启动<br/>motion-only 语义动作]:::timeline
+        SYNTHMOTION[启动已验证的 motion-only 计划]:::timeline
         AUDIOFAILED[标记 audio failed]:::failure
         AUDIOCAPTIONFAILED[拒绝待显示 audio-backed subtitle<br/>标记 text failed]:::failure
         MOTIONFAILED[已声明 motion 同步失败<br/>不转换为 absent]:::failure
@@ -162,6 +167,7 @@ flowchart TD
         PLAYING --> LIPSINK
         PLAYING --> MOTIONSTATE
         MOTIONSTATE -->|present 且 sink 已注册| SEMANTIC
+        MOTIONSTATE -->|pending| WAIT[继续音频，等同段动作结果]:::timeline
         MOTIONSTATE -->|absent| SPEECHCHECK
         MOTIONSTATE -->|failed| FAILEDMOTIONAUDIO
         SPEECHCHECK -->|是| SPEECHONLY
@@ -179,24 +185,15 @@ flowchart TD
         AUDIOFAILED -->|motion absent / failed| FAILEDSETTLED
     end
 
-    subgraph M[ModelEngine 编译与 Live2D 逐帧执行]
+    subgraph M[ModelEngine 准备与 Live2D 执行]
         ENGINE[ModelEngine 动作入口]:::engine
-        EVALID[语义阶段 10-50<br/>IntentValidator]:::engine
-        SAMPLE[AxisResolver + Intensity<br/>九级确定性采样与强度]:::engine
-        GRAPH[SemanticAxisRelationGraph + Mode + Timing<br/>关系求解、语义范围与时序]:::engine
-        COMPILED[CompiledSemanticMotion<br/>第一阶段输出]:::engine
-        SCHEDULE[PerformanceSchedule<br/>phrase / step / 部位事件 / 来源诊断]:::engine
-        GESTURE[模型参数阶段 60<br/>SpeechPoseStage 选择 channel / preset / 幅度]:::engine
-        BUILD[ModelParameterBinding 80<br/>语义轴与 speech track -> parameter]:::engine
-        TRACK[ParameterTrackGraphStage 85<br/>pose 投影 / sequence final projection]:::engine
-        PLAN[parameter plan intermediate]:::engine
-        POLICY[ResourcePolicy 90<br/>资源冲突与执行策略]:::engine
+        POLICY[模型身份 / 计划校验 / 资源预检与执行仲裁]:::engine
         SDK[AG99 Live2D Runtime<br/>曲线采样 / dynamics / Parameter Mixer / 写参]:::engine
         MODEL[Official Cubism Model + Physics / Renderer]:::engine
 
         PREPARE --> ENGINE
         APPLY -.selected model / profile.-> ENGINE
-        ENGINE --> EVALID --> SAMPLE --> GRAPH --> COMPILED --> SCHEDULE --> GESTURE --> BUILD --> TRACK --> PLAN --> POLICY --> SDK --> MODEL
+        ENGINE --> POLICY --> SDK --> MODEL
         SEMANTIC --> SDK
         SPEECHONLY --> SDK
         SYNTHMOTION --> ENGINE

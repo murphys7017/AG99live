@@ -22,8 +22,7 @@ sequenceDiagram
     participant Audio as HTMLAudioElement
     participant Lip as Lip-sync Sink
     participant Engine as ModelEngine
-    participant Schedule as PerformanceSchedule
-    participant Track as Parameter Track Graph
+    participant Compiler as Adapter MotionPlanService
     participant SDK as Live2D WebSDK
     participant Completion as CompletionCoordinator
     participant ModelSync as ModelSync State
@@ -115,7 +114,11 @@ sequenceDiagram
     end
 
     loop 每个完整逻辑段
-        Segment->>Inbound: output.segment (schema v6)<br/>唯一 text / audio URL / motion / speech / images 完整 slots
+        opt 已就绪语义动作
+            Segment->>Compiler: 校验、预算、时序、Profile 参数映射
+            Compiler-->>Segment: 参数计划或明确失败
+        end
+        Segment->>Inbound: output.segment (schema v7)<br/>唯一 text / audio URL / motion / speech / images 完整 slots
         Segment->>Observations: 记录 assistant_output 与 motion slot
         Inbound->>Inbound: parser 校验信封、身份与 slot 结构
         alt 信封或 slot 结构非法
@@ -133,6 +136,10 @@ sequenceDiagram
             else accepted material 已提交
                 Store-->>Orch: 已解析段状态变更
             Note over Orch,Completion: 段提交后可立即起播；不等待 synth_finished
+            opt 动作槽为 pending，原段已提交
+                Segment-->>Inbound: 稍后下发 output.segment_motion
+                Inbound->>Store: 核对 turn_id / message_id，只结算原动作槽
+            end
             Orch->>Timeline: 查询 open required execution timelines
             alt 仍有前一段 required sink
                 Timeline-->>Orch: blocked
@@ -150,10 +157,10 @@ sequenceDiagram
                 Sinks->>Audio: 创建并播放同一 HTMLAudioElement
                 Audio->>Timeline: loadedmetadata / duration ready
                 alt motion.state = present
-                    Timeline->>Engine: 预编译本段语义动作
+                    Timeline->>Engine: 预检本段动作计划或资源
                     Engine-->>Timeline: prepared / failed
-                else motion.state = absent 且模型支持说话随动
-                    Timeline->>Engine: 预编译 internal speech_only request
+                else motion.state = absent 且有说话随动计划
+                    Timeline->>Engine: 预检 Adapter 的 speech_only 计划
                     Engine-->>Timeline: prepared / not_applicable / failed
                 else motion.state = failed
                     Note over Timeline,Engine: 保留正式动作失败；<br/>不准备 speech-only 或默认动作
@@ -175,7 +182,7 @@ sequenceDiagram
                         Timeline->>Store: 标记 segment failed
                     end
                 end
-                Timeline->>Lip: 在同一 AudioElement 上启动 WebAudio RMS
+                Timeline->>Lip: 绑定本段播放时钟和音频特征
                 opt required motion sink 已注册且仍为 idle<br/>不阻塞 Timeline 进入 playing
                     Timeline->>Engine: 立即启动已准备计划<br/>视觉入场由 performance curve 控制
                     alt motion sink 启动成功
@@ -218,16 +225,8 @@ sequenceDiagram
                 end
             end
 
-            opt ModelEngine 编译动作 / speech-only 动作
-                Engine->>Engine: 协议 / profile / resource 校验
-                Engine->>Engine: 语义阶段：九级采样 + intensity + relation graph + timing
-                Engine->>Schedule: 生成共享 phrase / sequence step / 部位事件时间结构
-                Schedule-->>Engine: PerformanceSchedule + 来源诊断
-                Engine->>Engine: 模型参数阶段：speech channel + binding
-                Engine->>Track: 将 Schedule 事件投影为 V3 keyframes / modulation
-                Track-->>Engine: pose 轨道或 sequence 一次性最终轨道
-                Engine->>Engine: resource policy 校验与执行仲裁
-                Engine->>Engine: 输出 parameter_plan.v3
+            opt 有可播计划或资源
+                Engine->>Engine: 模型 / Profile 身份、资源与执行仲裁
             end
 
             opt Audio playing 时已有准备计划
@@ -235,7 +234,7 @@ sequenceDiagram
             end
 
             opt 无音频但存在语义动作
-                Engine->>Engine: 使用 synthetic clock 同步编译 motion-only plan
+                Engine->>Engine: 为 motion-only 计划绑定 synthetic clock
                 Engine->>SDK: 启动 motion-only plan
             end
 
@@ -248,7 +247,7 @@ sequenceDiagram
             end
 
             opt audio.state = present
-                Audio->>Lip: 实时 RMS / 口型值与 source 活跃状态
+                Timeline->>Lip: 按本段播放进度读取音频特征
                 Lip->>SDK: 提交 source-scoped 口型信号
                 SDK->>SDK: SpeechSignalRuntime -> ActiveParameterMixer<br/>融合 raw direct target 与 lip-sync，口型即时输出
                 SDK->>SDK: ParameterPresentation 仅追踪 direct-only target，不被口型污染

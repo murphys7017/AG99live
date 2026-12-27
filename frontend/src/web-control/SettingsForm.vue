@@ -73,7 +73,7 @@ function localError(field: ConfigField, sectionKey: string): string {
   ) {
     const text = String(value).trim();
     const ardyServiceRequired = sectionKey === "ardy_motion"
-      && props.values.ardy_motion?.enabled === true
+      && (props.values.ardy_motion?.enabled === true || props.values.ardy_motion?.dialogue_mode === "ardy_body")
       && field.key === "service_url";
     if ((field.required || ardyServiceRequired) && !text) {
       const code = ardyServiceRequired

@@ -8,7 +8,7 @@
     "model_info": "live2d_scan.v4",
     "motion_intent": "engine.motion_intent.v4",
     "motion_tuning_sample": "ag99.motion_tuning_sample.v2",
-    "output_segment": "output.segment.v7",
+    "output_segment": "output.segment.v8",
     "audio_features": "ag99.audio_features.v1",
     "speech_only_motion": "ag99.speech_only_motion.v1",
     "body_motion_track": "engine.body_motion_track.v1",

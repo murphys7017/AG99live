@@ -1,5 +1,5 @@
 import type { ProtocolEnvelope } from "../../types/protocol.js";
-import { SCHEMA_OUTPUT_SEGMENT_V7 } from "../../types/protocolSchema.generated.js";
+import { SCHEMA_OUTPUT_SEGMENT_V8 } from "../../types/protocolSchema.generated.js";
 import type { MotionPayloadNormalizer } from "../../types/motion.js";
 import type { TurnPlaybackSessionPort } from "../../turn-playback/sessionStorePort.js";
 import {
@@ -16,7 +16,7 @@ export function applyDeferredMotion(
   const payload = asRecord(envelope.payload);
   const turnId = envelope.turn_id;
   const messageId = envelope.message_id;
-  if (!payload || payload.schema_version !== SCHEMA_OUTPUT_SEGMENT_V7
+  if (!payload || payload.schema_version !== SCHEMA_OUTPUT_SEGMENT_V8
     || typeof turnId !== "string" || !turnId.trim()
     || typeof messageId !== "string" || !messageId.trim()
     || !validateExactKeys(envelope.type, "payload", payload, ["schema_version", "motion"]).ok) {

@@ -4,6 +4,18 @@ AG99 是以桌面体验为中心的智能体主应用；AG99live 是连接智能
 
 本文档集描述当前源码和运行边界；主文不堆叠被替代方案与逐批日志，历史变更通过 Git 查阅。文档索引最近复核：**2026 年 12 月 27 日**。专项计划和状态页的进度可能不同步；涉及当前实现或运行验收时，以源码和页面中可追溯的验收证据为准。跨计划的未完成实现、待实机验收和候选方向统一汇总在[当前状态与验收边界](01-架构与结构/06-当前状态与验收边界.md)。
 
+## 当前工作：验证 Mk6 身体动作
+
+| 要解决的问题 | 入口 |
+| --- | --- |
+| 常规对话、陪伴、媒体反馈和动作分别到了哪一步？ | [项目状态与优先级](01-架构与结构/06-当前状态与验收边界.md#now) |
+| 如何单独试一次 ARDY？ | [跨机部署与首轮预览](部署与运行.md#ardy) → [验收记录与故障定位](02-设计文档/24-ARDY身体动作生成双链路接入计划.md#next) |
+| 两条连接分别传什么？为什么页面提示成功但仍需看画面？ | [部署图](04-流程图与分析图/02-部署与进程边界图.mmd) · [预览协议](01-架构与结构/02-WebSocket协议契约.md#ardy) |
+| 验收后先改哪里？ | [按结果决定下一步](02-设计文档/24-ARDY身体动作生成双链路接入计划.md#decision) · [对话接入顺序](02-设计文档/24-ARDY身体动作生成双链路接入计划.md#implementation) |
+| ARDY 对话如何分给 2–3 个子 agent？ | [三份独立任务、接口与主线程集成清单](02-设计文档/26-ARDY分段同步起播/00-并行开发与集成.md) |
+
+手动预览和实验性的 ARDY 对话模式都已进入源码；对话模式仍以 `legacy` 为默认，完整跨机播放等待用户实机验收。ARDY 的 Windows 推理服务是独立程序，与仓库中停用的 C++ 桌宠客户端无关。
+
 ## 当前代码基线
 
 当前源码中的统一产品版本号为 **AG99live 1.0.0**。这个版本号用于标识代码版本，不代表当前计划与运行验收已经全部完成，也不代表版本冻结已经确认。源码中可直接确认的版本组合如下：
@@ -13,13 +25,14 @@ AG99 是以桌面体验为中心的智能体主应用；AG99live 是连接智能
 | AG99live 产品 | 根目录 `VERSION` | `1.0.0` |
 | Desktop 前端 | `package.json`、`frontend/package.json` | `1.0.0` |
 | AG99live Adapter | `astrbot_plugin_ag99live_adapter/metadata.yaml` | `1.0.0` |
-| Desktop Awareness 插件 | `astrbot_plugin_ag99_desktop_awareness/metadata.yaml` | `1.0.0` |
 | Runtime Core | `runtime-core/CMakeLists.txt` 读取根目录 `VERSION` | `1.0.0` |
 | Render Core | `render-core/CMakeLists.txt` 读取根目录 `VERSION` | `1.0.0` |
 | WebSocket 协议封套 | `astrbot_plugin_ag99live_adapter/protocol/schema_manifest.json` | `v2` |
-| 完整输出段 | Schema manifest | `output.segment.v7` |
+| 完整输出段 | Schema manifest | `output.segment.v8` |
 | 动作意图 | Schema manifest | `engine.motion_intent.v4` |
 | 参数计划 | Schema manifest | `engine.parameter_plan.v3` |
+| 桌面身体预览轨迹 | Schema manifest | `engine.body_motion_track.v1` |
+| 可选 ARDY 服务 / 骨骼窗口 | `motion/ardy/service_client.py` 与外部服务 | `ag99.ardy_motion_service.v1` / `ardy.motion_chunk.v1` |
 | 动作模型基线 | Hugging Face 模型标签 | `v7-20261102` |
 
 当前动作素材生产路径已迁入 Python Adapter：Adapter 维护 `motion_material_catalog.v1`、读取动作曲线、组合素材并编译参数计划，也负责环境动作候选和冷却。TypeScript 桌面端负责 Profile/身份校验、准入、执行与参数混合。Mk6 等真实模型与真实 Provider 的专项运行验收仍待完成，状态见[第 18 号动作计划](02-设计文档/18-动作素材组合与三层动作体系计划/README.md)。
@@ -30,7 +43,7 @@ TypeScript/Electron 与 Python Adapter 是当前唯一的持续开发基线，�
 
 如果第一次接触仓库，先读根目录 [README](../README.md)，再按下面的路径进入对应深度：
 
-1. **了解项目和运行它**：根目录 README、[Frontend README](../frontend/README.md)、[Adapter README](../astrbot_plugin_ag99live_adapter/README.md)。
+1. **了解项目和运行它**：根目录 README、[部署与运行](部署与运行.md)、[Frontend README](../frontend/README.md)、[Adapter README](../astrbot_plugin_ag99live_adapter/README.md)。
 2. **理解当前实现**：[项目总览](01-架构与结构/01-项目总览与模块职责.md)、[当前状态与验收边界](01-架构与结构/06-当前状态与验收边界.md)、[当前实现与交互表现基线](01-架构与结构/10-当前实现与交互表现基线.md)。
 3. **追踪一条回复如何播放**：[动作链路](01-架构与结构/03-前后端动作链路结构.md)、[播放同步](01-架构与结构/04-播放同步编排设计.md)、[端到端时序](01-架构与结构/05-端到端消息播放时序.md)。
 4. **修改动作和播放机制**：[ModelEngine](02-设计文档/01-ModelEngine边界与分层设计.md)、[角色表演编排](02-设计文档/02-角色表演系统与编排.md)、[动作语义与参数编译](02-设计文档/04-动作语义与参数编译.md)。
@@ -72,6 +85,8 @@ TypeScript/Electron 与 Python Adapter 是当前唯一的持续开发基线，�
 | AG99live 与 AG99 的边界和实施路线 | [AG99live 与 AG99 联合边界与扩展路线](02-设计文档/07-AG99live与AG99联合边界与扩展路线.md) |
 | Adapter、Interaction Orchestrator 与 Provider 重构计划 | [Adapter、Interaction Orchestrator 与 Provider 重构计划](02-设计文档/15-Adapter-Orchestrator-Provider重构计划.md) |
 | AG99live 插件当前架构差距、宿主兼容审阅和分阶段优化路线 | [AG99live 插件架构审阅与优化路线](02-设计文档/21-AG99live插件架构审阅与优化路线.md) |
+| 陪伴功能的状态、判断、主动消息与共读 | [Feature Runtime 架构](02-设计文档/22-Adapter桌面陪伴功能运行时架构.md) |
+| 媒体事件与最近触发结果如何验收 | [媒体反馈与触发结果](02-设计文档/23-媒体反馈与陪伴触发结果可见性计划.md) |
 | 旧版 C++ Native Runtime 的历史结构记录（已取代，不是当前实施计划） | [C++ Native Runtime 整体架构重设计](02-设计文档/16-C++原生运行时整体架构重设计.md) |
 | C++ 发行版 Live2D 渲染核心重新审查与设计方案 | [C++ 发行版 Live2D 渲染核心重新审查与设计方案](superpowers/specs/2026-12-22-cpp-release-renderer-review-and-design.md) |
 | TypeScript 运行时的端口、身份、终态和连接就绪边界 | [TypeScript 运行时架构收口](02-设计文档/17-TypeScript运行时架构收口.md) |

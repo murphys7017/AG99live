@@ -415,6 +415,14 @@ export function useTurnPlaybackSessionStore(options: {
       segment.speech.cues = material.speech.cues.map((cue) => ({ ...cue }));
       segment.speech.receivedAtMs = receivedAtMs;
     }
+    if (material.ardyBody !== undefined) {
+      segment.ardyBody = material.ardyBody;
+      segment.ardyBodyPlayback = material.ardyBody.state === "present"
+        ? { state: "pending" }
+        : material.ardyBody.state === "absent"
+          ? { state: "not_applicable" }
+          : { state: "failed", reason: material.ardyBody.reason };
+    }
 
     session.segments.set(segmentId, segment);
     session.segmentOrder.push(segmentId);
@@ -790,6 +798,37 @@ export function useTurnPlaybackSessionStore(options: {
     });
   }
 
+  function markArdyBodyStarted(turnId: string | null, messageId: string): void {
+    const { segment } = getSegmentSession(turnId, messageId);
+    if (segment.ardyBodyPlayback.state === "pending") {
+      segment.ardyBodyPlayback = { state: "started" };
+    }
+  }
+
+  function markArdyBodyCompleted(turnId: string | null, messageId: string): void {
+    const { segment } = getSegmentSession(turnId, messageId);
+    if (
+      segment.ardyBodyPlayback.state === "pending"
+      || segment.ardyBodyPlayback.state === "started"
+    ) {
+      segment.ardyBodyPlayback = { state: "completed" };
+    }
+  }
+
+  function markArdyBodyFailed(
+    turnId: string | null,
+    messageId: string,
+    reason: string,
+  ): void {
+    const { segment } = getSegmentSession(turnId, messageId);
+    if (
+      segment.ardyBodyPlayback.state === "pending"
+      || segment.ardyBodyPlayback.state === "started"
+    ) {
+      segment.ardyBodyPlayback = { state: "failed", reason: reason.trim() || "ardy_body_failed" };
+    }
+  }
+
   // ── backend ─────────────────────────────────────────────────────
 
   function markTurnStarted(
@@ -1024,6 +1063,9 @@ export function useTurnPlaybackSessionStore(options: {
     markMotionReleased,
     markMotionStarted,
     markMotionCompleted,
+    markArdyBodyStarted,
+    markArdyBodyCompleted,
+    markArdyBodyFailed,
     markTurnStarted,
     markSynthFinished,
     markTurnFinished,

@@ -29,6 +29,10 @@ flowchart LR
         CONFIG[桌面配置与动作记录]:::storage
     end
 
+    WEB[Web 控制台 / 动作实验室]:::frontend
+    ARDY[外部 ARDY 推理服务]:::external
+    WEB -->|手动触发| AG99
+    AG99 <-->|仅身体预览| ARDY
     OBS[OBS / 直播采集]:::external
     BILI[Bilibili Live API]:::external
     ESP[ESP32 辅助显示]:::device
@@ -41,17 +45,17 @@ flowchart LR
     CORE -->|调用| PROVIDER
     PROVIDER -->|回复 / 音频| CORE
     CORE -->|事件、Persona hooks、MessageChain| AG99
-    AG99 -->|"WebSocket v2<br/>server_info manifest<br/>live2d_scan.v4<br/>output.segment (schema v6)"| RENDERER
+    AG99 -->|"WebSocket v2<br/>server_info manifest<br/>live2d_scan.v4<br/>output.segment (schema v7)"| RENDERER
     RENDERER -->|input / control / profile / Motion Lab| AG99
 
     ELECTRON <--> RENDERER
     RENDERER --> LIVE2D
     RENDERER --> AUDIO
-    AUDIO -.真实音频时钟与 RMS.-> RENDERER
+    AUDIO -.同段播放进度.-> RENDERER
     LIVE2D -->|Canvas| OBS
     RENDERER -->|窗口 / 字幕 / UI| OBS
 
-    PROFILE --> LIVE2D
+    AG99 -->|HTTP 模型资源| LIVE2D
     PROFILE -.完整扫描 / semantic profile / runtime cache.-> AG99
     RENDERER -->|先写待确认事件| INDEXED
     INDEXED -.以相同 event_id 重发.-> RENDERER

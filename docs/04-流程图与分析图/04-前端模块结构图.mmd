@@ -16,7 +16,7 @@ flowchart TB
         INBOUND[inbound/**<br/>manifest 握手 / 严格解析 / 原子提交]:::boundary
         ARUN[runtime/**<br/>microphone / connection state / UI projection]:::boundary
         MSYNC[model-sync/**<br/>live2d_scan.v4 能力与缓存诊断状态]:::boundary
-        IDLE[output.idle_motion<br/>passive candidate]:::boundary
+        IDLE[output.ambient_action<br/>环境候选 / 回复段素材]:::boundary
         CONN --> TRANS
         CONN --> INBOUND
         CONN --> ARUN
@@ -60,29 +60,22 @@ flowchart TB
         RUNTRACK[motionTimelineRunTracker<br/>Player -> Timeline terminal]:::runtime
     end
 
-    subgraph ENGINE[model-engine：动作编译]
+    subgraph ENGINE[model-engine：计划校验与执行交接]
         ENTRY[useModelEngine<br/>ingress / prepare / start]:::engine
         AMBIENT[ambient/ambientActionDirector<br/>admission / release-all / source]:::engine
-        AMBIENT_SCHED[ambient/ambientActionScheduler<br/>local/material scheduling / cooldown]:::engine
-        COMPOSER[composer/materialMotionComposer<br/>catalog + recipe -> motion_steps]:::engine
-        NORMAL[normalize + strict contracts]:::engine
-        SEMANTIC[semantic phase<br/>validate / sample / intensity / relation graph / timing]:::engine
-        SCHEDULE[PerformanceSchedule<br/>phrase / step / 部位事件 / 来源诊断]:::engine
-        PARAMETER[model_parameter phase<br/>speech pose / binding / resource]:::engine
-        TRACK[Parameter Track Graph<br/>Schedule -> V3 keyframes / modulation]:::engine
-        PLAN[parameter_plan.v3]:::engine
+        NORMAL[Profile 身份 / 参数与资源预检]:::engine
+        PLAN[已验证参数计划或资源]:::engine
         SCHED[motionRuntimeScheduler<br/>segment pending ownership]:::engine
-        ENTRY --> NORMAL --> SEMANTIC --> SCHEDULE --> PARAMETER --> TRACK --> PLAN
-        AMBIENT --> SEMANTIC
-        AMBIENT_SCHED --> AMBIENT
-        COMPOSER --> NORMAL
+        BODY[parseBodyMotionPreview<br/>校验目标模型和允许的参数绑定]:::engine
+        ENTRY --> NORMAL --> PLAN
+        AMBIENT --> ENTRY
         ENTRY --> SCHED
     end
 
     subgraph LIVE[live2d + live2d-renderer：模型执行边界]
         PREVIEW[usePreviewMotionPlayer<br/>run ownership / watchdog]:::sdk
         ADAPTER[Live2D adapter<br/>start parameter plan / motion resource]:::sdk
-        LIPLIVE[lipSyncTimelineSink<br/>WebAudio RMS / mouth write]:::sdk
+        LIPLIVE[按播放时钟采样音频特征]:::sdk
         WEBSDK[AG99 Live2D Runtime<br/>ActiveParameterRuntime<br/>SpeechSignalRuntime + ActiveParameterMixer<br/>one final pre-Physics active write]:::sdk
         CUBISM[Official Cubism Framework/Core<br/>Model / Physics / Renderer]:::sdk
         PREVIEW --> ADAPTER --> WEBSDK --> CUBISM
@@ -117,21 +110,21 @@ flowchart TB
     PREVIEW -.started / terminal.-> RUNTRACK --> TLR
     AUDIO_RUNTIME --> ASINK
     ASINK -.playing / duration / terminal.-> TLR
-    ASINK --> LIPLIVE
+    INBOUND -->|output.audio_features| LIPLIVE
+    LIPSINK --> LIPLIVE
     PROJ --> STORE
     COMPLETE --> CONN
     LAB --> CONN
     MSYNC --> ENTRY
     IDLE --> AMBIENT
-    MSYNC --> COMPOSER
-    MSYNC --> AMBIENT_SCHED
-    ACTION --> ENTRY
+    INBOUND -->|system.body_motion_preview| BODY --> ADAPTER
+    ACTION -->|HTTP 预览请求| WEB[Adapter Web API]:::boundary
     DESKTOP --> SETTINGS
     BILI --> CONN
     UI --> OBS
     UI --> ESP
 
-    RULE[边界规则<br/>Adapter 不编译动作<br/>TurnPlayback 不播放媒体<br/>Timeline 不解释语义轴<br/>ModelEngine 不写 SessionStore<br/>AG99 Runtime 不读取 turn/session<br/>Official Cubism 不承载 AG99 编排与融合]:::root
+    RULE[边界规则<br/>Electron 不编译语义动作<br/>TurnPlayback 不播放媒体<br/>Timeline 不解释语义轴<br/>ModelEngine 不写 SessionStore<br/>AG99 Runtime 不读取 turn/session<br/>Official Cubism 不承载 AG99 编排与融合]:::root
     RULE -.约束.-> CONN
     RULE -.约束.-> STORE
     RULE -.约束.-> TLR

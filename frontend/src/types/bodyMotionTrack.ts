@@ -32,9 +32,14 @@ export interface BodyMotionPlaybackTrack {
   fps: number;
   frame_count: number;
   channels: BodyMotionTrackChannel[];
+  playbackClockReader?: {
+    getElapsedMs(): number | null;
+  };
+  onComplete?: () => void;
 }
 
 export interface BodyMotionPlayer {
+  canStartBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean;
   startBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean;
   releaseBodyMotionTrack(trackId?: string): void;
 }

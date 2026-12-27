@@ -13,7 +13,7 @@ flowchart LR
         INDEPENDENT[Independent Motion Provider<br/>逐 speech 段 request + result/failure]:::source
         REFERENCES[Prompt references<br/>selected + projected]:::source
         CURVE[Performance Curve<br/>requested / resolved / failed / attached]:::source
-        COMPILE[ModelEngine<br/>PerformanceSchedule / compile_failed / transform trace]:::source
+        COMPILE[Adapter MotionPlanService<br/>计划 / 编译诊断 / transform trace]:::source
         PLAYER[Motion Player<br/>started / terminal / timeout]:::source
         TIMELINE[Playback Timeline<br/>audio / motion / lip-sync snapshot]:::source
         MANUAL[Motion Lab manual preview]:::source
@@ -26,7 +26,6 @@ flowchart LR
         OUTQ[MotionLabOutboundQueue]:::queue
         SEND[adapter.sendMotionLabRawEvent]:::port
 
-        COMPILE --> EVENT
         PLAYER --> EVENT
         TIMELINE --> EVENT
         MANUAL --> EVENT
@@ -43,6 +42,7 @@ flowchart LR
         ACK[system.motion_lab_raw_event_recorded<br/>event_id]:::port
 
         INPUT --> OBS
+        COMPILE --> OBS
         OUTPUT --> OBS
         PERSONA --> OBS
         INDEPENDENT --> OBS

@@ -34,7 +34,7 @@ Core、Adapter 和桌面已接通增量文本/PCM/动作 update，并实现双�
 - 每条流 `seq` 从 0 开始严格递增；start 为 0，data/update 和 end 继续递增。生产结束只能出现一次；错误结束后不接受后续数据。同一流的重复消息不得再次播放。
 - 信封 `message_id` 是本次事件的唯一 ID；`segment_message_id` 是目标段的稳定 ID，不能用每个事件的 message_id 新建播放段。
 - `olv.incremental_output.v2` 当前作为内部协议使用，但仍不登记为独立公开能力；实际准入由现有桌面 OLV 流式设置、Core 兼容性和连接绑定 writer 共同决定。真实 Provider 和桌面播放器的现场验收通过后，才能考虑公开能力登记。现有分段流开关不另加第二组用户开关。
-- 同一 Turn 的同一内容只选择增量交付或现有完整 `output.segment.v7` 交付，不双发文本/声音/动作。v7 的 `output.segment_motion` 不得更新 M2 增量段。
+- 同一 Turn 的同一内容只选择增量交付或现有完整 `output.segment.v8` 交付，不双发文本/声音/动作。完整段的 `output.segment_motion` 不得更新 M2 增量段。
 
 ## Adapter 发送所有权（2026-10-17）
 
@@ -100,7 +100,7 @@ Core 语音服务入口为 `synthesize_pcm_stream(context, event, PCMTextPart �
 
 桌面建立音频 stream sink，取代新路径对 audio URL 和预先确定总时长的依赖。按实际消费采样数建立播放时钟；暂停/欠载期间时钟不虚走。口型、音量、输出设备及动作时间锚点使用这个 sink，同一段不能产生两个音频播放实例。
 
-桌面播放边界已提供 `SpeechOutputRuntime.attachPcm()`：先 prepare，再串行 await append(sample_offset, pcm)，最后 finish(total_samples)。completed 仅在 EOF 且已接受音频排空后成功；dispose 冻结已消费前缀、停止节点并唤醒等待追加。复用现有输出图与 analyser；采样时钟只累计实际播放区间，欠载间隙不计入。播放缓冲最多四秒采样与 128 个音频节点，单块最多 64 KiB；worker 传播该背压并通过信用限制网络在途量。350 ms 冷设备准备现可由麦克风输入开始提前触发，PCM prepare 仍复核同一输出图；不能再一概描述为首包后才开始预热。
+桌面播放边界已提供 `SpeechOutputRuntime.attachPcm()`：先 prepare，再串行 await append(sample_offset, pcm)，最后 finish(total_samples)。completed 仅在 EOF 且已接受音频排空后成功；dispose 冻结已消费前缀、停止节点并唤醒等待追加。复用现有音频输出图，口型从 Adapter 下发的 `output.audio_features` 按本段进度采样；采样时钟只累计实际播放区间，欠载间隙不计入。播放缓冲最多四秒采样与 128 个音频节点，单块最多 64 KiB；worker 传播该背压并通过信用限制网络在途量。350 ms 冷设备准备现可由麦克风输入开始提前触发，PCM prepare 仍复核同一输出图；不能再一概描述为首包后才开始预热。
 
 会话音频运行时现提供 `openPcmForTimelinePlayback(turn_id, segment_message_id)`，返回串行 append、finish 与排空 completed；沿用现有 PlaybackTimeline 的音频/口型 sink 及 Turn 打断，调用前必须完成正式播放段注册和流身份准入。PCM `started` 在 AudioContext 开始消费首批采样后通知，同进程 performance 时间由音频上下文估算，不等同于硬件实际发声时间。prepare、排队与设备预热不算起播。finish 的 failed 状态需提供 reason，已接受前缀先排空再以原原因失败；取消由时间线打断立即停播。此入口已在桌面组合层装配并由正式 socket 入站及流式段存储调用。真实 Live2D 口型和指定输出设备尚未验收。
 

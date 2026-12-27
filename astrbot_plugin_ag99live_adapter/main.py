@@ -1355,6 +1355,9 @@ class MyPlugin(Star):
                     ),
                 )
                 result_state.set_expected_segment_count(len(speech_segments))
+                dialogue = event_context.ardy_dialogue
+                if dialogue is not None and result_state.generation_task is not None:
+                    return
                 expression_frames: list[PersonaExpressionFrame] = []
                 for index, speech in enumerate(speech_segments):
                     raw_segment = raw_segments[index]
@@ -1391,6 +1394,10 @@ class MyPlugin(Star):
                 async def _generate_for_persona_result():
                     generation_task = asyncio.current_task()
                     try:
+                        if dialogue is not None:
+                            return await dialogue.generate(
+                                event, bundle, result_state, expression_frames,
+                            )
                         result_map = await generate_independent_motion_for_segments(
                             event,
                             bundle,

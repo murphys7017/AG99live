@@ -34,7 +34,15 @@ export function parseBodyMotionPreview(
   ) {
     return { ok: false, reason: "body_motion_preview_expired" };
   }
-  const rawTrack = asRecord(record.track);
+  return parseBodyMotionTrack(requestId, record.track, profile);
+}
+
+export function parseBodyMotionTrack(
+  requestId: string,
+  payload: unknown,
+  profile: SemanticAxisProfile,
+): BodyMotionPreviewParseResult {
+  const rawTrack = asRecord(payload);
   if (!rawTrack) return { ok: false, reason: "body_motion_track_invalid" };
   if (rawTrack.schema_version !== SCHEMA_BODY_MOTION_TRACK_V1) {
     return { ok: false, reason: "body_motion_track_schema_invalid" };

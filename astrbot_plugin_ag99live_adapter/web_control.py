@@ -408,9 +408,17 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
     ),
     ConfigSection(
         key="ardy_motion",
-        label="ARDY 身体动作验证",
-        description="连接 Windows 上运行的 ARDY 动作服务，预览 Core27 到当前 Live2D Profile 的身体动作映射；不接入对话链路。",
+        label="ARDY 身体动作",
+        description="连接独立 ARDY 服务。对话模式与动作实验室预览分别控制。",
         fields=(
+            ConfigField(
+                key="dialogue_mode",
+                kind="choice",
+                label="对话动作来源",
+                description="下一轮生效。ARDY 需要启用独立动作生成并选择 Provider。按段备齐语音、表情和身体再播放，不使用增量 PCM、预生成或影子请求。",
+                default="legacy",
+                options=(("legacy", "原有动作链路"), ("ardy_body", "ARDY 身体 + 大模型表情（实验）")),
+            ),
             ConfigField(
                 key="enabled",
                 kind="bool",
@@ -1578,7 +1586,14 @@ def _normalize_cross_field(
             "passive_behavior.provider_id",
         )
     ardy_motion = normalized.get("ardy_motion")
-    if validate_ardy and ardy_motion and ardy_motion.get("enabled"):
+    if validate_ardy and ardy_motion and (
+        ardy_motion.get("enabled") or ardy_motion.get("dialogue_mode") == "ardy_body"
+    ):
+        if ardy_motion.get("dialogue_mode") == "ardy_body":
+            if not independent_motion or not independent_motion.get("enabled"):
+                raise ConfigValidationError("ardy_independent_required", "ardy_motion.dialogue_mode")
+            if not any(item["id"] == independent_motion["provider_id"] for item in _list_providers()):
+                raise ConfigValidationError("settings_provider_unknown", "independent_motion.provider_id")
         service_url = str(ardy_motion.get("service_url") or "").strip()
         if not service_url:
             raise ConfigValidationError(
@@ -2397,7 +2412,7 @@ class WebControlPageApi:
                         validate=lambda merged: _normalize_cross_field(
                             _project_settings(merged),
                             validate_asr="fast_asr" in patch,
-                            validate_ardy="ardy_motion" in patch,
+                            validate_ardy="ardy_motion" in patch or "independent_motion" in patch,
                             raw_config=merged,
                         ),
                     )

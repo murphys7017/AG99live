@@ -146,23 +146,27 @@ def build_output_segment(
     images: list[str],
     speaker_name: str,
     avatar: str,
+    ardy_body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    payload = {
+        "schema_version": OUTPUT_SEGMENT_SCHEMA_VERSION,
+        "sequence": sequence,
+        "text": text,
+        "audio": audio,
+        "motion": motion,
+        "speech": speech,
+        "images": images,
+        "speaker_name": speaker_name,
+        "avatar": avatar,
+    }
+    if ardy_body is not None:
+        payload["ardy_body"] = ardy_body
     return build_message_envelope(
         TYPE_OUTPUT_SEGMENT,
         turn_id=turn_id,
         message_id=message_id,
         source=SOURCE_ADAPTER,
-        payload={
-            "schema_version": OUTPUT_SEGMENT_SCHEMA_VERSION,
-            "sequence": sequence,
-            "text": text,
-            "audio": audio,
-            "motion": motion,
-            "speech": speech,
-            "images": images,
-            "speaker_name": speaker_name,
-            "avatar": avatar,
-        },
+        payload=payload,
     )
 
 

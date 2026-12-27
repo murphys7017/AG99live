@@ -29,6 +29,8 @@ flowchart TB
         CURVE[performance_curve.py<br/>独立 Provider 请求生命周期]:::domain
         SANITIZE[output_sanitizer.py<br/>可见文本清理]:::domain
         DISPATCH[payload_dispatch.py<br/>动作消息构造]:::domain
+        COMPILE[MotionPlanService<br/>参数计划编译]:::domain
+        BODY[ardy / service_client + normalizer + retargeter]:::domain
     end
 
     subgraph RUNTIME[runtime：轮次和输出编排]
@@ -99,7 +101,11 @@ flowchart TB
     SEGCOORD --> INTENT
     SEGCOORD --> CURVECOORD
     SEGCOORD --> SANITIZE
-    SEGCOORD --> DISPATCH
+    SEGCOORD --> COMPILE --> DISPATCH
+    WEB[web_control.py<br/>控制台与手动预览]:::support --> PLATFORM
+    PLATFORM -->|独立预览| BODY -->|身体轨迹| BUILDER
+    PLATFORM --> FEATURES[FeatureRuntimeManager<br/>环境、专注、媒体、天气、日程、共读]:::runtime
+    FEATURES -->|环境动作| COMPILE
     SEGCOORD --> OBS
 
     FRONT --> PROFILE

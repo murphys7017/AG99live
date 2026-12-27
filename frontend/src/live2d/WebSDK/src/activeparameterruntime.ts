@@ -48,6 +48,10 @@ export interface ActiveBodyMotionTrack {
   trackId: string;
   fps: number;
   frameCount: number;
+  playbackClockReader?: {
+    getElapsedMs(): number | null;
+  };
+  onComplete?: () => void;
   channels: Array<{
     axisId: string;
     parameterIdRaw: string;
@@ -144,6 +148,16 @@ export class ActiveParameterRuntime {
   }
 
   public startBodyMotionTrack(track: ActiveBodyMotionTrack): boolean {
+    if (!this.canStartBodyMotionTrack(track)) return false;
+    this.bodyMotionTrack = {
+      ...track,
+      startedAtMs: performance.now(),
+      releaseStartedAtMs: null,
+    };
+    return true;
+  }
+
+  public canStartBodyMotionTrack(track: ActiveBodyMotionTrack): boolean {
     if (this.bodyMotionTrack !== null) return false;
     if (
       !track.trackId.trim()
@@ -171,17 +185,16 @@ export class ActiveParameterRuntime {
       }
       parameterIndices.add(channel.parameterIndex);
     }
-    this.bodyMotionTrack = {
-      ...track,
-      startedAtMs: performance.now(),
-      releaseStartedAtMs: null,
-    };
     return true;
   }
 
   public releaseBodyMotionTrack(trackId?: string): void {
     const active = this.bodyMotionTrack;
     if (!active || (trackId && active.trackId !== trackId)) return;
+    if (active.playbackClockReader) {
+      this.bodyMotionTrack = null;
+      return;
+    }
     if (active.releaseStartedAtMs === null) {
       active.releaseStartedAtMs = performance.now();
     }
@@ -378,6 +391,9 @@ export class ActiveParameterRuntime {
         ...(input.externalContributions ?? []),
         ...this.collectBodyMotionContributions(input.model),
       ],
+      bodyMotionParameterIndices: new Set(
+        this.bodyMotionTrack?.channels.map((channel) => channel.parameterIndex) ?? [],
+      ),
       idlePlans: [...this.idlePlans.values()],
       interactionSway: this.interactionSway,
       interactionGaze: this.interactionGaze,
@@ -500,12 +516,23 @@ export class ActiveParameterRuntime {
   ): ParameterContribution[] {
     const active = this.bodyMotionTrack;
     if (!active || !model) return [];
-    const now = performance.now();
     const durationMs = active.frameCount / active.fps * 1000;
-    const trackEndMs = active.startedAtMs + durationMs;
-    if (active.releaseStartedAtMs === null && now >= trackEndMs) {
-      active.releaseStartedAtMs = trackEndMs;
+    const playbackElapsedMs = active.playbackClockReader?.getElapsedMs();
+    if (active.playbackClockReader && playbackElapsedMs === null) return [];
+    const elapsedMs = active.playbackClockReader
+      ? Math.max(0, playbackElapsedMs ?? 0)
+      : Math.max(0, performance.now() - active.startedAtMs);
+    if (elapsedMs >= durationMs) {
+      if (active.playbackClockReader) {
+        this.bodyMotionTrack = null;
+        active.onComplete?.();
+        return [];
+      }
+      if (active.releaseStartedAtMs === null) {
+        active.releaseStartedAtMs = active.startedAtMs + durationMs;
+      }
     }
+    const now = performance.now();
     if (
       active.releaseStartedAtMs !== null
       && now >= active.releaseStartedAtMs + BODY_MOTION_RELEASE_MS
@@ -514,8 +541,7 @@ export class ActiveParameterRuntime {
       return [];
     }
 
-    const elapsedMs = Math.max(0, Math.min(durationMs, now - active.startedAtMs));
-    const framePosition = elapsedMs * active.fps / 1000;
+    const framePosition = Math.min(durationMs, elapsedMs) * active.fps / 1000;
     const frameIndex = Math.min(active.frameCount - 1, Math.floor(framePosition));
     const nextFrameIndex = Math.min(active.frameCount - 1, frameIndex + 1);
     const frameRatio = framePosition - frameIndex;

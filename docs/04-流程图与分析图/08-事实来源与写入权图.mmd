@@ -79,9 +79,10 @@ flowchart LR
     TOPEN -.阻止下一段并发.-> ORCH
     TOPEN -.阻止提前 ACK.-> COMPLETE
 
-    MATERIAL --> ENGINE
-    ENGINE --> INTENT --> TRACE --> PLAN
-    PLAN --> PLAYER --> RUN
+    BACKEND --> INTENT --> PLAN
+    INTENT -.编译诊断.-> TRACE
+    PLAN --> MATERIAL
+    MATERIAL --> ENGINE --> PLAYER --> RUN
     RUN -.必须先回 Timeline.-> TSINK
     TRACE -.观察，不反写执行状态.-> LAB
     STORE -.观察，不创建动作.-> LAB

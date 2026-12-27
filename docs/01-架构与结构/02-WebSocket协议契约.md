@@ -7,7 +7,7 @@
 改动这些版本时，必须同时通过：
 
 ```powershell
-python scripts/check_protocol_schema_manifest.py
+uv run --python 3.12 python scripts/check_protocol_schema_manifest.py
 ```
 
 ## 传输原则
@@ -15,9 +15,10 @@ python scripts/check_protocol_schema_manifest.py
 - WebSocket 在解析边界校验协议版本、消息类型、信封基本字段和消息专属必填字段。前端要求 `timestamp` 为非空字符串；后端归一化入站消息时会为缺失的 `timestamp` 补当前 UTC 时间。`turn_id` 是否允许为 `null` 由消息类型决定。
 - `system.server_info` 携带 Adapter 的 `product_version`，当前配套版本为 `1.0.0`。桌面端保留旧 Adapter 未发送该字段时的 `unknown` 兼容值。
 - 对启用精确键校验的 payload 和 slot，未知字段会被拒绝；不能将这一行为概括为所有后端 payload 的未知字段一律拒绝。
-- 完整文本/音频段通过 `type: output.segment` 一次提交，Payload 的 `schema_version` 为 `output.segment.v7`。如果同段动作尚未完成，初始动作槽可为 `pending`，随后只允许一次 `output.segment_motion` 终态更新；它补齐动作槽，不重开音频或文本段，也不是 M2 增量事件。
-- 文件、模型和缓存媒体通过 Adapter 的本机 HTTP 静态资源服务提供；前端只接受契约允许的绝对 URL。
-- 麦克风 PCM16LE 使用二进制帧传输。历史的 JSON 数组音频路径已经删除。
+- 完整文本/音频段通过 `type: output.segment` 一次提交，Payload 的 `schema_version` 为 `output.segment.v8`。可选 `ardy_body` slot 携带已结算的 ARDY 身体轨迹状态；普通模式仍使用既有 `motion` slot。若既有动作仍未完成，`motion.state=pending` 及同身份 `output.segment_motion` 终态更新仍按原契约工作。
+- 模型和缓存媒体由 Adapter 的 HTTP 资源服务提供，桌面与 Adapter 可以分机运行。
+- `protocol/binary_frame.py` 定义共用二进制信封：输入音频、输出音频、桌面图片分别使用类型 1、2、3。桌面观察的 JPEG 分片携带请求身份和顺序；图像字节不塞入 JSON 文本。完整文件音频仍可通过 URL 播放。
+- `output.audio_features`（`ag99.audio_features.v1`）是与音频分离的特征序列，按 `turn_id/message_id` 核对。桌面依照本段播放时钟采样，不以网络到达时间推进口型。
 
 ## 消息类别
 
@@ -40,7 +41,7 @@ Adapter 完成连接初始化期间的 canonical settings 回放后发送一次 
 
 ## 原子输出段
 
-`output.segment` 是完整回复的主交付单元，其 Payload Schema 为 `output.segment.v7`。它携带段归属和顺序，以及文本、音频状态、已编译动作计划、speech cues 和需要的展示资料。Adapter 只在逻辑消息已满足可发送条件后提交该段；前端先严格解析全部 slot，再写入 SessionStore 并启动段任务。`motion.state=pending` 表示音频/文本可先播放，Adapter 后续可用同一 `turn_id` 和 `message_id` 发送一次 `output.segment_motion`，补交动作终态。该消息不创建第二个播放段、不重播音频；动作到达时原音频仍播放才可挂入其时间线，已结束段的迟到动作按过期失败结算。
+`output.segment` 是完整回复的主交付单元，其 Payload Schema 为 `output.segment.v8`。它携带段归属和顺序，以及文本、音频状态、动作、speech cues 和需要的展示资料。Adapter 只在逻辑消息已满足可发送条件后提交该段；前端先严格解析全部 slot，再写入 SessionStore 并启动段任务。`motion.state=pending` 表示普通链路的音频/文本可先播放，Adapter 后续可用同一 `turn_id` 和 `message_id` 发送一次 `output.segment_motion`，补交动作终态。ARDY 对话模式则把已结算的 `ardy_body` slot 与文本、音频和面部计划一并提交，桌面预检通过后才释放该段；身体轨迹跟随同一音频时钟。两条路径不互相转换。
 
 协议的可选 `speech` slot 表示前端表演用的 speech cues；当前 Adapter 构造 `output.segment` 时将其设为 `absent`。AstrBot Persona 的 `segments[].speech` 是上游文本/TTS 分段输入，由 Adapter 在后端用于逐段动作绑定，不会因此变成协议 speech cues。两者名称相近但契约和生命周期不同。
 
@@ -80,17 +81,26 @@ Adapter 完成连接初始化期间的 canonical settings 回放后发送一次 
 
 `control.synth_finished` 关闭该 Turn 的输出队列，payload 必须包含布尔值 `success`，失败时必须带非空 `reason`。生成失败不会删除已经接受的原子段，也不会立刻把播放 Session 置为失败；这些段仍按原顺序播放。桌面在本地播放收口后发送 `control.playback_finished`，生成失败或本地播放失败时其 `success` 为 false。Adapter 保留生成失败原因，不能被客户端的成功回执覆盖，最终通过 `control.turn_finished` 返回失败。
 
-本次契约要求配套更新 Adapter 与桌面客户端；旧的空 payload 不再是有效的 `synth_finished`。`output.segment.v7` 及其 `pending` 动作终态更新必须按 manifest 配套加载；它与 `olv.incremental_output.v2` 是不同的交付路径。
+本次契约要求配套更新 Adapter 与桌面客户端；旧的空 payload 不再是有效的 `synth_finished`。`output.segment.v8` 及其 `pending` 动作终态更新必须按 manifest 配套加载；它与 `olv.incremental_output.v2` 是不同的交付路径。
 
-## 独立待机动作
+<a id="ardy"></a>
 
-`output.idle_motion` 是轮次之外的可选输出，信封 `turn_id` 必须为 `null`。
-payload 仅包含 `motion`（已有 `engine.motion_intent.v4`）和
-`expires_at_epoch_ms`（绝对过期时间，毫秒）。不创建 Session、播放队列或
-合成/轮次结束信号；不发送播放确认。过期、重复、前台忙碌或 Profile 不匹配时直接丢弃。
+## ARDY 身体预览：两条独立连接
 
-桌面只把它编译为参数混合器的低优先级待机层，不调用正式动作替换入口。
-权重缓慢进入、退出，当前对话、视线及口型优先。必须配套更新 Adapter 和桌面端。
+入口为插件页面 `POST control/motion-lab/ardy-preview`。请求携带 `platform_id`、`prompt` 和 `target`（`model_id/profile_id/revision/source_hash`）。Adapter 绑定当时的桌面连接，生成自己的 `request_id`。提示词限 512 字符、单行且非空，保留命令 `quit`、`exit` 不可用。
+
+| 连接与消息 | 身份和含义 |
+| --- | --- |
+| Adapter → ARDY 服务，每次请求新建连接 | 使用 `ag99.ardy_motion_service.v1`，独立于桌面 v2。服务先回 `service.ready`（`motion_schema`、`service_session_id`、`next_start_frame`），忙时直接回 `service.error`。 |
+| `motion.generate` → `motion.chunk` → `motion.completed` | 生成请求带 ID 和提示词。两条响应须匹配该 ID、服务 session 和本次窗口。`chunk` 内层是 `ardy.motion_chunk.v1`；完成包回显 `start_frame/frame_count`。生成失败为 `motion.failed`。 |
+| Adapter → Electron，复用桌面连接 | `system.body_motion_preview` 使用 `turn_id=null`、`message_id=request_id`。payload 为 `expires_at_epoch_ms` 和 `track`。发送和接纳回执共用 3 秒预算，超时不重发。 |
+| Electron → Adapter | `system.body_motion_preview_result` 的 payload 回显 `request_id` 和布尔 `ok`，失败时附 `error`。只接受当前预览的回执。页面得到 `ok/reason`，不等待轨迹播放完毕。 |
+
+**服务窗口**：20 FPS、40 帧，`start_frame` 必须是非负的 40 的倍数。可从已经运行的服务会话中途接入，同一地址和 session 不允许倒退；不要求相邻请求间没有其他调用者。Adapter 验证 Core27 关节集合、数组长度、数值有限性和接触标记。服务在生成中失联或交付失败时丢弃有残留风险的 CLI，下次请求另起 session。
+
+**桌面轨迹**：`engine.body_motion_track.v1` 带 `model_id/profile_id/profile_revision/profile_source_hash`、`source_schema/source_start_frame`、`fps/frame_count` 和 `channels`。每条通道为 `axis_id/parameter_id/weight/values`。只准入 Profile 许可的头身轴和有效绑定；参数不能重复，权重、值域和采样数须匹配。禁止在 `output.segment` 或 `output.segment_motion` 的 `motion` 槽塞入这类轨迹。
+
+`motion.completed` 表示推理服务完成交付，`ok=true` 表示桌面接受启动。两者均不等价于播放完成。预览不发送 `control.playback_finished`，也不会创建对话。详见[预览链路](03-前后端动作链路结构.md#ardy)。
 
 ## 环境与素材动作计划
 

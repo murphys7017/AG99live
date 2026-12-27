@@ -55,7 +55,10 @@ sequenceDiagram
     F-->>A: Persona 结果物料化完成
     A->>O: 发送已物料化的文本、TTS 与动作段
     O->>O: 按 turn_id + message_id 聚合，按 sequence 输出
-    O-->>UI: output.segment (schema v6)
+    O-->>UI: output.segment (schema v7)
+    opt 普通段的动作槽为 pending
+        O-->>UI: output.segment_motion（同段一次终态）
+    end
     UI->>UI: 播放音频、字幕、动作与口型
 ```
 

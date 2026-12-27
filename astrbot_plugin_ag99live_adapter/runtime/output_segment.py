@@ -31,6 +31,10 @@ class PendingOutputSegment:
     motion_failure_reason: str = ""
     motion_mode: str = "preview"
     motion_source: str = ""
+    ardy_dialogue_mode: bool = False
+    ardy_body: dict[str, Any] | None = None
+    ardy_body_expected: bool = False
+    ardy_face: dict[str, Any] | None = None
     persona_segment_index: int | None = None
     persona_segment_count: int | None = None
     performance_curve_request_id: str = ""
@@ -182,6 +186,67 @@ class PendingOutputSegment:
             "performance_curve_request_id",
         )
 
+    def require_ardy_body(self) -> None:
+        self.ardy_body_expected = True
+
+    def merge_ardy_body(self, value: dict[str, Any]) -> None:
+        if not isinstance(value, dict) or value.get("state") not in {
+            "present", "absent", "failed",
+        }:
+            raise ValueError("output_segment_ardy_body_state_invalid")
+        if value["state"] == "present" and not isinstance(value.get("track"), dict):
+            raise ValueError("output_segment_ardy_body_track_missing")
+        if value["state"] == "failed" and not str(value.get("reason") or "").strip():
+            raise ValueError("output_segment_ardy_body_failure_reason_missing")
+        candidate = deepcopy(value)
+        if self.ardy_body is not None and self.ardy_body != candidate:
+            raise OutputSegmentConflictError(
+                f"output_segment_ardy_body_conflict:{self.message_id}"
+            )
+        self.ardy_body = candidate
+
+    def merge_ardy_dialogue(self, value: dict[str, Any]) -> None:
+        if not isinstance(value, dict):
+            raise ValueError("output_segment_ardy_dialogue_invalid")
+        body = value.get("body")
+        face = value.get("face")
+        profile = value.get("profile")
+        settings_snapshot = value.get("settings_snapshot")
+        if not isinstance(body, dict) or not isinstance(face, dict):
+            raise ValueError("output_segment_ardy_dialogue_material_invalid")
+        if face.get("state") not in {"present", "absent", "failed"}:
+            raise ValueError("output_segment_ardy_face_state_invalid")
+        if face["state"] == "present":
+            if (
+                not isinstance(face.get("steps"), list)
+                or not isinstance(profile, dict)
+                or not isinstance(settings_snapshot, dict)
+            ):
+                raise ValueError("output_segment_ardy_face_material_invalid")
+        elif face["state"] == "failed" and not str(face.get("reason") or "").strip():
+            raise ValueError("output_segment_ardy_face_failure_reason_missing")
+        elif face["state"] == "absent" and set(face) != {"state"}:
+            raise ValueError("output_segment_ardy_face_absent_shape_invalid")
+
+        self.require_ardy_body()
+        self.merge_ardy_body(body)
+        self.ardy_dialogue_mode = True
+        candidate = {
+            "face": deepcopy(face),
+            "profile": deepcopy(profile) if isinstance(profile, dict) else None,
+            "settings_snapshot": (
+                deepcopy(settings_snapshot)
+                if isinstance(settings_snapshot, dict)
+                else {}
+            ),
+        }
+        if self.ardy_face is not None and self.ardy_face != candidate:
+            raise OutputSegmentConflictError(
+                f"output_segment_ardy_face_conflict:{self.message_id}"
+            )
+        self.ardy_face = candidate
+        self.motion_source = "ardy_face"
+
     def finalize(self) -> None:
         """Seal this logical message after Core finishes its physical delivery."""
         if self.finalized:
@@ -202,6 +267,20 @@ class PendingOutputSegment:
             and not self.motion_failure_reason
         ):
             self.merge_motion_failure("motion_schedule_payload_missing")
+        if self.ardy_body_expected and self.ardy_body is None:
+            self.merge_ardy_body({
+                "state": "failed",
+                "reason": "ardy_body_material_missing",
+            })
+        if self.ardy_dialogue_mode and self.ardy_face is None:
+            self.ardy_face = {
+                "face": {
+                    "state": "failed",
+                    "reason": "ardy_face_material_missing",
+                },
+                "profile": None,
+                "settings_snapshot": {},
+            }
         if self.sequence is None:
             raise ValueError(f"output_segment_sequence_missing:{self.message_id}")
         self.finalized = True

@@ -346,7 +346,7 @@ pre_action = olv.pre_action.v2                  audio_input = olv.audio_input.v1
 audio_credit = olv.audio_credit.v1
 model_info = live2d_scan.v4                    motion_intent = engine.motion_intent.v4
 motion_tuning_sample = ag99.motion_tuning_sample.v2
-output_segment = output.segment.v7              parameter_plan = engine.parameter_plan.v3
+output_segment = output.segment.v8              parameter_plan = engine.parameter_plan.v3
 parameter_action_library = parameter_action_library.v2
 performance_curve_hint = ag99.performance_curve_hint.v1
 semantic_axis_profile = ag99.semantic_axis_profile.v3

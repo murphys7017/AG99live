@@ -20,6 +20,7 @@
  */
 
 import type { OutputSegmentMotionExecutionPayload } from "../types/motion.js";
+import type { BodyMotionTrack } from "../types/bodyMotionTrack.js";
 import type { OutputSegmentSpeechCue } from "../types/protocol.js";
 import type { DeepReadonly } from "vue";
 import type { IncrementalSegmentState } from "./incrementalSegments.js";
@@ -170,6 +171,19 @@ export type OutputSegmentSpeechMaterial =
   | { state: "present"; cues: OutputSegmentSpeechCue[] }
   | { state: "absent" };
 
+/** Only settled ARDY results cross the atomic commit boundary. Omitted = legacy. */
+export type OutputSegmentArdyBodyMaterial =
+  | { state: "present"; track: BodyMotionTrack }
+  | { state: "absent" }
+  | { state: "failed"; reason: string };
+
+export type OutputSegmentArdyBodyPlaybackState =
+  | { state: "not_applicable" }
+  | { state: "pending" }
+  | { state: "started" }
+  | { state: "completed" }
+  | { state: "failed"; reason: string };
+
 /**
  * output.segment 的原子提交结果。accepted 携带完整播放材料；rejected 表示
  * 整段在入站领域校验阶段被拒绝，不能释放其中任何单项材料。
@@ -181,6 +195,7 @@ export type OutputSegmentMaterial =
       audio: OutputSegmentAudioMaterial;
       motion: OutputSegmentMotionMaterial;
       speech: OutputSegmentSpeechMaterial;
+      ardyBody?: OutputSegmentArdyBodyMaterial;
     }
   | {
       state: "rejected";
@@ -218,6 +233,8 @@ export interface TurnPlaybackSegment {
   audio: TurnPlaybackSessionAudio;
   motion: TurnPlaybackSessionMotion;
   speech: TurnPlaybackSessionSpeech;
+  ardyBody?: OutputSegmentArdyBodyMaterial;
+  ardyBodyPlayback: OutputSegmentArdyBodyPlaybackState;
 }
 
 export interface TurnPlaybackSession {
@@ -316,6 +333,7 @@ export function createTurnPlaybackSegment(
     audio: createEmptyAudioState(),
     motion: createEmptyMotionState(),
     speech: createEmptySpeechState(),
+    ardyBodyPlayback: { state: "not_applicable" },
   };
 }
 
@@ -369,6 +387,12 @@ export function isSegmentLocallySettled(
     return false;
   }
   if (!segment.motion.absent && !segment.motion.completed && !segment.motion.failed) {
+    return false;
+  }
+  if (
+    segment.ardyBodyPlayback.state === "pending"
+    || segment.ardyBodyPlayback.state === "started"
+  ) {
     return false;
   }
   return true;

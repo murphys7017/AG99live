@@ -1993,7 +1993,20 @@ export class LAppModel extends CubismUserModel {
   }
 
   public startBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean {
-    if (!this._model || this._state !== LoadStep.CompleteSetup) return false;
+    const resolved = this.resolveBodyMotionTrack(track);
+    if (!resolved || !this._activeParameterRuntime.canStartBodyMotionTrack(resolved)) {
+      return false;
+    }
+    return this._activeParameterRuntime.startBodyMotionTrack(resolved);
+  }
+
+  public canStartBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean {
+    const resolved = this.resolveBodyMotionTrack(track);
+    return Boolean(resolved && this._activeParameterRuntime.canStartBodyMotionTrack(resolved));
+  }
+
+  private resolveBodyMotionTrack(track: BodyMotionPlaybackTrack): ActiveBodyMotionTrack | null {
+    if (!this._model || this._state !== LoadStep.CompleteSetup) return null;
     if (
       !track.track_id.trim()
       || track.fps !== 20
@@ -2001,13 +2014,13 @@ export class LAppModel extends CubismUserModel {
       || track.channels.length === 0
       || track.channels.length > this._model.getParameterCount()
     ) {
-      return false;
+      return null;
     }
     const parameterIndices = new Set<number>();
     const channels: ActiveBodyMotionTrack["channels"] = [];
     for (const channel of track.channels) {
       const parameterIndex = this.resolveWritableParameterIndex(channel.parameter_id);
-      if (parameterIndex === null || parameterIndices.has(parameterIndex)) return false;
+      if (parameterIndex === null || parameterIndices.has(parameterIndex)) return null;
       const minimum = this._model.getParameterMinimumValue(parameterIndex);
       const maximum = this._model.getParameterMaximumValue(parameterIndex);
       if (
@@ -2018,7 +2031,7 @@ export class LAppModel extends CubismUserModel {
           (value) => Number.isFinite(value) && value >= minimum && value <= maximum,
         )
       ) {
-        return false;
+        return null;
       }
       parameterIndices.add(parameterIndex);
       channels.push({
@@ -2029,12 +2042,14 @@ export class LAppModel extends CubismUserModel {
         values: channel.values,
       });
     }
-    return this._activeParameterRuntime.startBodyMotionTrack({
+    return {
       trackId: track.track_id,
       fps: track.fps,
       frameCount: track.frame_count,
+      playbackClockReader: track.playbackClockReader,
+      onComplete: track.onComplete,
       channels,
-    });
+    };
   }
 
   public releaseBodyMotionTrack(trackId?: string): void {

@@ -464,7 +464,8 @@ class AG99liveMotionResultContributor:
         segment_index = materialization.get("persona_segment_index")
         incremental = isinstance(segment_index, int) and not isinstance(segment_index, bool)
         last_segment = bool(materialization.get("persona_last_output_segment"))
-        if incremental and defer_motion:
+        dialogue = resolve_adapter_event_context(event).ardy_dialogue
+        if incremental and defer_motion and dialogue is None:
             segment_state = work.segments.get(segment_index)
             future = segment_state.result_future if segment_state is not None else None
             binding = segment_state.tts_binding if segment_state is not None else None
@@ -613,6 +614,23 @@ class AG99liveMotionResultContributor:
             for index, segment in work.segments.items()
             if segment.tts_binding is not None
         }
+        if dialogue is not None:
+            for index, binding in bindings_by_index.items():
+                reason = _persona_tts_binding_failure_reason(
+                    binding, turn_id=turn_id, parent_message_id=parent_message_id,
+                    persona_result_id=normalized_result_id, segment_index=index,
+                    segment_count=expected_count,
+                )
+                if reason:
+                    logger.warning(
+                        "ARDY segment binding rejected turn_id=%s index=%s reason=%s",
+                        turn_id, index, reason,
+                    )
+                    continue
+                dialogue.bind(binding, None)
+            if not incremental or last_segment:
+                sessions.clear_result(PersonaTurnIdentity(normalized_turn_id), normalized_result_id)
+            return None
         identity = _resolve_frontend_identity_snapshot(event)
         client_objects: list[dict[str, Any]] = []
         tts_binding_metadata: list[dict[str, Any]] = []
@@ -871,6 +889,7 @@ def start_deferred_performance_curve_request(
             )
             return None
         persona_segment = _track_persona_tts_request(
+            event=event,
             runtime_state=bundle.runtime_state,
             turn_id=turn_id,
             message_id=message_id,
@@ -945,6 +964,7 @@ def start_deferred_performance_curve_request(
 
 def _track_persona_tts_request(
     *,
+    event: Any,
     runtime_state: Any,
     turn_id: str,
     message_id: str,
@@ -1095,12 +1115,20 @@ def _track_persona_tts_request(
             )
             return None
 
+    dialogue = resolve_adapter_event_context(event).ardy_dialogue
+    if dialogue is not None:
+        dialogue.bind(tracked, None)
     return tracked
 
 async def _schedule_motion_from_interaction_result(
     event: Any,
     view: Any,
 ) -> _MotionScheduleAttempt | None:
+    if resolve_adapter_event_context(event).ardy_dialogue is not None:
+        logger.debug(
+            "WIRING independent_motion.schedule_skipped reason=ardy_dialogue_owns_planning"
+        )
+        return None
     bundle = _resolve_motion_runtime_bundle(event)
     if bundle is None:
         return None

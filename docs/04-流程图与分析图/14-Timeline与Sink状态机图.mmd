@@ -43,7 +43,7 @@ stateDiagram-v2
 
     state "Optional LipSync Sink" as OptionalSink {
         [*] --> LipRegistered
-        LipRegistered --> LipStarted: analyser attached and sampling
+        LipRegistered --> LipStarted: sample audio features on segment clock
         LipRegistered --> LipFailed: unavailable / never started
         LipStarted --> LipCompleted: audio ended
         LipStarted --> LipFailed: sampling / parameter write failed

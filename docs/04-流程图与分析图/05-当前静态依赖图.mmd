@@ -7,7 +7,7 @@ flowchart LR
     subgraph BACKEND[Python Adapter 当前主要依赖]
         BENTRY[main / platform adapter]:::backend
         BMW[middleware]:::hotspot
-        BMOTION[motion domain]:::backend
+        BMOTION[motion / compiler / ardy]:::backend
         BRUNTIME[runtime]:::hotspot
         BSERV[services]:::backend
         BPROTO[protocol]:::shared
@@ -44,7 +44,7 @@ flowchart LR
         FTURN[turn-playback]:::frontend
         FTL[playback-timeline]:::hotspot
         FINT[playback-integrations]:::frontend
-        FENGINE[model-engine<br/>semantic compiler / PerformanceSchedule / Parameter Track Graph]:::hotspot
+        FENGINE[model-engine<br/>计划校验 / 执行交接 / 身体轨迹校验]:::hotspot
         FLIVE[live2d / renderer]:::hotspot
         FSDK[Live2D WebSDK]:::shared
         FTYPES[types/protocol<br/>compiled motion DTO]:::shared

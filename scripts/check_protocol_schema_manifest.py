@@ -23,7 +23,7 @@ EXPORT_NAMES = {
     "model_info": "SCHEMA_MODEL_INFO_V4",
     "motion_intent": "SCHEMA_MOTION_INTENT_V4",
     "motion_tuning_sample": "SCHEMA_MOTION_TUNING_SAMPLE_V2",
-    "output_segment": "SCHEMA_OUTPUT_SEGMENT_V7",
+    "output_segment": "SCHEMA_OUTPUT_SEGMENT_V8",
     "audio_features": "SCHEMA_AUDIO_FEATURES_V1",
     "speech_only_motion": "SCHEMA_SPEECH_ONLY_MOTION_V1",
     "body_motion_track": "SCHEMA_BODY_MOTION_TRACK_V1",

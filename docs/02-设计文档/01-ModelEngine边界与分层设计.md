@@ -24,6 +24,8 @@ engine.motion_intent.v4 / selected material recipe
 
 ModelEngine 不接收原始 Persona 文本，不修改后端输出，不读取 WebSocket 消息，也不创建第二个播放时钟。
 
+**独立身体预览的例外边界**：`model-engine/bodyMotionTrack.ts` 是纯校验函数所在位置，不代表轨迹走常规 ModelEngine 计划入口。桌面组合层检查空闲状态和 Profile，取消普通手动预览，再经 `Live2dRuntimePort` 提交独立的 `body_motion` 参数贡献。它既不创建回复段，也不借用音频播放时钟。见[动作链路](../01-架构与结构/03-前后端动作链路结构.md#ardy)。
+
 `OutputSegmentCoordinator` 和 Adapter Feature Runtime 使用 `MaterialMotionComposer` 读取 Adapter 当前 Profile、`motion_material_catalog.v1` 和已登记动作曲线，并调用 `MotionPlanService` 生成最终参数计划。仅计划和必要的素材身份元数据进入桌面协议。
 
 ## Adapter 编译职责

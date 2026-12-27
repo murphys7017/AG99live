@@ -33,6 +33,8 @@ Capability Providers
 
 ## 2. 当前源码基线
 
+下文的 `output.segment` 指消息类型，完整段使用 `output.segment.v8`。若初始动作槽为 `pending`，同身份 `output.segment_motion` 只结算普通动作。实验性 ARDY 对话模式随完整段提交单独的 `ardy_body` slot；独立身体预览不创建输出段。详见[现行协议](../01-架构与结构/02-WebSocket协议契约.md)。
+
 当前真实输入和输出路径是：
 
 ```text
@@ -43,7 +45,7 @@ WebSocketTransport
   → AstrBot Conversation、TTS、Persona hooks
   → OLVPetPlatformAdapter.emit_message_chain
   → OutputSegmentCoordinator
-  → output.segment.v6
+  → output.segment
   → 前端 TurnPlaybackSessionStore
   → TurnPlaybackOrchestrator
   → PlaybackTimeline / ModelEngine / Live2D
@@ -52,7 +54,7 @@ WebSocketTransport
 这条链路有两个已经稳定的部分：
 
 1. `protocol/` 是相对干净的边界，当前协议清单以 `schema_manifest.json` 为准。
-2. 前端已经将入站段、动作和播放时钟分开，`output.segment.v6` 是当前文本、音频和动作汇合点。
+2. 前端已经将入站段、动作和播放时钟分开，`output.segment` 是当前文本、音频和动作汇合点。
 
 仍然存在的主要耦合：
 
@@ -67,7 +69,7 @@ WebSocketTransport
 | `middleware/interaction_motion/` | AG99 Persona、动作 Provider 选择及输出编排 | 保留为 AG99live 动作领域；动作生成不经过通用 Interaction Provider |
 | `protocol/` | 已提供 envelope、二进制帧、版本和输出段 DTO | 继续作为跨 Adapter 和前端的稳定边界 |
 
-当前代码中没有发现活动的 `<@anim>` 生成或解析路径。生产动作已经走结构化 Motion 和 `output.segment.v6`；残留样例属于文本清洗/透传回归测试，历史审计文档中的旧描述不作为当前实现规范。
+当前代码中没有发现活动的 `<@anim>` 生成或解析路径。生产动作已经走结构化 Motion 和 `output.segment`；残留样例属于文本清洗/透传回归测试，历史审计文档中的旧描述不作为当前实现规范。
 
 ## 3. 不变的架构约束
 
@@ -75,7 +77,7 @@ WebSocketTransport
 
 1. **前端仍然是唯一播放时钟所有者。** Adapter、Orchestrator 和 Provider 不创建第二个音频或动作时钟。
 2. **保留当前 Turn 身份语义。** `turn_id`、`message_id`、`sequence`、Persona 分段身份和 TTS 绑定不能因拆层而重新生成或互相替代。
-3. **第一阶段不改变 `output.segment.v6` 行为。** 新 Provider 先适配现有协议；只有协议需求明确出现时才评估版本升级。
+3. **第一阶段不改变 `output.segment` 行为。** 新 Provider 先适配现有协议；只有协议需求明确出现时才评估版本升级。
 4. **动作只通过结构化字段传输。** 不恢复 `<@anim>`，不新增文本标记、Prompt 标签或隐式 fallback。
 5. **文本、音频和动作的失败可以独立表达。** Provider 失败不能伪造成功，也不能让 Adapter 重新猜测动作或音频状态。
 6. **中断和取消必须有唯一 owner。** 每个后台任务、监听器、WebSocket、文件和设备资源都必须由明确的生命周期持有者释放。
@@ -107,7 +109,7 @@ segment_boundary
 turn_completed / turn_failed / interrupted
 ```
 
-`segment_boundary` 只表示上游认为这里可能形成新的逻辑消息段；它不能直接生成 `OutputSegment` 或 `output.segment.v6`。最终的段身份、段聚合和发布只能由 Interaction Orchestrator 完成。
+`segment_boundary` 只表示上游认为这里可能形成新的逻辑消息段；它不能直接生成 `OutputSegment` 或 `output.segment`。最终的段身份、段聚合和发布只能由 Interaction Orchestrator 完成。
 
 
 Platform Adapter 与 Conversation Provider 是两个不同的接口：
@@ -224,13 +226,13 @@ frontend/
 
 - 以 `protocol/schema_manifest.json`、生成的 TypeScript 类型和现有协议文档作为唯一协议基线。
 - 记录输入、输出、TTS、动作、打断、断连和播放完成的身份关系。
-- 为一条成功文本回复、一条带 TTS 的回复、一条动作失败回复和一条被打断回复记录黄金事件序列；至少覆盖 `input.text`、`turn_started`、文本完成、TTS、Motion、`output.segment.v6`、`control.synth_finished`、`control.playback_finished` 和 `control.turn_finished`。
+- 为一条成功文本回复、一条带 TTS 的回复、一条动作失败回复和一条被打断回复记录黄金事件序列；至少覆盖 `input.text`、`turn_started`、文本完成、TTS、Motion、`output.segment`、`control.synth_finished`、`control.playback_finished` 和 `control.turn_finished`。
 - 同时记录输入到 STT partial、STT final 到 Conversation 首 token、首 token 到首个 TTS、TTS 到 `output.segment`、`output.segment` 到前端起播的时间点；这些是后续判断 Provider 解耦是否改善延迟的基线，不把 Port 本身当作性能优化。
 - 标记 AstrBot 依赖入口：`main.py`、`platform_adapter.py`、`platform_event.py`、`runtime/state.py`、`services/speech_service.py`。
 - 将 `<@anim>` 旧路径标记为历史兼容清理项，不新增任何兼容分支。
 - 建立一条当前 AstrBot 模式的端到端验收脚本或可复用日志样本，作为后续重构对照。
 
-完成标准：不改协议、不改前端、不改运行行为，能够从源码和日志解释一轮输入如何成为一个或多个 `output.segment.v6`。
+完成标准：不改协议、不改前端、不改运行行为，能够从源码和日志解释一轮输入如何成为一个或多个 `output.segment`。
 
 ### Phase 1：建立内部 Port 和中立 DTO
 
@@ -242,10 +244,10 @@ frontend/
 - 为请求、结果、事件、取消和失败定义结构化 DTO。
 - 明确哪些字段属于 Turn、Segment、Provider request 和协议 payload。
 - 把现有 AstrBot 实现包成第一批 Adapter/Provider 实现。
-- Provider 只能通过接口返回结果，不能直接调用 `send_json`、生成 `output.segment.v6`、修改前端状态或写入另一个 Provider 的内部状态。
+- Provider 只能通过接口返回结果，不能直接调用 `send_json`、生成 `output.segment`、修改前端状态或写入另一个 Provider 的内部状态。
 - 将 `segment_boundary` 定义为 Orchestrator 的输入事实，而不是 Provider 生成的最终 Segment。
 
-完成标准：现有 AstrBot 链路仍然可运行；Orchestrator 的新接口可以在单元级接收假的 Conversation、STT、TTS 和 Motion Port；没有 Provider 直接生成或发布 `output.segment.v6`，也不增加兼容双路径。
+完成标准：现有 AstrBot 链路仍然可运行；Orchestrator 的新接口可以在单元级接收假的 Conversation、STT、TTS 和 Motion Port；没有 Provider 直接生成或发布 `output.segment`，也不增加兼容双路径。
 
 ### Phase 2：抽出 Interaction Orchestrator
 
@@ -256,10 +258,10 @@ frontend/
 - 已从 `TurnCoordinator` 中抽出并由 `InteractionOrchestrator` 持有与平台无关的 Turn/Segment 事实和终态注册表；后续继续减少协议编排器对这些事实的直接读写。
 - 保留 `turn_id`、`message_id`、`sequence`、Persona 分段索引和 TTS 身份绑定规则。
 - 将 `build_platform_event`、`commit_event`、AstrBot-specific hook 调用移到 AstrBot Adapter。
-- 将 `OutputSegmentCoordinator` 改为消费 Provider 事件和中立 DTO；它或其后继 `SegmentAssembler` 是唯一创建最终 Segment 和 `output.segment.v6` 的组件。
+- 将 `OutputSegmentCoordinator` 改为消费 Provider 事件和中立 DTO；它或其后继 `SegmentAssembler` 是唯一创建最终 Segment 和 `output.segment` 的组件。
 - 先在一个外部 `InteractionOrchestrator` 中按 `TurnLifecycle`、`SegmentAssembler`、`ProviderEventRouter`、`CancellationRegistry` 和 `OutputPublisher` 划分职责，不立即把每个职责搬成独立文件。
 - 将打断、取消、连接断开和迟到输出统一收口到 Orchestrator 的 owner。
-- 保持前端 `output.segment.v6`、`output.segment_motion`、`control.synth_finished` 和 `control.turn_finished` 行为不变；`control.playback_finished` 仍然只能来自前端，Orchestrator 只消费并结算它，不能自行伪造播放完成。
+- 保持前端 `output.segment`、`output.segment_motion`、`control.synth_finished` 和 `control.turn_finished` 行为不变；`control.playback_finished` 仍然只能来自前端，Orchestrator 只消费并结算它，不能自行伪造播放完成。
 
 完成标准：Orchestrator 可以在不实例化 `AstrMessageEvent` 的情况下完成一轮中立的 Turn/Segment 生命周期测试；AstrBot 仍可通过 Adapter 驱动同一条输出链路。
 
@@ -324,9 +326,9 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 
 - 一条文本输入成功完成一个 Turn；
 - 一条输入被打断并正确发送终态；
-- 一段文本和音频成功形成一个 `output.segment.v6`；
+- 一段文本和音频成功形成一个 `output.segment`；
 - 动作生成失败时，文本和音频仍按现有段输出规则收口；
-- `segment_boundary` 只能导致 Orchestrator 创建一个候选段，Provider 不能直接发布 `output.segment.v6`；
+- `segment_boundary` 只能导致 Orchestrator 创建一个候选段，Provider 不能直接发布 `output.segment`；
 - TTS 失败、动作迟到、连接断开和重复回调不会产生第二个 Turn 或第二个播放时钟。
 
 ### 真实运行验收
@@ -358,7 +360,7 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 ## 10. 暂不做的事
 
 - 不立即重命名或搬迁全部现有目录；
-- 不立即升级 `output.segment.v6`；
+- 不立即升级 `output.segment`；
 - 不建立新的 AG99live PluginManager、ConversationManager 或认证系统；
 - 不把所有 Provider 拆成独立服务；
 - 不把模型动作语义编译搬到后端或 Platform Adapter；
@@ -380,7 +382,7 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 后续工作先围绕现有源码边界完成真实宿主验收：
 
 1. 在真实 AstrBot 配置中验证主动 TTS、主动 Motion、STT stream 和取消顺序；
-2. 使用同一身份链路核验 Persona 结果、M0/M1 v6、M2 OLV、TTS、动作 update、前端播放和 Motion Lab 终态；
+2. 使用同一身份链路核验 Persona 结果、M0/M1 完整段、M2 OLV、TTS、动作 update、前端播放和 Motion Lab 终态；
 3. 记录真实延迟、迟到 Provider 结果、取消、断连与重连行为，并依据结果判断是否存在需要继续收窄的宿主边界；
 4. 只有具体现实问题支持时，才移动 `main.py`、`platform_event.py` 或 `runtime/state.py` 中的 AstrBot 专属逻辑；进程化仍须由延迟、资源和部署数据支撑。
 

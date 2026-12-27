@@ -140,7 +140,7 @@ def test_tts_bridge_normalizes_callback_results() -> None:
     assert asyncio.run(run()) == "audio-1"
 
 
-def test_avatar_output_port_preserves_output_segment_v6_envelope() -> None:
+def test_avatar_output_port_preserves_output_segment_v8_envelope() -> None:
     sent: list[dict] = []
 
     async def send_json(payload: dict) -> bool:
@@ -177,7 +177,7 @@ def test_avatar_output_port_preserves_output_segment_v6_envelope() -> None:
             "turn_id": "turn-1",
             "source": "adapter",
             "payload": {
-                "schema_version": "output.segment.v7",
+                "schema_version": "output.segment.v8",
                 "sequence": 0,
                 "text": {"state": "present", "content": "hello"},
                 "audio": {"state": "absent"},

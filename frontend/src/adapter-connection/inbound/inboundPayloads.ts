@@ -27,7 +27,7 @@ import {
   PROTOCOL_VERSION,
   SCHEMA_AMBIENT_ACTION_V1,
   SCHEMA_MOTION_INTENT_V4,
-  SCHEMA_OUTPUT_SEGMENT_V7,
+  SCHEMA_OUTPUT_SEGMENT_V8,
   SCHEMA_PARAMETER_PLAN_V3,
 } from "../../types/protocolSchema.generated.js";
 import { SCHEMA_AUDIO_FEATURES_V1 } from "../../types/protocolSchema.generated.js";
@@ -85,14 +85,17 @@ export function parseOutputSegmentPayload(
 ): PayloadParseResult<OutputSegmentPayload> {
   const record = parseObjectPayload(envelope);
   if (!record.ok) return record;
-  if (record.payload.schema_version !== SCHEMA_OUTPUT_SEGMENT_V7) {
-    return invalidPayload(envelope.type, "payload.schema_version", SCHEMA_OUTPUT_SEGMENT_V7);
+  if (record.payload.schema_version !== SCHEMA_OUTPUT_SEGMENT_V8) {
+    return invalidPayload(envelope.type, "payload.schema_version", SCHEMA_OUTPUT_SEGMENT_V8);
   }
   const rootKeys = validateExactKeys(
     envelope.type,
     "payload",
     record.payload,
-    ["schema_version", "sequence", "text", "audio", "motion", "speech", "images", "speaker_name", "avatar"],
+    [
+      "schema_version", "sequence", "text", "audio", "motion", "speech",
+      "ardy_body", "images", "speaker_name", "avatar",
+    ],
   );
   if (!rootKeys.ok) return rootKeys;
   const sequence = record.payload.sequence;
@@ -117,6 +120,10 @@ export function parseOutputSegmentPayload(
   }
   const speech = parseSegmentSpeechSlot(envelope.type, record.payload.speech);
   if (!speech.ok) return speech;
+  const ardyBody = record.payload.ardy_body === undefined
+    ? undefined
+    : parseSegmentArdyBodySlot(envelope.type, record.payload.ardy_body);
+  if (ardyBody && !ardyBody.ok) return ardyBody;
   const images = record.payload.images;
   if (!Array.isArray(images) || !images.every((item) => typeof item === "string")) {
     return invalidPayload(envelope.type, "payload.images", "string[]");
@@ -129,17 +136,49 @@ export function parseOutputSegmentPayload(
   return {
     ok: true,
     payload: {
-      schema_version: SCHEMA_OUTPUT_SEGMENT_V7,
+      schema_version: SCHEMA_OUTPUT_SEGMENT_V8,
       sequence,
       text: text.payload,
       audio: audio.payload,
       motion: motion.payload,
       speech: speech.payload,
+      ...(ardyBody ? { ardy_body: ardyBody.payload } : {}),
       images,
       speaker_name: optionalString(record.payload.speaker_name) ?? "",
       avatar: optionalString(record.payload.avatar) ?? "",
     },
   }
+}
+
+function parseSegmentArdyBodySlot(
+  type: string,
+  value: unknown,
+): PayloadParseResult<OutputSegmentPayload["ardy_body"]> {
+  const slot = asRecord(value);
+  if (!slot) return invalidPayload(type, "payload.ardy_body", "body material object");
+  const state = slot.state;
+  if (state === "present") {
+    const keys = validateExactKeys(type, "payload.ardy_body", slot, ["state", "track"]);
+    if (!keys.ok) return keys;
+    if (!asRecord(slot.track)) {
+      return invalidPayload(type, "payload.ardy_body.track", "body motion track object");
+    }
+    return { ok: true, payload: { state: "present", track: slot.track } };
+  }
+  if (state === "absent") {
+    const keys = validateExactKeys(type, "payload.ardy_body", slot, ["state"]);
+    if (!keys.ok) return keys;
+    return { ok: true, payload: { state: "absent" } };
+  }
+  if (state === "failed") {
+    const keys = validateExactKeys(type, "payload.ardy_body", slot, ["state", "reason"]);
+    if (!keys.ok) return keys;
+    if (typeof slot.reason !== "string" || !slot.reason.trim() || slot.reason.length > 512) {
+      return invalidPayload(type, "payload.ardy_body.reason", "non-empty bounded string");
+    }
+    return { ok: true, payload: { state: "failed", reason: slot.reason } };
+  }
+  return invalidPayload(type, "payload.ardy_body.state", "present, absent, or failed");
 }
 
 export function parseOutputAudioFeaturesPayload(

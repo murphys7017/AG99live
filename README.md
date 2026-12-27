@@ -57,6 +57,8 @@ AG99live Desktop
 
 AG99live 不另造一套聊天和记忆系统。后端负责理解与生成，Adapter 负责连接，桌面运行时专注于把角色表现做好。配套后端 AG99 基于 AstrBot 扩展，围绕桌面角色的实时交互持续演进。
 
+在 Web 控制台的「动作实验室」中，还可以用一句英文描述[单独预览 ARDY 身体动作](docs/部署与运行.md#ardy)。独立服务生成骨骼动作，Adapter 根据模型 Profile 映射到头部和躯干。当前正在用 Mk6 验证效果；日常聊天沿用原有动作与表情，运行桌宠无需安装 ARDY。
+
 ## 继续探索
 
 - [完整实机演示](https://www.bilibili.com/video/BV1tMk9zRECU)

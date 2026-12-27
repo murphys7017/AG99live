@@ -104,6 +104,10 @@ class OLVPetPlatformEvent(AstrMessageEvent):
             capture_if_missing=True,
         )
         independent_motion_enabled = source_route == "independent_motion"
+        if independent_motion_enabled:
+            from .runtime.ardy_dialogue import ArdyDialogue
+
+            self._adapter_internal_state.ardy_dialogue = ArdyDialogue.capture(adapter)
         if bool(getattr(runtime_state, "fast_asr_enabled", False)):
             raw_message = getattr(message_obj, "raw_message", None)
             raw_payload = (
@@ -131,7 +135,8 @@ class OLVPetPlatformEvent(AstrMessageEvent):
                         review_handoff_audio,
                     )
         persona_segment_stream_enabled = (
-            getattr(adapter, "desktop_persona_segment_stream_enabled", False) is True
+            self._adapter_internal_state.ardy_dialogue is None
+            and getattr(adapter, "desktop_persona_segment_stream_enabled", False) is True
         )
         if independent_motion_enabled:
             self.set_extra(
@@ -675,6 +680,15 @@ class OLVPetPlatformEvent(AstrMessageEvent):
             sequence = self._allocate_logical_segment_index()
             self._logical_segment_indexes[message_id] = sequence
         resolved_platform_extras["logical_segment_index"] = sequence
+        dialogue = self._adapter_internal_state.ardy_dialogue
+        if dialogue is not None and persona_segment is not None:
+            resolved_platform_extras["_ag99live_ardy_dialogue"] = await dialogue.take(
+                turn_id=turn_id,
+                message_id=message_id,
+                segment_index=persona_segment[0],
+                persona_result_id=resolved_platform_extras.get("persona_result_id"),
+            )
+            resolved_platform_extras["_ag99live_motion_disabled"] = True
         await self._attach_persona_stream_motion(
             resolved_platform_extras,
             turn_id=turn_id,

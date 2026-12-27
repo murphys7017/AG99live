@@ -5,6 +5,7 @@ from typing import Any, Mapping
 
 from ...protocol.schema_versions import BODY_MOTION_TRACK_SCHEMA_VERSION
 from .normalizer import (
+    BODY_FEATURE_ROTATIONS,
     BODY_MOTION_FEATURE_SCHEMA,
     BodyMotionFeatureTrack,
     normalize_ardy_chunk,
@@ -20,6 +21,7 @@ from .service_client import (
 
 # Initial preview scale only; Mk6 direction and amplitude still need visual calibration.
 BODY_AXIS_REFERENCE_DEGREES = 45.0
+ResolvedBodyAxis = tuple[Mapping[str, Any], list[dict[str, Any]]]
 
 
 def retarget_ardy_chunk(
@@ -36,6 +38,17 @@ def retarget_body_motion_features(
     features: BodyMotionFeatureTrack,
     semantic_profile: Mapping[str, Any],
 ) -> dict[str, Any]:
+    track, _ = retarget_body_motion_features_with_diagnostics(
+        features,
+        semantic_profile,
+    )
+    return track
+
+
+def retarget_body_motion_features_with_diagnostics(
+    features: BodyMotionFeatureTrack,
+    semantic_profile: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     model_id = _required_string(semantic_profile.get("model_id"), "profile_model_id")
     profile_id = _required_string(semantic_profile.get("profile_id"), "profile_id")
     revision = semantic_profile.get("revision")
@@ -50,6 +63,97 @@ def retarget_body_motion_features(
     ):
         raise ArdyMotionError("ardy_body_motion_features_invalid")
 
+    resolved_axes = resolve_body_axis_bindings(semantic_profile)
+    profile_channels = {
+        axis_id: resolved_axes[axis_id]
+        for axis_id in features.values_degrees
+        if axis_id in resolved_axes
+    }
+    if not profile_channels:
+        raise ArdyMotionError("ardy_profile_has_no_supported_body_axes")
+
+    channels: list[dict[str, Any]] = []
+    used_parameter_ids: set[str] = set()
+    axis_diagnostics: dict[str, dict[str, Any]] = {}
+    for axis_id, (axis, bindings) in profile_channels.items():
+        angles = features.values_degrees[axis_id]
+        if (
+            len(angles) != features.frame_count
+            or any(not math.isfinite(angle) for angle in angles)
+        ):
+            raise ArdyMotionError(f"ardy_body_motion_feature_{axis_id}_invalid")
+        peak_frame_index = max(
+            range(len(angles)),
+            key=lambda index: abs(angles[index]),
+        )
+        parameter_diagnostics: dict[str, dict[str, Any]] = {}
+        for binding in bindings:
+            parameter_id = binding["parameter_id"]
+            if parameter_id in used_parameter_ids:
+                raise ArdyMotionError("ardy_profile_parameter_binding_duplicate")
+            used_parameter_ids.add(parameter_id)
+            values: list[float] = []
+            reference_clipped = False
+            binding_input_clipped = False
+            for angle in angles:
+                axis_value, angle_was_clipped = _angle_to_axis_value(axis, angle)
+                target, binding_was_clipped = _map_binding_target(
+                    binding,
+                    axis_value,
+                )
+                values.append(target)
+                reference_clipped = reference_clipped or angle_was_clipped
+                binding_input_clipped = (
+                    binding_input_clipped or binding_was_clipped
+                )
+            channels.append(
+                {
+                    "axis_id": axis_id,
+                    "parameter_id": parameter_id,
+                    "weight": binding["weight"],
+                    "values": values,
+                }
+            )
+            parameter_diagnostics[parameter_id] = {
+                "first_value": values[0],
+                "peak_value": values[peak_frame_index],
+                "minimum": min(values),
+                "maximum": max(values),
+                "reference_clipped": reference_clipped,
+                "binding_input_clipped": binding_input_clipped,
+                "clipped": reference_clipped or binding_input_clipped,
+            }
+        axis_diagnostics[axis_id] = {
+            "first_frame_degrees": angles[0],
+            "peak_frame_index": peak_frame_index,
+            "peak_source_frame": features.source_start_frame + peak_frame_index,
+            "peak_degrees": angles[peak_frame_index],
+            "peak_magnitude_degrees": abs(angles[peak_frame_index]),
+            "parameters": parameter_diagnostics,
+        }
+
+    return (
+        {
+            "schema_version": BODY_MOTION_TRACK_SCHEMA_VERSION,
+            "model_id": model_id,
+            "profile_id": profile_id,
+            "profile_revision": revision,
+            "profile_source_hash": _required_string(
+                semantic_profile.get("source_hash"), "profile_source_hash"
+            ),
+            "source_schema": features.source_schema,
+            "source_start_frame": features.source_start_frame,
+            "fps": features.fps,
+            "frame_count": features.frame_count,
+            "channels": channels,
+        },
+        axis_diagnostics,
+    )
+
+
+def resolve_body_axis_bindings(
+    semantic_profile: Mapping[str, Any],
+) -> dict[str, ResolvedBodyAxis]:
     axes = semantic_profile.get("axes")
     if not isinstance(axes, list):
         raise ArdyMotionError("ardy_profile_axes_invalid")
@@ -58,58 +162,13 @@ def retarget_body_motion_features(
         for axis in axes
         if isinstance(axis, Mapping) and isinstance(axis.get("id"), str)
     }
-    profile_channels = {
-        axis_id: bindings
-        for axis_id in features.values_degrees
-        if (bindings := _resolve_axis_bindings(axes_by_id.get(axis_id), axis_id))
-    }
-    if not profile_channels:
-        raise ArdyMotionError("ardy_profile_has_no_supported_body_axes")
-
-    channels: list[dict[str, Any]] = []
-    used_parameter_ids: set[str] = set()
-    for axis_id, bindings in profile_channels.items():
-        axis = axes_by_id[axis_id]
-        angles = features.values_degrees[axis_id]
-        if (
-            len(angles) != features.frame_count
-            or any(not math.isfinite(angle) for angle in angles)
-        ):
-            raise ArdyMotionError(f"ardy_body_motion_feature_{axis_id}_invalid")
-        for binding in bindings:
-            parameter_id = binding["parameter_id"]
-            if parameter_id in used_parameter_ids:
-                raise ArdyMotionError("ardy_profile_parameter_binding_duplicate")
-            used_parameter_ids.add(parameter_id)
-            channels.append(
-                {
-                    "axis_id": axis_id,
-                    "parameter_id": parameter_id,
-                    "weight": binding["weight"],
-                    "values": [
-                        _map_binding_target(
-                            binding,
-                            _angle_to_axis_value(axis, angle),
-                        )
-                        for angle in angles
-                    ],
-                }
-            )
-
-    return {
-        "schema_version": BODY_MOTION_TRACK_SCHEMA_VERSION,
-        "model_id": model_id,
-        "profile_id": profile_id,
-        "profile_revision": revision,
-        "profile_source_hash": _required_string(
-            semantic_profile.get("source_hash"), "profile_source_hash"
-        ),
-        "source_schema": features.source_schema,
-        "source_start_frame": features.source_start_frame,
-        "fps": features.fps,
-        "frame_count": features.frame_count,
-        "channels": channels,
-    }
+    resolved: dict[str, ResolvedBodyAxis] = {}
+    for axis_id in BODY_FEATURE_ROTATIONS:
+        axis = axes_by_id.get(axis_id)
+        bindings = _resolve_axis_bindings(axis, axis_id)
+        if isinstance(axis, Mapping) and bindings:
+            resolved[axis_id] = (axis, bindings)
+    return resolved
 
 
 def _resolve_axis_bindings(
@@ -170,7 +229,10 @@ def _resolve_axis_bindings(
     return bindings
 
 
-def _angle_to_axis_value(axis: Mapping[str, Any], angle_degrees: float) -> float:
+def _angle_to_axis_value(
+    axis: Mapping[str, Any],
+    angle_degrees: float,
+) -> tuple[float, bool]:
     value_range = _pair(axis.get("value_range"), "axis_value_range")
     neutral = _finite_number(axis.get("neutral"), "axis_neutral")
     bounded_angle = max(
@@ -178,19 +240,17 @@ def _angle_to_axis_value(axis: Mapping[str, Any], angle_degrees: float) -> float
         min(BODY_AXIS_REFERENCE_DEGREES, angle_degrees),
     )
     span = value_range[1] - neutral if bounded_angle >= 0 else neutral - value_range[0]
-    return max(
+    value = max(
         value_range[0],
-        min(
-            value_range[1],
-            neutral + (bounded_angle / BODY_AXIS_REFERENCE_DEGREES) * span,
-        ),
+        min(value_range[1], neutral + (bounded_angle / BODY_AXIS_REFERENCE_DEGREES) * span),
     )
+    return value, bounded_angle != angle_degrees
 
 
 def _map_binding_target(
     binding: Mapping[str, Any],
     value: float,
-) -> float:
+) -> tuple[float, bool]:
     input_range = binding["input_range"]
     output_range = binding["output_range"]
     bounded_value = max(input_range[0], min(input_range[1], value))
@@ -200,7 +260,7 @@ def _map_binding_target(
     target = output_range[0] + (output_range[1] - output_range[0]) * ratio
     if not math.isfinite(target):
         raise ArdyMotionError("ardy_retarget_target_non_finite")
-    return target
+    return target, bounded_value != value
 
 
 def _pair(value: Any, name: str) -> tuple[float, float]:

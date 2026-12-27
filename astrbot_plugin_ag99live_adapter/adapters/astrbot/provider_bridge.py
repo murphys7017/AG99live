@@ -9,7 +9,7 @@ bridges incrementally without changing its current output path.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
@@ -404,6 +404,11 @@ class AstrBotAvatarOutputPort(AvatarOutputPort):
             images=list(payload["images"]),
             speaker_name=str(payload.get("speaker_name") or ""),
             avatar=str(payload.get("avatar") or ""),
+            ardy_body=(
+                dict(payload["ardy_body"])
+                if isinstance(payload.get("ardy_body"), Mapping)
+                else None
+            ),
         )
         sent = await self._send_json(envelope)
         if not sent:

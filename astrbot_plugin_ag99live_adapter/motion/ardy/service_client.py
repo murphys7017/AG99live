@@ -201,6 +201,7 @@ class ArdyMotionServiceClient:
         settings: ArdyMotionSettings,
         *,
         request_id: str,
+        isolated: bool = False,
     ) -> ValidatedArdyChunk:
         normalized_prompt = normalize_ardy_prompt(prompt)
         if not settings.enabled:
@@ -212,6 +213,7 @@ class ArdyMotionServiceClient:
                 async with asyncio.timeout(settings.timeout_seconds):
                     async with connect(
                         service_url,
+                        additional_headers={"X-Ardy-History": "isolated"} if isolated else None,
                         open_timeout=min(settings.timeout_seconds, 10),
                         close_timeout=2,
                         max_size=MAX_JSON_MESSAGE_BYTES,
@@ -220,6 +222,10 @@ class ArdyMotionServiceClient:
                     ) as websocket:
                         ready = _parse_service_message(await websocket.recv())
                         session_id, next_start_frame = _validate_ready(ready)
+                        if isolated and (
+                            ready.get("history") != "isolated" or next_start_frame != 0
+                        ):
+                            raise ArdyMotionError("ardy_service_isolation_unavailable")
                         # A resident CLI can already have served other clients.
                         # Only a backwards jump in the same session is invalid.
                         session = (service_url, session_id)

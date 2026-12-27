@@ -55,7 +55,8 @@ export function isPlaybackSegmentResolved(
     || segment.motion.pending
     || segment.motion.absent
     || segment.motion.failed;
-  return textResolved && audioResolved && motionResolved;
+  const ardyBodyResolved = segment.ardyBody === undefined || !segment.motion.pending;
+  return textResolved && audioResolved && motionResolved && ardyBodyResolved;
 }
 
 /**

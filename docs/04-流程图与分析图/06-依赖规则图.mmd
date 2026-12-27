@@ -7,7 +7,7 @@ flowchart TB
     subgraph BACK[后端依赖]
         BHOST[AstrBot Host / Plugin Entry]:::boundary
         BUSE[Use Cases<br/>middleware contributors / services / TurnCoordinator]:::core
-        BDOMAIN[Domain<br/>motion intent / resource / performance curve contracts]:::allowed
+        BDOMAIN[Motion domain<br/>MotionPlanService / Profile 映射]:::allowed
         BPORT[Ports<br/>protocol DTO / observation / provider interfaces]:::boundary
         BADAPTER[Adapters<br/>WebSocket / SQLite / filesystem / AstrBot API]:::boundary
 
@@ -24,12 +24,12 @@ flowchart TB
         FFACT[Turn Facts<br/>SessionStore]:::core
         FORCH[Release Policy<br/>TurnPlaybackOrchestrator]:::core
         FTL[Execution Lifecycle<br/>PlaybackTimeline]:::core
-        FME[Motion Compiler<br/>ModelEngine]:::allowed
-        FSCHEDULE[PerformanceSchedule<br/>current internal DTO]:::allowed
-        FTRACK[Parameter Track Compiler<br/>schedule projection]:::allowed
+        FME[ModelEngine<br/>计划和资源准入]:::allowed
+        FSCHEDULE[动作执行调度]:::allowed
+        FTRACK[参数计划或受控资源]:::allowed
         FLIVE[Presentation Adapter<br/>Live2D boundary]:::boundary
         FSDK[Cubism WebSDK]:::boundary
-        FPORT[Pure Contracts / DTO<br/>protocol + compiled semantic motion]:::allowed
+        FPORT[Pure Contracts / DTO<br/>protocol + parameter plan / body track]:::allowed
 
         FROOT --> FINBOUND
         FROOT --> FFACT
@@ -52,7 +52,7 @@ flowchart TB
         FLIVE --> FSDK
     end
 
-    BPORT <-->|"output.segment schema v6 / control / input"| FPORT
+    BPORT <-->|"output.segment schema v7 / control / input"| FPORT
 
     subgraph NO[禁止的反向依赖]
         N1[ModelEngine -> SessionStore<br/>禁止直接写播放事实]:::forbidden

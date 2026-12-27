@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .ardy_dialogue import ArdyDialogue
 
 _KNOWN_EXTRA_KEYS = (
     "_interaction_plugin_runtime_target_overrides",
@@ -33,6 +36,7 @@ class AdapterEventContext:
     persona_segment_stream_active: bool = False
     pending_performance_curve: dict[str, Any] | None = None
     persona_motion_source_route: str | None = None
+    ardy_dialogue: ArdyDialogue | None = None
     core_turn_id: str = ""
     delivery_turn_id: str = ""
     agent_stop_requested: bool = False
