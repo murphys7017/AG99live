@@ -1,6 +1,6 @@
 # ARDY 身体动作生成双链路接入计划
 
-**状态：阶段 1A 源码已实现，静态检查通过，等待 Windows + Mk6 实机验收。** 新链路当前只允许从 Web 动作实验室主动预览；不参与普通对话。现有动作链路仍是默认生产路径，未改变其生成、协议或播放行为。
+**状态：阶段 1A 源码已实现，静态检查通过；阶段 1B 的源码调用链审计已完成，等待 Windows + Mk6 实机验收后再实现。** 新链路当前只允许从 Web 动作实验室主动预览；不参与普通对话。现有动作链路仍是默认生产路径，未改变其生成、协议或播放行为。
 
 ## 1. 目标与决策
 
@@ -184,6 +184,16 @@ ARDY Core27
 
 新模式中的身体轴和面部轴必须分区，避免两个生成器向同一参数写值。若 Profile 中无法证明某轴属于哪一侧，则先排除该轴，等待实际模型校准。
 
+#### 1B.1 已核实的源码接入边界（2026-12-27）
+
+- Persona 分段入口是 `handle_persona_expression_segment_ready`。它提供 `turn_id`、`persona_result_id`、`segment_index`、`message_id`，以及该段的 `speech`、`actions` 和 `tendency`。新链路应在此边界旁独立编排，不能改变现有独立动作生成路径。
+- 当前 `output.segment.v7` 的 `motion` 槽严格表示 `engine.motion_intent` 或 `engine.parameter_plan`。`output.segment_motion` 也只接受同一版本的旧动作槽；ARDY 参数轨迹不能放入这两个位置，也不能调用 `MotionPlanService` 转成旧动作。
+- `TurnPlaybackSessionStore` 以 `(turn_id, message_id)` 原子提交对话段；`PlaybackTimelineRuntime` 为同一段建立音频播放时钟，并提供可读取的当前播放进度。阶段 1A 预览在桌面收到轨迹时启动本机单调时钟，只适用于独立预览，不能作为 1B 的同步时钟。
+- 1B 应增加独立的分段身体轨迹交付类型，并注册为该段播放时间轴上的独立表现 Sink。首个建议类型名为 `output.segment_body_motion`；它携带 `engine.body_motion_track.v1`、`persona_result_id`、`segment_index` 和段内 `offset_ms`。该类型只承载 ARDY 身体轨迹，不改变 `output.segment.v7`、`output.segment_motion` 或旧链路动作槽。
+- 身体轨迹以分段音频时间为坐标。若结果在音频开始前到达，等待同一段的音频时钟启动；若结果在播放中到达，根据当前 `currentTimeMs - offset_ms` 直接选取对应帧，不从消息到达时刻重新播放轨迹。音频已结束、Turn 已终止或当前进度超过轨迹窗口时，拒绝迟到结果，不补播到下一段。
+- 首版 ARDY 窗口为 40 帧、20 FPS，即 2 秒。它只覆盖 `offset_ms` 起始的窗口，不代表完整语音时长。需要覆盖更长分段时，必须由后续独立窗口及明确的段内偏移扩展，不能循环首窗或猜测语音时长。
+- 身体 Sink 的终态与音频/旧动作 Sink 分开记录，但共享同一段时钟；打断、Turn 终止、桌面断连和 Profile 更新都必须结束该 Sink。ARDY 失败只结束身体表现，不得阻断文本、TTS、口型或面部表达。
+
 **模式失败规则：**
 
 - `legacy` 模式完全不启动 ARDY。
@@ -300,6 +310,6 @@ Python 负责从 ARDY 骨架到当前模型参数轨迹的转换。TypeScript �
 
 ## 11. 当前结论
 
-现阶段可以确认：阶段 0 的 Windows sidecar 连续生成记录已有，阶段 1A 的独立预览源码已实现，Python 编译、协议清单检查、TypeScript 三类类型检查和 AstrBot 控制页构建均已通过。控制页构建入口里的裸 `python` 在当前环境静默失败，本次通过 `uv` 执行版本同步并直接运行 Vite 完成构建；项目脚本本身未修改。
+现阶段可以确认：阶段 0 的 Windows sidecar 连续生成记录已有，阶段 1A 的独立预览源码已实现，Python 编译、协议清单检查、TypeScript 三类类型检查和 AstrBot 控制页构建均已通过。控制页构建入口里的裸 `python` 在当前环境静默失败，本次通过 `uv` 执行版本同步并直接运行 Vite 完成构建；项目脚本本身未修改。对提交 `33c028a5` 的静态审阅未发现阻断 1A 的代码缺陷；sidecar 终止清理、当前连接绑定、Profile 身份检查和预览播放释放路径均已核对。
 
-现在还不能确认配置的 ARDY CLI/模型能从当前 Adapter 进程启动，也不能确认 Mk6 的重定向方向、幅度、播放流畅度和不同提示词的可辨认差异。下一步由用户在 Windows + Mk6 上按阶段 1A 实机验收；旧链路继续作为默认和回退选择。只有用户确认新路径生成稳定且映射自然后，才进入阶段 1B 的对话集成；阶段 2 另行决策。
+现在还不能确认配置的 ARDY CLI/模型能从当前 Adapter 进程启动，也不能确认 Mk6 的重定向方向、幅度、播放流畅度和不同提示词的可辨认差异。下一步由用户在 Windows + Mk6 上按阶段 1A 实机验收；旧链路继续作为默认和回退选择。阶段 1B 的分段身份、独立交付类型、共享音频时钟和迟到结果边界已完成源码审计并记录在本计划中。只有用户确认新路径生成稳定且映射自然后，才进入阶段 1B 实现；阶段 2 另行决策。
