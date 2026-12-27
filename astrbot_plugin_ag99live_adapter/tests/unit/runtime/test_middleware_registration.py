@@ -975,10 +975,7 @@ def test_persona_tts_requests_bind_by_segment_index_and_validate_identity(
         work.segment(
             PersonaSegmentIdentity(work.turn, "result-1", index)
         ).bind_content(speech=speech, actions=(), tendency={})
-    turn_coordinator = SimpleNamespace(
-        runtime_state=runtime_state,
-        performance_curves=SimpleNamespace(start_request=lambda **_kwargs: None),
-    )
+    turn_coordinator = SimpleNamespace(runtime_state=runtime_state)
     event_extras = {}
     event = SimpleNamespace(
         adapter=SimpleNamespace(
@@ -992,22 +989,20 @@ def test_persona_tts_requests_bind_by_segment_index_and_validate_identity(
     )
 
     def track(index: int, message_id: str, request_id: str, *, parent: str = "parent-1"):
-        return scheduling.start_deferred_performance_curve_request(
+        return scheduling.bind_persona_tts_request(
             event,
             turn_id="turn-1",
             message_id=message_id,
             tts_request_id=request_id,
             external_correlation_id="frontend-turn-1",
-            stage="interaction.outbound_tts",
-            status="requested",
             parent_message_id=parent,
             persona_result_id="result-1",
             persona_segment_index=index,
             persona_segment_count=3,
         )
 
-    assert track(2, "message-2", "tts-2") is None
-    assert track(0, "message-0", "tts-0") is None
+    assert track(2, "message-2", "tts-2") is not None
+    assert track(0, "message-0", "tts-0") is not None
     assert {index for index, segment in work.segments.items() if segment.tts_binding} == {0, 2}
     assert work.segments[2].tts_binding.identity.segment_message_id == "message-2"
     assert work.segments[2].tts_binding.tts_request_id == "tts-2"

@@ -68,7 +68,6 @@ export const CONFIG_ERROR_FALLBACKS: Record<string, string> = {
   settings_value_too_long: "内容超出长度上限。",
   settings_value_out_of_range: "取值超出允许范围。",
   settings_provider_unknown: "所选 Provider 在 AstrBot 中已不存在，请重新选择。",
-  performance_curve_provider_required: "启用表演曲线后必须选择一个 Provider。",
   independent_motion_provider_required: "启用独立动作生成后必须选择一个 Provider。",
   ardy_service_url_required: "使用 ARDY 对话或预览时，请填写运行 ARDY 的主机服务地址。",
   ardy_independent_required: "请先启用独立动作生成并选择动作生成 Provider。",

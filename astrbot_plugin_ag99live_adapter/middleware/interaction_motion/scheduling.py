@@ -238,7 +238,6 @@ class AG99liveMotionResultContributor:
         if capabilities is None:
             return None
         event_context = resolve_adapter_event_context(event)
-        event_context.set_pending_performance_curve(event, None)
         event_context.set_raw_reply_text(event, None)
         bundle = _resolve_motion_runtime_bundle(event)
         persona_result_id = str(
@@ -363,7 +362,6 @@ class AG99liveMotionResultContributor:
                     "source": attempt.source or "persona_effect",
                 }
             )
-            _defer_optional_performance_curve_request(event, attempt=attempt)
         logger.debug(
             "WIRING motion.contributor_result phase=%s "
             "scheduled=%s payload_present=%s source=%s reason=%s "
@@ -514,19 +512,11 @@ class AG99liveMotionResultContributor:
                                     "reason": "deferred_motion_audio_duration_unavailable",
                                 }
                             segment.cached_audio_duration_ms = target_duration_ms
-                            if outputs.performance_curves.owns_request(
-                                turn_id=segment.turn_id, request_id=segment.tts_request_id,
-                            ):
-                                segment.bind_performance_curve_request(segment.tts_request_id)
                             source_slot = outputs.build_motion_slot(segment)
                             slot = outputs.compile_motion_slot(
                                 segment,
                                 source_slot,
                                 {"state": "present"},
-                            )
-                            outputs.performance_curves.commit_output_side_effects(
-                                segment,
-                                source_slot,
                             )
                             outputs.observations.record_motion_slot(slot, source=segment.motion_source)
                             return slot
@@ -695,19 +685,6 @@ class AG99liveMotionResultContributor:
                         "tts_request_id": binding.tts_request_id,
                     }
                 )
-                start_deferred_performance_curve_request(
-                    event,
-                    turn_id=binding.identity.turn.turn_id,
-                    message_id=binding.identity.segment_message_id or "",
-                    tts_request_id=binding.tts_request_id,
-                    external_correlation_id=binding.external_correlation_id,
-                    stage="interaction.outbound_tts",
-                    status="generating",
-                    parent_message_id=parent_message_id,
-                    persona_result_id=normalized_result_id,
-                    persona_segment_index=segment_index,
-                    persona_segment_count=len(speech_segments),
-                )
                 logger.debug(
                     "WIRING independent_motion.segment_tts_bound "
                     "turn_id=%s parent_message_id=%s persona_result_id=%s "
@@ -827,139 +804,49 @@ def _get_interaction_reply_plan(event: Any) -> Any:
     return capabilities.get_interaction_route_decision(event)
 
 
-def _defer_optional_performance_curve_request(
-    event: Any,
-    *,
-    attempt: _MotionScheduleAttempt,
-) -> None:
-    if attempt.motion_payload is None or not attempt.assistant_text:
-        return
-    resolve_adapter_event_context(event).set_pending_performance_curve(
-        event,
-        {
-            "assistant_text": attempt.assistant_text,
-            "motion_payload": attempt.motion_payload,
-        },
-    )
-
-def start_deferred_performance_curve_request(
+def bind_persona_tts_request(
     event: Any,
     *,
     turn_id: str,
     message_id: str,
     tts_request_id: str,
     external_correlation_id: str | None,
-    stage: str,
-    status: str,
-    parent_message_id: str | None = None,
-    persona_result_id: str | None = None,
-    persona_segment_index: int | None = None,
-    persona_segment_count: int | None = None,
-) -> str | None:
-    if stage != "interaction.outbound_tts":
-        return None
-
+    parent_message_id: str | None,
+    persona_result_id: str | None,
+    persona_segment_index: int | None,
+    persona_segment_count: int | None,
+) -> PersonaTtsBinding | None:
     event_context = resolve_adapter_event_context(event)
     if event_context.persona_segment_stream_active:
-        # Stream delivery binds each TTS part to its runtime-owned motion Future.
-        # The ordinary Persona result path requires the complete segment count.
-        logger.debug(
-            "WIRING performance_curve.skipped turn_id=%s "
-            "reason=persona_stream_delivery_owns_binding",
-            turn_id or "<missing>",
-        )
         return None
-
-    has_persona_identity = bool(
+    if not (
         str(persona_result_id or "").strip()
         or persona_segment_index is not None
         or persona_segment_count is not None
-    )
-    bundle = _resolve_motion_runtime_bundle(event)
-    persona_segment = None
-    if has_persona_identity:
-        if bundle is None:
-            logger.warning(
-                "WIRING persona_tts_binding_rejected "
-                "reason=motion_runtime_unavailable turn_id=%s "
-                "persona_result_id=%s segment_index=%s",
-                turn_id or "<missing>",
-                persona_result_id or "<missing>",
-                persona_segment_index,
-            )
-            return None
-        persona_segment = _track_persona_tts_request(
-            event=event,
-            runtime_state=bundle.runtime_state,
-            turn_id=turn_id,
-            message_id=message_id,
-            tts_request_id=tts_request_id,
-            external_correlation_id=external_correlation_id,
-            parent_message_id=parent_message_id,
-            persona_result_id=persona_result_id,
-            persona_segment_index=persona_segment_index,
-            persona_segment_count=persona_segment_count,
-        )
-        if persona_segment is None:
-            return None
-        if status != "generating":
-            return None
-        result_state = bundle.runtime_state.persona_sessions.get_result(
-            PersonaTurnIdentity(turn_id),
-            persona_result_id,
-        ) if turn_id else None
-        segment_state = (
-            result_state.segments.get(persona_segment_index)
-            if result_state is not None
-            else None
-        )
-        provider_result = None
-        future = segment_state.result_future if segment_state is not None else None
-        if future is not None and future.done() and not future.cancelled():
-            try:
-                provider_result = future.result()
-            except Exception:  # noqa: BLE001 - the optional motion result is unavailable.
-                provider_result = None
-        motion_payload = getattr(provider_result, "motion_payload", None)
-        assistant_text = persona_segment.speech
-    else:
-        if status != "generating":
-            return None
-        pending = event_context.pending_performance_curve
-        if not isinstance(pending, dict):
-            return None
-        event_context.set_pending_performance_curve(event, None)
-        motion_payload = pending.get("motion_payload")
-        assistant_text = str(pending.get("assistant_text") or "")
-
-    if not isinstance(motion_payload, dict) or not assistant_text.strip():
+    ):
         return None
+
+    bundle = _resolve_motion_runtime_bundle(event)
     if bundle is None:
         logger.warning(
-            "WIRING performance_curve.skipped reason=motion_runtime_unavailable "
-            "turn_id=%s message_id=%s tts_request_id=%s",
-            external_correlation_id or "<missing>",
-            message_id or "<missing>",
-            tts_request_id or "<missing>",
+            "WIRING persona_tts_binding_rejected "
+            "reason=motion_runtime_unavailable turn_id=%s persona_result_id=%s",
+            turn_id or "<missing>",
+            persona_result_id or "<missing>",
         )
         return None
-    request_id = bundle.turn_coordinator.performance_curves.start_request(
-        turn_id=external_correlation_id,
-        tts_turn_id=turn_id,
+    return _track_persona_tts_request(
+        event=event,
+        runtime_state=bundle.runtime_state,
+        turn_id=turn_id,
         message_id=message_id,
-        request_id=tts_request_id,
-        assistant_text=assistant_text,
-        motion_payload=motion_payload,
+        tts_request_id=tts_request_id,
+        external_correlation_id=external_correlation_id,
+        parent_message_id=parent_message_id,
+        persona_result_id=persona_result_id,
+        persona_segment_index=persona_segment_index,
+        persona_segment_count=persona_segment_count,
     )
-    if request_id:
-        logger.debug(
-            "WIRING performance_curve_started turn_id=%s message_id=%s "
-            "tts_request_id=%s",
-            turn_id,
-            message_id,
-            tts_request_id,
-        )
-    return request_id
 
 
 def _track_persona_tts_request(
@@ -1030,9 +917,9 @@ def _track_persona_tts_request(
     )
     if (
         len(speech_segments) != persona_segment_count
-            or normalized_turn_id != work.turn.turn_id
-            or normalized_result_id != work.persona_result_id
-            or normalized_parent_id != work.parent_message_id
+        or normalized_turn_id != work.turn.turn_id
+        or normalized_result_id != work.persona_result_id
+        or normalized_parent_id != work.parent_message_id
     ):
         logger.warning(
             "WIRING persona_tts_binding_rejected reason=persona_identity_mismatch "

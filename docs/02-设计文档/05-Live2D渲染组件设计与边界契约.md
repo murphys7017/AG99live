@@ -53,7 +53,7 @@
 
 | 前端源 | C++ 对应 | 核对结论 |
 |---|---|---|
-| `model-engine/planParser.ts` | `render-core/src/motion_compiler.cpp:ParseParameterPlan` | 字段白名单、curve、关键帧、response、expression 和时长边界已进入 Native 参数计划解析；逐字段黄金样本仍待建立 |
+| `model-engine/planParser.ts` | `render-core/src/motion_compiler.cpp:ParseParameterPlan` | 字段白名单、关键帧、response、expression 和时长边界已进入 Native 参数计划解析；逐字段黄金样本仍待建立 |
 | `speechsignalruntime.ts` | `render-core/src/speech_signal.cpp` | 独立口型/语音能量曲线、语音状态滞回和包络常量已进入 Native；重音输入使用 RMS 上升沿近似 |
 | `parameterpresentation.ts` 轨道解析 | `render-core/src/motion_compiler.cpp:ParseParameterPlan` | 参数轨道、modulation、response 配置已进入 Native 参数计划路径 |
 | `parameterpresentation.ts` bounded / spring 动力学 | `render-core/src/motion_scheduler.cpp:AdvanceBounded` / `AdvanceSpring` | 当前实现已按稳定规则收敛；逐帧数值等价仍需样本确认 |
@@ -232,13 +232,13 @@ host.draw_and_present();
 | 3 | `intensity` | `controlledValues`、`axisById`、`intent.mode`、`settings.motionIntensityScale` | `controlledValues`、`axisValueSources`、`allAxisValues` | 无 | 纯 | 69 |
 | 4 | `semanticAxisRelationGraph` | `profile`、`axisById`、`controlledValues`、`derivedValues` | `controlledValues`、`derivedValues`、`axisValueSources`、`appliedDerivedAxes`、`relationAdjustments`、`relationEvaluations`、`warnings`、`allAxisValues` | `semantic_profile_missing`、`semantic_axis_relation_resolution_exhausted`、`semantic_axis_relation_axis_missing:{rule}`、`semantic_axis_relation_axis_missing:range:{axis}` | 纯 | 495 |
 | 5 | `modeResolver` | `allAxisValues`、`axisById`、`warnings`、`intent.mode` | `resolvedMode`、`warnings` | 无 | 纯 | 69 |
-| 6 | `timing` | `resolvedMode`、`intent.{performance_curve_hint}`、`options.{targetDurationMs,speechActive}`、`warnings` | `timing`、`warnings` | 无 | 纯(Adapter MotionPlanService) | — |
+| 6 | `timing` | `resolvedMode`、`options.{targetDurationMs,speechActive}`、`warnings` | `timing`、`warnings` | 无 | 纯(Adapter MotionPlanService) | — |
 
 **参数组(4)**
 
 | # | id | 读 | 写 | 失败 reason | 纯度 | 行数 |
 |---|---|---|---|---|---|---|
-| 7 | `speechPose` | `options.{speechActive,samplingIdentity}`、`profile`、`axisById`、`pendingSpeechGestures`、`options.model.voice_following_profile`、`performanceSchedule.{durationMs,phrases,textSource}`、`semanticMotion.{performanceCurveHint,emotionLabel,intentTags,axes}` | `pendingSpeechGestures`、`warnings` | `semantic_profile_missing`、`speech_gesture_channel_invalid:{chs}`、`speech_gesture_semantic_binding_mismatch:{m}`、`speech_gesture_timing_missing`、`speech_gesture_channels_unavailable:{preset}`、`speech_gesture_axis_duplicate:{axis}`、`speech_gesture_phrase_event_invalid:{id}` + `compileSpeechTrackTiming` 原样透传 | **播种随机**(`performanceDeterminism`) | 424 |
+| 7 | `speechPose` | `options.{speechActive,samplingIdentity}`、`profile`、`axisById`、`pendingSpeechGestures`、`options.model.voice_following_profile`、`performanceSchedule.{durationMs,phrases,textSource}`、`semanticMotion.{emotionLabel,intentTags,axes}` | `pendingSpeechGestures`、`warnings` | `semantic_profile_missing`、`speech_gesture_channel_invalid:{chs}`、`speech_gesture_semantic_binding_mismatch:{m}`、`speech_gesture_timing_missing`、`speech_gesture_channels_unavailable:{preset}`、`speech_gesture_axis_duplicate:{axis}`、`speech_gesture_phrase_event_invalid:{id}` + `compileSpeechTrackTiming` 原样透传 | **播种随机**(`performanceDeterminism`) | 424 |
 | 8 | `modelParameterBinding` | `profile`、`axisById`、`pendingSpeechGestures`、`parameters`、`semanticMotion.axes` | `parameters`、`warnings` | `semantic_profile_missing`、`unknown_axis:{axis}`、`axis_parameter_binding_missing:{axis}`、`duplicate_parameter_binding:{pid}`、`parameter_binding_parameters_empty` + `semanticParameterBinding.ts` 的 `binding_input_range_zero` / `binding_weight_invalid` / `binding_input_value_out_of_range` / `binding_target_not_finite`(均带 `:{axis}:{param}` 后缀) | 纯 | 137 |
 | 9 | `parameterTrackGraph` | `parameters`、`pendingSpeechGestures`、`profile.axes`、`performanceSchedule`、`semanticMotion.timing.timing.blend_out_ms` | 原地深改 `parameters[n].modulation` / `.keyframes`;`performanceSchedule`(节点注册);`warnings` | `parameter_track_graph_speech_binding_missing:{axis}`、`..._modulation_conflict:{pid}`、`..._keyframe_conflict:{pid}`、`..._{strategy}_points_missing:{pid}` + `compileGazeTrackTiming` / `compileFaceTrackTiming` / `registerPerformanceParameterNodes` / `buildStagedPartParameterTrack` 原样透传 | 经 `performanceSchedule.ts` 间接依赖 `performanceDeterminism` | 195 |
 | 10 | `resourcePolicy` | `semanticMotion.expressionResourceId`、`options.model`、`parameters` | `expressionResource` | `expression_resource_resolution_type_invalid` + `resourceCatalog.ts` 的 `resource_id_empty`、`resource_not_found:{id}`、`resource_ambiguous:{id}`、`expression_runtime_ownership_invalid:{id}` | 纯(大小写不敏感,要求唯一命中) | 50 |
@@ -348,7 +348,6 @@ model_info = live2d_scan.v4                    motion_intent = engine.motion_int
 motion_tuning_sample = ag99.motion_tuning_sample.v2
 output_segment = output.segment.v8              parameter_plan = engine.parameter_plan.v3
 parameter_action_library = parameter_action_library.v2
-performance_curve_hint = ag99.performance_curve_hint.v1
 semantic_axis_profile = ag99.semantic_axis_profile.v3
 semantic_axis_relation_graph = ag99.semantic_axis_relation_graph.v1
 voice_following_profile = ag99.voice_following_profile.v3
@@ -397,7 +396,7 @@ runtime-core 的 Native 头文件已经由 CMake 从 manifest 生成，`check_pr
 ### 9.1 编译期黄金样本
 
 - **V-1** 建立语料库:一组 `engine.motion_intent.v4` 输入(含 pose 与 sequence 两类、
-  含各 `curve_preset`、含 spring 与 bounded 两种 response、含 expression 资源、
+  含 spring 与 bounded 两种 response、含 expression 资源、
   含 speech cues 与无 speech 两条路径),连同**由现役 TS 实现产出的**期望
   `engine.parameter_plan.v3`。
 - **V-2** 断言:同一输入下 C++ 产出与期望**逐字段相同**(含 diagnostics.warnings 顺序)。

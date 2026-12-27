@@ -22,10 +22,6 @@ def test_get_config_value_uses_mapping_values_and_defaults() -> None:
 
 def test_prune_retired_plugin_fields_keeps_active_and_unowned_config() -> None:
     config = {
-        "independent_motion": {
-            "per_speech_segment": True,
-            "segment_stream_enabled": True,
-        },
         "desktop_observation": {
             "enabled": True,
             "provider_id": "retired-provider",
@@ -46,6 +42,17 @@ def test_prune_retired_plugin_fields_keeps_active_and_unowned_config() -> None:
             "profiles": {"simple": {}},
         },
         "performance_curve": {"enabled": True, "provider_id": "active-provider"},
+        "independent_motion": {
+            "per_speech_segment": True,
+            "segment_stream_enabled": True,
+            "enabled": True,
+            "provider_id": "active-provider",
+            "shadow_enabled": True,
+            "shadow_provider_id": "shadow-provider",
+            "shadow_timeout_seconds": 5.0,
+        },
+        "enable_performance_curve": True,
+        "performance_curve_provider_id": "legacy-provider",
         "image_cooldown_seconds": 10,
         "remote_operator_default_computer": "local",
         "remote_operator_computer_entries": [{"id": "local"}],
@@ -61,7 +68,6 @@ def test_prune_retired_plugin_fields_keeps_active_and_unowned_config() -> None:
         "image_cooldown_seconds",
         "independent_motion.per_speech_segment",
         "independent_motion.segment_stream_enabled",
-        "independent_motion",
         "desktop_observation.provider_id",
         "desktop_observation.timeout_seconds",
         "desktop_return.enabled",
@@ -81,10 +87,21 @@ def test_prune_retired_plugin_fields_keeps_active_and_unowned_config() -> None:
         "remote_operator_default_profile",
         "remote_operator_probe_max_failures",
         "remote_operator_profiles",
+        "performance_curve.enabled",
+        "performance_curve.provider_id",
+        "performance_curve",
+        "enable_performance_curve",
+        "performance_curve_provider_id",
+        "independent_motion.shadow_enabled",
+        "independent_motion.shadow_provider_id",
+        "independent_motion.shadow_timeout_seconds",
     }
     assert config == {
+        "independent_motion": {
+            "enabled": True,
+            "provider_id": "active-provider",
+        },
         "desktop_observation": {"enabled": True},
-        "performance_curve": {"enabled": True, "provider_id": "active-provider"},
         "memory": {"enabled": True},
     }
 

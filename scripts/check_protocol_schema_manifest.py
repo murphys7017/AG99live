@@ -32,7 +32,6 @@ EXPORT_NAMES = {
     "motion_runtime_context": "SCHEMA_MOTION_RUNTIME_CONTEXT_V1",
     "parameter_action_library": "SCHEMA_PARAMETER_ACTION_LIBRARY_V2",
     "parameter_plan": "SCHEMA_PARAMETER_PLAN_V3",
-    "performance_curve_hint": "SCHEMA_PERFORMANCE_CURVE_HINT_V1",
     "semantic_axis_profile": "SCHEMA_SEMANTIC_AXIS_PROFILE_V3",
     "semantic_axis_relation_graph": "SCHEMA_SEMANTIC_AXIS_RELATION_GRAPH_V1",
     "voice_following_profile": "SCHEMA_VOICE_FOLLOWING_PROFILE_V3",

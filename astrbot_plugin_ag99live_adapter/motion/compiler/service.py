@@ -310,7 +310,6 @@ class MotionPlanService:
                 source=source,
                 target_duration_ms=target_duration_ms,
                 speech_active=speech_active,
-                performance_curve_hint=intent.get("performance_curve_hint"),
             )
         except (TypeError, ValueError, OverflowError) as exc:
             return _failure(
@@ -510,9 +509,6 @@ class MotionPlanService:
                         ),
                         "emotion_label": intent["emotion_label"],
                         "intent_tags": intent["intent_tags"],
-                        "performance_curve_hint": intent.get(
-                            "performance_curve_hint"
-                        ),
                     },
                     _speech_semantic_steps(
                         semantic_steps,
@@ -953,7 +949,6 @@ def _build_semantic_motion(
         "mode": first.get("mode", intent["mode"]),
         "emotionLabel": intent["emotion_label"],
         "intentTags": list(intent["intent_tags"]),
-        "performanceCurveHint": intent.get("performance_curve_hint"),
         "kind": "sequence",
         "steps": steps,
         "timing": {

@@ -1,12 +1,10 @@
 import type {
-  PerformanceCurveHint,
   MotionAxisValueMap,
   MotionAxisValueStep,
   SemanticMotionIntent,
 } from "../types/protocol.js";
 import {
   SCHEMA_MOTION_INTENT_V4,
-  SCHEMA_PERFORMANCE_CURVE_HINT_V1,
 } from "../types/protocol.js";
 import {
   MAX_MOTION_DURATION_MS,
@@ -84,19 +82,6 @@ function normalizeIntentTags(value: unknown): string[] | null {
   return tags.length > 0 ? tags.slice(0, 6) : null;
 }
 
-const CURVE_FAMILIES = [
-  "default",
-  "quick_in_hold_soft_out",
-  "slow_in_hold_quick_out",
-  "pulse_then_settle",
-  "soft_breathe",
-] as const;
-const CURVE_ENTRIES = ["instant", "quick", "soft", "slow"] as const;
-const CURVE_HOLDS = ["short", "steady", "long", "breathing"] as const;
-const CURVE_EXITS = ["quick", "soft", "slow"] as const;
-const CURVE_EMPHASES = ["none", "early", "middle", "late", "punctuated"] as const;
-const CURVE_ENERGIES = ["low", "medium", "high", "teasing", "calm"] as const;
-
 export function normalizeTurnId(turnId: string | null): string | null {
   const normalized = normalizeText(turnId);
   return normalized || null;
@@ -171,15 +156,6 @@ function parseSemanticMotionIntent(value: unknown): ParseResult<SemanticMotionIn
     return { ok: false, reason: "motion_intent.intent_tags_empty" };
   }
 
-  const rawPerformanceCurveHint = value.performance_curve_hint;
-  let performanceCurveHint: PerformanceCurveHint | undefined;
-  if (rawPerformanceCurveHint !== undefined) {
-    performanceCurveHint = normalizePerformanceCurveHint(rawPerformanceCurveHint);
-    if (!performanceCurveHint) {
-      return { ok: false, reason: "motion_intent.performance_curve_hint_invalid" };
-    }
-  }
-
   const common = {
     profile_id: profileId,
     profile_revision: profileRevision,
@@ -187,7 +163,6 @@ function parseSemanticMotionIntent(value: unknown): ParseResult<SemanticMotionIn
     mode,
     intent_tags: intentTags,
     emotion_label: emotionLabel,
-    performance_curve_hint: performanceCurveHint,
     summary: normalizeMotionVisibilitySummary(value.summary),
   };
   if (Object.prototype.hasOwnProperty.call(value, "resource_id")) {
@@ -201,9 +176,6 @@ function parseSemanticMotionIntent(value: unknown): ParseResult<SemanticMotionIn
     return { ok: false, reason: "motion_intent_v4.multiple_resource_layers_forbidden" };
   }
   if (motionResourceId) {
-    if (value.performance_curve_hint !== undefined) {
-      return { ok: false, reason: "motion_intent_v4.motion_resource_timing_fields_forbidden" };
-    }
     return {
       ok: true,
       value: {
@@ -225,42 +197,6 @@ function parseSemanticMotionIntent(value: unknown): ParseResult<SemanticMotionIn
       };
   }
   return { ok: false, reason: "motion_intent_v4.motion_steps_required" };
-}
-
-function normalizePerformanceCurveHint(value: unknown): PerformanceCurveHint | undefined {
-  if (!isObject(value)) {
-    return undefined;
-  }
-  if (normalizeText(value.schema_version) !== SCHEMA_PERFORMANCE_CURVE_HINT_V1) {
-    return undefined;
-  }
-  const curveFamily = normalizeEnum(value.curve_family, CURVE_FAMILIES);
-  const entry = normalizeEnum(value.entry, CURVE_ENTRIES);
-  const hold = normalizeEnum(value.hold, CURVE_HOLDS);
-  const exit = normalizeEnum(value.exit, CURVE_EXITS);
-  const emphasis = normalizeEnum(value.emphasis, CURVE_EMPHASES);
-  const energy = normalizeEnum(value.energy, CURVE_ENERGIES);
-  if (!curveFamily || !entry || !hold || !exit || !emphasis || !energy) {
-    return undefined;
-  }
-
-  return {
-    schema_version: SCHEMA_PERFORMANCE_CURVE_HINT_V1,
-    curve_family: curveFamily,
-    entry,
-    hold,
-    exit,
-    emphasis,
-    energy,
-  };
-}
-
-function normalizeEnum<T extends string>(
-  value: unknown,
-  allowed: readonly T[],
-): T | undefined {
-  const normalized = normalizeText(value).toLowerCase();
-  return allowed.includes(normalized as T) ? normalized as T : undefined;
 }
 
 export function normalizeMotionPayload(

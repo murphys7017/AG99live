@@ -13,7 +13,6 @@ from ...motion.payload_validation import find_out_of_range_axis_values
 from ...prompts.semantic_axis_prompt import profile_prompt_axes
 from ...protocol.schema_versions import (
     MOTION_TUNING_SAMPLE_SCHEMA_VERSION,
-    PERFORMANCE_CURVE_HINT_SCHEMA_VERSION,
     SEMANTIC_MOTION_TRANSFORM_VERSION,
 )
 
@@ -755,9 +754,6 @@ class MotionTuningStore:
         motion_resource_id = str(motion_resource_raw or "").strip()
         if expression_resource_id and motion_resource_id:
             raise ValueError("motion_tuning_sample_compiled_semantic_motion_resource_conflict")
-        self._validate_performance_curve_hint(
-            motion_payload.get("performanceCurveHint")
-        )
         self._validate_compiled_motion_timing(motion_payload.get("timing"))
         self._validate_compiled_motion_diagnostics(motion_payload.get("diagnostics"))
         if motion_payload["kind"] == "pose":
@@ -788,33 +784,6 @@ class MotionTuningStore:
                 self._validate_compiled_motion_diagnostics(step.get("diagnostics"))
                 self._validate_sequence_step_trace(step)
         return deepcopy(motion_payload)
-
-    @staticmethod
-    def _validate_performance_curve_hint(hint_payload: Any) -> None:
-        if hint_payload is None:
-            return
-        if (
-            not isinstance(hint_payload, dict)
-            or hint_payload.get("schema_version") != PERFORMANCE_CURVE_HINT_SCHEMA_VERSION
-            or hint_payload.get("curve_family")
-            not in {
-                "default",
-                "quick_in_hold_soft_out",
-                "slow_in_hold_quick_out",
-                "pulse_then_settle",
-                "soft_breathe",
-            }
-            or hint_payload.get("entry") not in {"instant", "quick", "soft", "slow"}
-            or hint_payload.get("hold") not in {"short", "steady", "long", "breathing"}
-            or hint_payload.get("exit") not in {"quick", "soft", "slow"}
-            or hint_payload.get("emphasis")
-            not in {"none", "early", "middle", "late", "punctuated"}
-            or hint_payload.get("energy")
-            not in {"low", "medium", "high", "teasing", "calm"}
-        ):
-            raise ValueError(
-                "motion_tuning_sample_compiled_semantic_motion_performance_curve_invalid"
-            )
 
     @staticmethod
     def _validate_compiled_motion_axes(axes_payload: Any) -> None:

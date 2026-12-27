@@ -26,7 +26,6 @@ from ..live2d.semantic_axis_profile import (
     ensure_semantic_axis_profile,
     save_semantic_axis_profile,
 )
-from ..motion.performance_curve import PerformanceCurveRuntime
 from ..motion.material_catalog import build_motion_material_catalog
 from ..prompts.expression_intensity import normalize_expression_intensity_settings
 from ..prompts.expression_examples import resolve_expression_examples
@@ -122,17 +121,12 @@ class RuntimeState:
         self.provider_registry = provider_registry
         self.plugin_config_loader = plugin_config_loader
 
-        self.performance_curve_provider_id = ""
-        self.enable_performance_curve = False
         self.independent_motion_enabled = False
         self.independent_motion_provider_id = ""
         self.expression_intensity_settings = normalize_expression_intensity_settings()
         self.pre_action_enabled = True
         self.pre_action_provider_id = DEFAULT_PRE_ACTION_PROVIDER_ID
         self.pre_action_budget_ms = 1500
-        self.independent_motion_shadow_enabled = False
-        self.independent_motion_shadow_provider_id = ""
-        self.independent_motion_shadow_timeout_seconds = 5.0
         self.independent_motion_stream_preview_enabled = False
         self.independent_motion_speech_ms_per_han_char = DEFAULT_SPEECH_MS_PER_HAN_CHAR
         self.independent_motion_history_turns = 6
@@ -181,12 +175,9 @@ class RuntimeState:
         self.vad_config: dict[str, Any] = {}
         self.model_info: dict[str, Any] = {}
         self.image_cooldown_seconds = 0
-        self.selected_performance_curve_provider: Any | None = None
         self.selected_independent_motion_provider: Any | None = None
         self.selected_pre_action_provider: Any | None = None
-        self.selected_independent_motion_shadow_provider: Any | None = None
         self.selected_passive_behavior_provider: Any | None = None
-        self.performance_curve_runtime = PerformanceCurveRuntime(runtime_state=self)
         self._live2d_runtime_cache_path = (
             self.runtime_cache_dir / "live2d_runtime_cache.json"
             if self.runtime_cache_dir is not None
@@ -258,27 +249,14 @@ class RuntimeState:
             self.plugin_config_path = latest_plugin_config.path
             self.plugin_config_mtime_ns = latest_plugin_config.mtime_ns
 
-        previous_performance_curve_provider_id = self.performance_curve_provider_id
-        previous_enable_performance_curve = self.enable_performance_curve
         previous_independent_motion_provider_id = self.independent_motion_provider_id
         previous_independent_motion_enabled = self.independent_motion_enabled
         previous_pre_action_provider_id = self.pre_action_provider_id
         previous_pre_action_enabled = self.pre_action_enabled
-        previous_independent_motion_shadow_provider_id = (
-            self.independent_motion_shadow_provider_id
-        )
-        previous_independent_motion_shadow_enabled = (
-            self.independent_motion_shadow_enabled
-        )
         previous_passive_behavior_provider_id = self.passive_behavior_provider_id
         previous_passive_behavior_enabled = self.passive_behavior_enabled
         general_config = get_config_value(self.plugin_config, "general", {})
         live2d_input_config = get_config_value(self.plugin_config, "live2d_input", {})
-        performance_curve_config = get_config_value(
-            self.plugin_config,
-            "performance_curve",
-            {},
-        )
         independent_motion_config = get_config_value(
             self.plugin_config,
             "independent_motion",
@@ -312,14 +290,6 @@ class RuntimeState:
                 self.client_nickname,
             ),
             DEFAULT_CLIENT_NICKNAME,
-        )
-        self.performance_curve_provider_id = get_config_value(
-            performance_curve_config,
-            "provider_id",
-            "",
-        )
-        self.enable_performance_curve = bool(
-            get_config_value(performance_curve_config, "enabled", False)
         )
         self.independent_motion_enabled = bool(
             get_config_value(independent_motion_config, "enabled", False)
@@ -362,21 +332,6 @@ class RuntimeState:
                 maximum=5000,
                 integer=True,
             )
-        )
-        self.independent_motion_shadow_enabled = bool(
-            get_config_value(independent_motion_config, "shadow_enabled", False)
-        )
-        self.independent_motion_shadow_provider_id = str(
-            get_config_value(independent_motion_config, "shadow_provider_id", "")
-            or ""
-        ).strip()
-        self.independent_motion_shadow_timeout_seconds = _bounded_config_number(
-            independent_motion_config,
-            "shadow_timeout_seconds",
-            default=5.0,
-            minimum=0.5,
-            maximum=60.0,
-            integer=False,
         )
         self.independent_motion_stream_preview_enabled = bool(
             get_config_value(
@@ -576,31 +531,17 @@ class RuntimeState:
         )
 
         provider_config_changed = (
-            previous_performance_curve_provider_id != self.performance_curve_provider_id
-            or previous_enable_performance_curve != self.enable_performance_curve
-            or previous_independent_motion_provider_id
+            previous_independent_motion_provider_id
             != self.independent_motion_provider_id
             or previous_independent_motion_enabled != self.independent_motion_enabled
             or previous_pre_action_provider_id != self.pre_action_provider_id
             or previous_pre_action_enabled != self.pre_action_enabled
-            or previous_independent_motion_shadow_provider_id
-            != self.independent_motion_shadow_provider_id
-            or previous_independent_motion_shadow_enabled
-            != self.independent_motion_shadow_enabled
             or previous_passive_behavior_provider_id
             != self.passive_behavior_provider_id
             or previous_passive_behavior_enabled != self.passive_behavior_enabled
         )
         provider_binding_missing = (
             (
-                self.enable_performance_curve
-                and self.selected_performance_curve_provider is None
-            )
-            or (
-                not self.enable_performance_curve
-                and self.selected_performance_curve_provider is not None
-            )
-            or (
                 self.independent_motion_enabled
                 and self.selected_independent_motion_provider is None
             )
@@ -617,14 +558,6 @@ class RuntimeState:
                 and self.selected_pre_action_provider is not None
             )
             or (
-                self.independent_motion_shadow_enabled
-                and self.selected_independent_motion_shadow_provider is None
-            )
-            or (
-                not self.independent_motion_shadow_enabled
-                and self.selected_independent_motion_shadow_provider is not None
-            )
-            or (
                 self.passive_behavior_enabled
                 and self.selected_passive_behavior_provider is None
             )
@@ -634,18 +567,9 @@ class RuntimeState:
             )
         )
         if reload_providers or provider_config_changed or provider_binding_missing:
-            logger.info(
-                "Reloading provider bindings "
-                "(performance_curve: %s -> %s, performance_curve_enabled: %s -> %s)",
-                previous_performance_curve_provider_id or "<default>",
-                self.performance_curve_provider_id or "<default>",
-                previous_enable_performance_curve,
-                self.enable_performance_curve,
-            )
-            self.selected_performance_curve_provider = None
+            logger.info("Reloading provider bindings")
             self.selected_independent_motion_provider = None
             self.selected_pre_action_provider = None
-            self.selected_independent_motion_shadow_provider = None
             self.selected_passive_behavior_provider = None
             self.load_selected_providers()
 
@@ -665,26 +589,6 @@ class RuntimeState:
                 "remain unresolved until the next runtime refresh."
             )
             return
-
-        if self.enable_performance_curve:
-            if not self.performance_curve_provider_id:
-                raise RuntimeStateConfigurationError(
-                    "Performance curve generation is enabled but "
-                    "`performance_curve_provider_id` is empty."
-                )
-            provider = self.provider_registry.get_chat_provider(
-                self.performance_curve_provider_id
-            )
-            if provider is None:
-                raise RuntimeStateConfigurationError(
-                    "Configured performance curve provider "
-                    f"`{self.performance_curve_provider_id}` was not found or is not a chat Provider."
-                )
-            self.selected_performance_curve_provider = provider
-            logger.info(
-                "Loaded performance curve provider from plugin config: %s",
-                self.performance_curve_provider_id,
-            )
 
         if self.independent_motion_enabled:
             provider = None
@@ -731,34 +635,6 @@ class RuntimeState:
                     self.pre_action_provider_id
                     or self.independent_motion_provider_id
                     or "<empty>",
-                )
-
-        if self.independent_motion_shadow_enabled:
-            provider = None
-            if self.independent_motion_shadow_provider_id:
-                provider = self.provider_registry.get_chat_provider(
-                    self.independent_motion_shadow_provider_id
-                )
-                if (
-                    provider is not None
-                    and self.independent_motion_shadow_provider_id
-                    != self.independent_motion_provider_id
-                ):
-                    self.selected_independent_motion_shadow_provider = provider
-                    logger.info(
-                        "Loaded independent motion shadow provider: %s",
-                        self.independent_motion_shadow_provider_id,
-                    )
-                elif self.independent_motion_shadow_provider_id == self.independent_motion_provider_id:
-                    provider = None
-                    logger.warning(
-                        "Independent motion shadow provider must differ from the primary provider: %s",
-                        self.independent_motion_shadow_provider_id,
-                    )
-            if provider is None:
-                logger.warning(
-                    "Independent motion shadow is enabled but provider `%s` is unavailable; shadow collection is paused.",
-                    self.independent_motion_shadow_provider_id or "<empty>",
                 )
 
         if self.passive_behavior_enabled:

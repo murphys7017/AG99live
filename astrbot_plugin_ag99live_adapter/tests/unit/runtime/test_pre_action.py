@@ -241,8 +241,6 @@ def test_new_capture_keeps_ownership_when_old_asr_returns(tmp_path):
                 return str(path)
 
         runtime = make_runtime(Provider(), sent)
-        runtime.state.performance_curve_runtime = None
-        runtime.state.enable_performance_curve = False
         runtime.state.resolve_stt_provider = lambda: Provider()
 
         async def noop(*_args):

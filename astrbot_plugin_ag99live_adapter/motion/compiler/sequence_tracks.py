@@ -14,15 +14,6 @@ NEUTRAL_TRAVEL_EPSILON = 0.01
 MIN_NON_NEUTRAL_RELEASE_MS = 360
 MAX_SEQUENCE_RELEASE_MS = 1000
 
-_CURVE_PRESETS = frozenset(
-    {
-        "smooth_hold",
-        "snap_hold_soft_release",
-        "slow_build_quick_release",
-        "pulse_settle",
-        "breathing_swell",
-    }
-)
 _PLAN_SOURCES = frozenset(
     {
         "semantic_axis",
@@ -197,11 +188,6 @@ def _normalize_timing(
         "hold_ms": hold,
         "blend_out_ms": blend_out,
     }
-    curve_preset = value.get("curve_preset")
-    if curve_preset is not None:
-        if not isinstance(curve_preset, str) or curve_preset not in _CURVE_PRESETS:
-            return None, "sequence_tracks_base_timing_invalid"
-        result["curve_preset"] = curve_preset
     return result, ""
 
 

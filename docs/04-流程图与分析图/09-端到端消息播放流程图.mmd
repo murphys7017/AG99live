@@ -36,11 +36,8 @@ flowchart TD
         MOTIONPROVIDER[独立动作 Provider<br/>每个非空 Persona speech 段]:::backend
         CORRELATE[按 turn_id + persona_result_id + index 汇合<br/>动作生成与 TTS 物料化重叠]:::backend
         SCHEDULE[ag99live_motion_schedule<br/>动作预期与解析结果]:::backend
-        CURVEPENDING[登记当前回复阶段的<br/>pending curve input]:::backend
         NORMALIZE[输出规范化<br/>清洗隐藏传输标记]:::backend
         TTSSTATE[on_tts_state_changed<br/>generating]:::backend
-        CURVE[可选 Performance Curve Provider<br/>后台请求]:::backend
-        CURVECHECK{段出站时<br/>curve 已 ready？}:::backend
         TTS[TTS<br/>WAV Record + Record.text]:::backend
         PLAIN[Plain / semantic text<br/>canonical text 候选]:::backend
         BUFFER[PendingOutputSegment<br/>turn_id + message_id]:::backend
@@ -64,21 +61,15 @@ flowchart TD
         MOTIONPROVIDER -->|逐段结果| CORRELATE --> SCHEDULE
         LLMENH --> PLAIN
         EFFECT --> SCHEDULE
-        EFFECT --> CURVEPENDING
         PLAIN --> NORMALIZE --> TTS
         NORMALIZE -.增强版 generating.-> TTSSTATE
-        CURVEPENDING -. 仅随当前阶段 TTS 消费 .-> TTSSTATE
-        TTSSTATE -->|tts_request_id| CURVE
         SCHEDULE --> BUFFER
         TTS --> BUFFER
         PLAIN --> BUFFER
         BUFFER --> COMPLETE --> BCHECK --> MOTIONRESOLVE
-        MOTIONRESOLVE -->|expected + valid| CURVECHECK
         MOTIONRESOLVE -->|not expected| MOTIONABSENTSLOT --> SEGMENT
         MOTIONRESOLVE -->|expected + missing/invalid| MOTIONFAILSLOT --> SEGMENT
-        CURVE -. 已完成结果 .-> CURVECHECK
-        CURVECHECK -->|有可用提示| COMPILE[Adapter MotionPlanService]:::backend
-        CURVECHECK -->|无可用提示| COMPILE
+        MOTIONRESOLVE -->|expected + valid| COMPILE[Adapter MotionPlanService]:::backend
         COMPILE -->|计划或资源| SEGMENT
         COMPILE -->|失败| MOTIONFAILSLOT
         MOTIONRESOLVE -->|可延后| PENDING[motion.state=pending]:::backend --> SEGMENT
@@ -144,7 +135,7 @@ flowchart TD
         SUBTITLEFAIL[字幕队列不变量失败<br/>原子停止整段所有 sink]:::failure
         LIPSINK[Lip-sync sink<br/>按同段进度采样 Adapter 音频特征]:::timeline
         MOTIONSTATE{motion.state}:::state
-        SEMANTIC[立即启动已准备语义动作<br/>入场由 performance curve 控制]:::timeline
+        SEMANTIC[立即启动已准备语义动作<br/>入场由 parameter plan timing 控制]:::timeline
         SPEECHCHECK{有可用的说话随动计划？}:::timeline
         SPEECHONLY[立即启动已准备<br/>internal speech_only plan]:::timeline
         NOMOTION[仅播放音频与口型<br/>不伪造默认动作]:::timeline

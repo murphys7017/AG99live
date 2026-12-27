@@ -115,10 +115,6 @@ def test_failed_persona_motion_delivers_audio_and_plain_echo(
         chat_buffer=types.SimpleNamespace(add=lambda *args: None),
         speaker_name="assistant",
         send_json=send_json,
-        performance_curves=types.SimpleNamespace(
-            owns_request=lambda **kwargs: False,
-            commit_output_side_effects=lambda *args: None,
-        ),
         observations=types.SimpleNamespace(
             record_motion_slot=lambda *args, **kwargs: None,
             record_motion_lab_raw_event=lambda **kwargs: None,
@@ -260,21 +256,6 @@ def test_finalized_segments_flush_in_logical_message_order(
         def add(self, role: str, text: str) -> None:
             del role, text
 
-    class PerformanceCurves:
-        def owns_request(self, **kwargs) -> bool:
-            del kwargs
-            return False
-
-        def attach_ready_hint(self, *, motion_payload: dict, **kwargs) -> dict:
-            del kwargs
-            return motion_payload
-
-        def commit_output_side_effects(self, segment, motion_slot: dict) -> None:
-            del segment, motion_slot
-
-        def cancel_turn(self, turn_id: str) -> None:
-            del turn_id
-
     class Observations:
         def record_motion_slot(self, motion_slot: dict, *, source: str) -> None:
             del motion_slot, source
@@ -330,7 +311,6 @@ def test_finalized_segments_flush_in_logical_message_order(
         chat_buffer=ChatBuffer(),
         speaker_name="assistant",
         send_json=send_json,
-        performance_curves=PerformanceCurves(),
         observations=Observations(),
         is_turn_terminal=lambda _turn_id: False,
         finish_turn=finish_turn,
@@ -496,11 +476,6 @@ def test_motion_slot_serializes_compiled_plan_identity_and_performance_warning(
         chat_buffer=types.SimpleNamespace(add=lambda *_args: None),
         speaker_name="assistant",
         send_json=send_json,
-        performance_curves=types.SimpleNamespace(
-            owns_request=lambda **_kwargs: False,
-            attach_ready_hint=lambda *, motion_payload, **_kwargs: motion_payload,
-            commit_output_side_effects=lambda *_args: None,
-        ),
         observations=types.SimpleNamespace(
             record_motion_slot=lambda *_args, **_kwargs: None,
             record_motion_lab_raw_event=lambda **_kwargs: None,

@@ -116,34 +116,10 @@ function resolveTrajectoryEnvelope(
   const holdMs = Math.max(0, timing.holdMs);
 
   if (blendInMs > 0 && elapsed < blendInMs) {
-    const progress = elapsed / blendInMs;
-    if (timing.curvePreset === "slow_build_quick_release") {
-      return interpolate(node.initialValue, frameTargetValue, progress * progress);
-    }
-    if (timing.curvePreset === "pulse_settle") {
-      return interpolate(
-        node.initialValue,
-        frameTargetValue,
-        Math.min(1.08, easeOutBack(progress)),
-      );
-    }
-    // Standard entry is solved by the response policy below. Only explicit
-    // curve presets are allowed to shape the target trajectory here.
     return frameTargetValue;
   }
 
   if (elapsed < blendInMs + holdMs) {
-    if (
-      timing.curvePreset === "breathing_swell"
-      || timing.curvePreset === "pulse_settle"
-    ) {
-      const progress = holdMs > 0 ? (elapsed - blendInMs) / holdMs : 1;
-      return interpolate(
-        node.neutralValue,
-        frameTargetValue,
-        1 - 0.06 * Math.sin(Math.PI * progress),
-      );
-    }
     return frameTargetValue;
   }
 
@@ -336,11 +312,6 @@ function resolveDampedSpringVelocity(
 
 function interpolate(start: number, end: number, progress: number): number {
   return start + (end - start) * progress;
-}
-
-function easeOutBack(value: number): number {
-  const x = clampUnit(value) - 1;
-  return 1 + 2.70158 * x * x * x + 1.70158 * x * x;
 }
 
 function clampUnit(value: number): number {

@@ -35,9 +35,6 @@ PARAMETER_ACTION_LIBRARY_SCHEMA_VERSION: Final[str] = _SCHEMAS[
     "parameter_action_library"
 ]
 PARAMETER_PLAN_V3_SCHEMA_VERSION: Final[str] = _SCHEMAS["parameter_plan"]
-PERFORMANCE_CURVE_HINT_SCHEMA_VERSION: Final[str] = _SCHEMAS[
-    "performance_curve_hint"
-]
 SEMANTIC_AXIS_PROFILE_SCHEMA_VERSION: Final[str] = _SCHEMAS[
     "semantic_axis_profile"
 ]

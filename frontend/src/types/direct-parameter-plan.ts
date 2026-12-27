@@ -37,13 +37,6 @@ export interface DirectParameterPlanClockReader {
   getElapsedMs: () => number | null;
 }
 
-export type DirectParameterCurvePreset =
-  | "smooth_hold"
-  | "snap_hold_soft_release"
-  | "slow_build_quick_release"
-  | "pulse_settle"
-  | "breathing_swell";
-
 export interface DirectParameterTrackPointInput {
   at_ms: number;
   transition_ms: number;
@@ -102,7 +95,6 @@ export interface DirectParameterPlanInput {
     blend_in_ms: number;
     hold_ms: number;
     blend_out_ms: number;
-    curve_preset?: DirectParameterCurvePreset;
   };
   parameters: DirectParameterPlanEntryInput[];
 }
@@ -114,7 +106,6 @@ export interface DirectParameterExecutionPlan {
     blendInMs: number;
     holdMs: number;
     blendOutMs: number;
-    curvePreset: DirectParameterCurvePreset;
     totalMs: number;
   };
 }

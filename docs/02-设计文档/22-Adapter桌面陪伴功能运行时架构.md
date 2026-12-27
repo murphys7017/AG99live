@@ -64,7 +64,7 @@ Adapter Feature Runtime (one per Platform instance)
 
 - ASR 音频流、VAD、转写会话和取消。
 - 普通对话、Persona 结果、TTS 与 Turn/Segment 输出。
-- pre-action、独立动作和 performance curve 等正式回复阶段能力。
+- pre-action 和独立动作等正式回复阶段能力。
 - 桌面截图/Presence 采集服务及 `desktop_state` 快照发布。
 
 桌面变化比较和返回识别继续由 `astrbot_plugin_ag99_desktop_awareness` 负责。Adapter 提供图片/Presence 快照；不在 Feature Runtime 内复制检测器或 Observation Sensor。

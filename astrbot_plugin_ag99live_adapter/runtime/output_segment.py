@@ -37,7 +37,6 @@ class PendingOutputSegment:
     ardy_face: dict[str, Any] | None = None
     persona_segment_index: int | None = None
     persona_segment_count: int | None = None
-    performance_curve_request_id: str = ""
     finalized: bool = False
 
     def merge_sequence(self, value: int) -> None:
@@ -177,13 +176,6 @@ class PendingOutputSegment:
             self.motion_failure_reason,
             reason,
             "motion_failure_reason",
-        )
-
-    def bind_performance_curve_request(self, request_id: str) -> None:
-        self.performance_curve_request_id = _merge_unique_text(
-            self.performance_curve_request_id,
-            request_id,
-            "performance_curve_request_id",
         )
 
     def require_ardy_body(self) -> None:

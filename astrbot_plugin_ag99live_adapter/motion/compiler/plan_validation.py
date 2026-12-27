@@ -12,15 +12,6 @@ _MISSING = object()
 MIN_DURATION_MS = 320
 MAX_DURATION_MS = 15_000
 MAX_KEYFRAME_COUNT = MAX_DURATION_MS + 1
-CURVE_PRESETS = frozenset(
-    {
-        "smooth_hold",
-        "snap_hold_soft_release",
-        "slow_build_quick_release",
-        "pulse_settle",
-        "breathing_swell",
-    }
-)
 PLAN_SOURCES = frozenset(
     {
         "semantic_axis",
@@ -51,7 +42,7 @@ _ROOT_FIELDS = frozenset(
     }
 )
 _TIMING_FIELDS = frozenset(
-    {"duration_ms", "blend_in_ms", "hold_ms", "blend_out_ms", "curve_preset"}
+    {"duration_ms", "blend_in_ms", "hold_ms", "blend_out_ms"}
 )
 _RESOURCE_FIELDS = frozenset(
     {"kind", "resource_id", "expression_id", "parameter_ids"}
@@ -321,19 +312,12 @@ def _normalize_timing(value: Any) -> tuple[dict[str, Any] | None, str]:
         or blend_in + hold + blend_out != duration
     ):
         return None, "parameter_plan_v3.invalid_timing"
-    curve_preset = value.get("curve_preset")
-    if curve_preset is not None and (
-        not isinstance(curve_preset, str) or curve_preset not in CURVE_PRESETS
-    ):
-        return None, "parameter_plan_v3.invalid_timing"
     result = {
         "duration_ms": duration,
         "blend_in_ms": blend_in,
         "hold_ms": hold,
         "blend_out_ms": blend_out,
     }
-    if curve_preset is not None:
-        result["curve_preset"] = curve_preset
     return result, ""
 
 

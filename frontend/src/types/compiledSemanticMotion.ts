@@ -2,7 +2,6 @@ import type {
   DirectParameterPlanTiming,
   MotionAxisValueMap,
   MotionAxisValueStep,
-  PerformanceCurveHint,
 } from "./protocol.js";
 
 declare const __MOTION_BUILD_ID__: string;
@@ -43,8 +42,6 @@ export interface MotionTimingResolution {
   timing: DirectParameterPlanTiming;
   resolvedDurationMs: number;
   timingSource: "manual" | "audio_sync" | "default";
-  performanceCurveFamily?: string;
-  performanceCurvePreset?: string;
 }
 
 export interface CompileDiagnostics {
@@ -293,7 +290,6 @@ interface CompiledSemanticMotionBase {
   mode: "idle" | "expressive";
   emotionLabel: string;
   intentTags: string[];
-  performanceCurveHint?: PerformanceCurveHint;
   expressionResourceId?: string;
   timing: MotionTimingResolution;
   diagnostics: CompileDiagnostics;

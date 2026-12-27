@@ -29,7 +29,14 @@ MAX_SPEECH_MS_PER_HAN_CHAR = 2000
 DESKTOP_SETTINGS_CONFIG_KEY = "desktop_runtime_settings"
 ADAPTER_FEATURE_CONFIG_KEY = "adapter_feature_runtime"
 _RETIRED_PLUGIN_CONFIG_PATHS = {
-    "independent_motion": ("per_speech_segment", "segment_stream_enabled"),
+    "performance_curve": ("enabled", "provider_id"),
+    "independent_motion": (
+        "per_speech_segment",
+        "segment_stream_enabled",
+        "shadow_enabled",
+        "shadow_provider_id",
+        "shadow_timeout_seconds",
+    ),
     "desktop_return": (
         "enabled",
         "idle_after_seconds",

@@ -376,7 +376,6 @@ async def generate_independent_motion_for_segments(
     segment_intents: tuple[dict[str, Any], ...] = (),
     segments_by_index: dict[int, PersonaSegmentState] | None = None,
     prepared_context: IndependentMotionContext | None = None,
-    shadow_tasks: set[asyncio.Task[Any]] | None = None,
 ) -> dict[int, IndependentMotionResult]:
     """Generate one Provider result for each non-empty speech segment."""
     started = perf_counter()
@@ -550,8 +549,6 @@ async def generate_independent_motion_for_segments(
                     prepared_context_for_segment = context_override or shared_context
                     if prepared_context_for_segment is not None:
                         kwargs["prepared_context"] = prepared_context_for_segment
-                    if shadow_tasks is not None:
-                        kwargs["shadow_tasks"] = shadow_tasks
                     return await generate_independent_motion(
                         event,
                         bundle,
@@ -709,10 +706,6 @@ async def generate_independent_motion(
     persona_result_id: str | None = None,
     segment_index: int | None = None,
     segment_message_id: str | None = None,
-    shadow: bool = False,
-    shadow_timeout_seconds: float = 5.0,
-    shadow_tasks: set[asyncio.Task[Any]] | None = None,
-    shadow_emotion: dict[str, Any] | None = None,
 ) -> IndependentMotionResult:
     images: list[str] = []
     motion_request_id = uuid4().hex
@@ -720,13 +713,7 @@ async def generate_independent_motion(
     event_context = resolve_adapter_event_context(event)
     turn_id = event_context.core_turn_id or "<missing>"
     provider_id = str(
-        getattr(
-            bundle.runtime_state,
-            "independent_motion_shadow_provider_id"
-            if shadow
-            else "independent_motion_provider_id",
-            "<missing>",
-        )
+        getattr(bundle.runtime_state, "independent_motion_provider_id", "<missing>")
         or "<missing>"
     )
     mode = (
@@ -739,7 +726,7 @@ async def generate_independent_motion(
         "recent_context": [],
         "motion_request": {
             "provider_id": provider_id,
-            "candidate_role": "shadow" if shadow else "primary",
+            "candidate_role": "primary",
             "state": "not_prepared",
         },
     }
@@ -787,7 +774,7 @@ async def generate_independent_motion(
             "motion_request_id": motion_request_id,
             "provider_id": provider_id,
             "provider_final": provider_final,
-            "candidate_role": "shadow" if shadow else "primary",
+            "candidate_role": "primary",
             "generation_elapsed_ms": round(
                 (perf_counter() - generation_started) * 1000,
                 1,
@@ -828,27 +815,20 @@ async def generate_independent_motion(
             image_count=image_count,
         )
         record_sample(
-            stage="motion_candidate" if shadow else "motion_result",
-            record_key=(
-                f"shadow-result:{motion_request_id}"
-                if shadow
-                else f"result:{motion_request_id}"
-            ),
+            stage="motion_result",
+            record_key=f"result:{motion_request_id}",
             motion_payload=motion_payload,
             status=(
-                "expression_hold" if reason == "expression_hold" else
-                "shadow_provider_normalized"
-                if shadow and motion_payload is not None
-                else "shadow_provider_failed"
-                if shadow
+                "expression_hold"
+                if reason == "expression_hold"
                 else "provider_normalized"
                 if motion_payload is not None
                 else "provider_failed"
             ),
             reason=reason,
             raw_output=sample_raw_output,
-            provider_final=not shadow,
-            provider_update_index=0 if shadow else None,
+            provider_final=True,
+            provider_update_index=None,
         )
         logger.info(
             "DIAG latency.motion_result_ready turn_id=%s motion_request_id=%s "
@@ -966,21 +946,11 @@ async def generate_independent_motion(
     provider = resolve_current_chat_provider(
         bundle.runtime_state,
         provider_id=str(
-            getattr(
-                bundle.runtime_state,
-                "independent_motion_shadow_provider_id"
-                if shadow
-                else "independent_motion_provider_id",
-                "",
-            )
+            getattr(bundle.runtime_state, "independent_motion_provider_id", "")
             or ""
         ),
         cached_provider=provider,
-        cache_attribute=(
-            "selected_independent_motion_shadow_provider"
-            if shadow
-            else "selected_independent_motion_provider"
-        ),
+        cache_attribute="selected_independent_motion_provider",
     )
     if provider is None:
         return finish(
@@ -1053,8 +1023,8 @@ async def generate_independent_motion(
             segment_index=segment_index,
         )
 
-        neurobrain_state = shadow_emotion
-        if not shadow and segment_intent is not None:
+        neurobrain_state = None
+        if segment_intent is not None:
             neurobrain_state = read_motion_emotion(
                 bundle.runtime_state, event_context.delivery_turn_id or event_context.core_turn_id,
             )
@@ -1092,7 +1062,7 @@ async def generate_independent_motion(
             "motion_request": {
                 "motion_request_id": motion_request_id,
                 "provider_id": provider_id,
-                "candidate_role": "shadow" if shadow else "primary",
+                "candidate_role": "primary",
                 "prompt": prompt,
                 "system_prompt": system_prompt,
                 "prompt_format": "timed_ms",
@@ -1135,86 +1105,6 @@ async def generate_independent_motion(
             provider_final=False,
         )
 
-        if (
-            not shadow
-            and bool(
-                getattr(
-                    bundle.runtime_state,
-                    "independent_motion_shadow_enabled",
-                    False,
-                )
-            )
-        ):
-            shadow_provider = getattr(
-                bundle.runtime_state,
-                "selected_independent_motion_shadow_provider",
-                None,
-            )
-            shadow_provider_id = str(
-                getattr(
-                    bundle.runtime_state,
-                    "independent_motion_shadow_provider_id",
-                    "",
-                )
-                or ""
-            ).strip()
-            primary_provider_id = str(
-                getattr(bundle.runtime_state, "independent_motion_provider_id", "")
-                or ""
-            ).strip()
-            if (
-                shadow_provider is not None
-                and shadow_provider_id
-                and shadow_provider_id != primary_provider_id
-            ):
-                try:
-                    shadow_timeout_seconds = max(
-                        0.5,
-                        min(
-                            float(
-                                getattr(
-                                    bundle.runtime_state,
-                                    "independent_motion_shadow_timeout_seconds",
-                                    5.0,
-                                )
-                            ),
-                            60.0,
-                        ),
-                    )
-                except (TypeError, ValueError):
-                    shadow_timeout_seconds = 5.0
-                shadow_task = asyncio.create_task(
-                    generate_independent_motion(
-                        event,
-                        bundle,
-                        provider=shadow_provider,
-                        assistant_text=assistant_text,
-                        prepared_context=prepared_context,
-                        segment_intent=segment_intent,
-                        persona_result_id=persona_result_id,
-                        segment_index=segment_index,
-                        segment_message_id=segment_message_id,
-                        shadow=True,
-                        shadow_timeout_seconds=shadow_timeout_seconds,
-                        shadow_emotion=neurobrain_state,
-                    ),
-                    name=f"ag99live-motion-shadow-{motion_request_id[:12]}",
-                )
-                if shadow_tasks is not None:
-                    shadow_tasks.add(shadow_task)
-                    shadow_task.add_done_callback(shadow_tasks.discard)
-                shadow_task.add_done_callback(_consume_background_motion_exception)
-                logger.info(
-                    "DIAG motion.shadow_request_started turn_id=%s "
-                    "motion_request_id=%s persona_result_id=%s segment_index=%s "
-                    "provider=%s timestamp_epoch_ms=%s",
-                    turn_id,
-                    motion_request_id,
-                    persona_result_id or "<none>",
-                    segment_index,
-                    shadow_provider_id,
-                    time_ns() // 1_000_000,
-                )
         provider_started_at_epoch_ms = time_ns() // 1_000_000
         provider_started = perf_counter()
         async def _request_with_provider(active_provider: Any) -> tuple[str, str]:
@@ -1229,7 +1119,7 @@ async def generate_independent_motion(
                 persona_result_id=persona_result_id,
                 segment_index=segment_index,
                 on_complete_json=(
-                    None if shadow else publish_completed_motion_record
+                    publish_completed_motion_record
                 ),
             )
 
@@ -1244,11 +1134,7 @@ async def generate_independent_motion(
                     bundle.runtime_state,
                     provider_id=provider_id,
                     cached_provider=provider,
-                    cache_attribute=(
-                        "selected_independent_motion_shadow_provider"
-                        if shadow
-                        else "selected_independent_motion_provider"
-                    ),
+                    cache_attribute="selected_independent_motion_provider",
                 )
                 if refreshed_provider is None or refreshed_provider is provider:
                     raise
@@ -1261,13 +1147,7 @@ async def generate_independent_motion(
                 provider = refreshed_provider
                 return await _request_with_provider(provider)
 
-        if shadow:
-            response_text, transport = await asyncio.wait_for(
-                _request_with_refresh(),
-                timeout=shadow_timeout_seconds,
-            )
-        else:
-            response_text, transport = await _request_with_refresh()
+        response_text, transport = await _request_with_refresh()
         provider_elapsed_ms = round((perf_counter() - provider_started) * 1000, 1)
         sample_raw_output = response_text
         logger.debug(

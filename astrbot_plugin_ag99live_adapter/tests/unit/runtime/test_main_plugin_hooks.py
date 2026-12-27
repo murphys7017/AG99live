@@ -107,7 +107,7 @@ def _install_main_astrbot_stubs(install_fake_astrbot, monkeypatch) -> None:
 
 
 
-def test_main_plugin_normalizes_output_and_starts_curve_on_tts_generating(
+def test_main_plugin_normalizes_output_and_binds_persona_tts_identity(
     install_fake_astrbot,
     monkeypatch,
 ) -> None:
@@ -121,7 +121,7 @@ def test_main_plugin_normalizes_output_and_starts_curve_on_tts_generating(
     plugin_runtime.get_plugin_context = lambda: None
     plugin_runtime.reconcile_control_platforms = lambda _context: []
     plugin_runtime.prune_retired_plugin_config_fields = lambda _config: []
-    plugin_runtime.set_plugin_config = lambda _config: None
+    plugin_runtime.set_plugin_config = lambda _config, **_kwargs: None
     plugin_runtime.set_plugin_context = lambda _context: None
     monkeypatch.setitem(
         sys.modules,
@@ -139,25 +139,37 @@ def test_main_plugin_normalizes_output_and_starts_curve_on_tts_generating(
         "astrbot_plugin_ag99live_adapter.middleware",
         middleware_module,
     )
-    curve_starts: list[dict[str, str]] = []
+    bound_tts_requests: list[dict[str, object]] = []
     interaction_motion_module = types.ModuleType(
         "astrbot_plugin_ag99live_adapter.middleware.interaction_motion"
     )
 
-    def start_deferred_performance_curve_request(event, **identity) -> None:
-        assert identity["stage"] == "interaction.outbound_tts"
-        if identity["status"] == "generating":
-            assert event.get_extra("ag99live_raw_reply_text")
-            curve_starts.append(identity)
-            event.set_extra("_ag99live_pending_performance_curve", None)
+    def bind_persona_tts_request(_event, **identity) -> None:
+        bound_tts_requests.append(identity)
 
-    interaction_motion_module.start_deferred_performance_curve_request = (
-        start_deferred_performance_curve_request
-    )
+    interaction_motion_module.bind_persona_tts_request = bind_persona_tts_request
     monkeypatch.setitem(
         sys.modules,
         "astrbot_plugin_ag99live_adapter.middleware.interaction_motion",
         interaction_motion_module,
+    )
+    feature_prompt_module = types.ModuleType(
+        "astrbot_plugin_ag99live_adapter.adapters.astrbot.feature_prompt_messages"
+    )
+    feature_prompt_module.FeaturePromptMessagesCollector = type(
+        "FeaturePromptMessagesCollector",
+        (),
+        {},
+    )
+    feature_prompt_module.ReadingViewerContext = type(
+        "ReadingViewerContext",
+        (),
+        {},
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "astrbot_plugin_ag99live_adapter.adapters.astrbot.feature_prompt_messages",
+        feature_prompt_module,
     )
 
     platform_adapter_module = types.ModuleType("astrbot_plugin_ag99live_adapter.platform_adapter")
@@ -221,19 +233,19 @@ def test_main_plugin_normalizes_output_and_starts_curve_on_tts_generating(
         plugin.handle_tts_generation_state(event, TTSState(status="succeeded"))
     )
 
-    assert curve_starts == [
-        {
-            "turn_id": "turn-1",
-            "message_id": "message-1",
-            "tts_request_id": "tts-1",
-            "external_correlation_id": "frontend-turn-1",
-            "stage": "interaction.outbound_tts",
-            "status": "generating",
-            "parent_message_id": "parent-1",
-            "persona_result_id": "persona-result-1",
-            "persona_segment_index": 2,
-            "persona_segment_count": 3,
-        }
+    expected_identity = {
+        "turn_id": "turn-1",
+        "message_id": "message-1",
+        "tts_request_id": "tts-1",
+        "external_correlation_id": "frontend-turn-1",
+        "parent_message_id": "parent-1",
+        "persona_result_id": "persona-result-1",
+        "persona_segment_index": 2,
+        "persona_segment_count": 3,
+    }
+    assert bound_tts_requests == [
+        expected_identity,
+        expected_identity,
     ]
 
 

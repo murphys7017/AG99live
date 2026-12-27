@@ -71,7 +71,6 @@ from .image_diagnostics import (
 )
 from .motion_observation_recorder import MotionObservationRecorder
 from .output_segment_coordinator import OutputSegmentCoordinator
-from .performance_curve_coordinator import PerformanceCurveCoordinator
 from .incremental_output import IncrementalOutputSession, SendPayload
 from .interaction_orchestrator import (
     FrontendMessageHandlers,
@@ -185,11 +184,6 @@ class TurnCoordinator:
             session_state=self.session_state,
             chat_buffer=self.chat_buffer,
         )
-        self.performance_curves = PerformanceCurveCoordinator(
-            runtime=self.runtime_state.performance_curve_runtime,
-            is_enabled=lambda: self.runtime_state.enable_performance_curve,
-            observations=self.motion_observations,
-        )
         self._active_vad_turn_by_capture_turn: dict[str, str] = {}
         self._preparing_inputs: set[str] = set()
         self.observation_window = ConversationObservationWindow(
@@ -211,7 +205,6 @@ class TurnCoordinator:
             send_json=self._send_json,
             output_port=self._output_port,
             interaction_orchestrator=self._interaction_orchestrator,
-            performance_curves=self.performance_curves,
             observations=self.motion_observations,
             is_turn_terminal=lambda turn_id: turn_id in self._turn_terminal_results,
             finish_turn=self._finish_turn,
@@ -432,13 +425,6 @@ class TurnCoordinator:
         if self.session_state.current_turn_id == turn_id:
             self.session_state.reset_to_idle()
         self.output_segments.clear_turn(turn_id)
-        try:
-            self.performance_curves.cancel_turn(turn_id)
-        except Exception:  # noqa: BLE001 - optional cleanup cannot reopen a terminal turn.
-            logger.exception(
-                "Failed to cancel performance curve after Turn termination: turn_id=%s",
-                turn_id,
-            )
         self._clear_active_vad_turn(turn_id)
         self._turn_timings.pop(turn_id, None)
         motion_work_turn_id = _resolve_motion_work_turn_id(event, turn_id)
@@ -618,9 +604,6 @@ class TurnCoordinator:
         tracked_turn_ids.update(self._events_by_turn_id)
         try:
             cleanup_failures.extend(orchestrator.reset_active_events())
-            cleanup_failures.extend(
-                self.performance_curves.cancel_turns(tracked_turn_ids)
-            )
         finally:
             self.output_segments.reset()
             orchestrator.clear_lifecycle_state()

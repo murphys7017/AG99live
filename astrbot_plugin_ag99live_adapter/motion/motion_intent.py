@@ -9,7 +9,6 @@ from ..protocol.schema_versions import (
     MOTION_INTENT_V4_SCHEMA_VERSION,
     SEMANTIC_AXIS_PROFILE_SCHEMA_VERSION,
 )
-from .performance_curve import normalize_performance_curve_hint
 from .resource_catalog import ModelInfoRuntimeContext
 
 MAX_MOTION_DURATION_MS = 15000
@@ -150,16 +149,6 @@ def normalize_motion_intent_v4_payload(intent: Any) -> dict[str, Any]:
     if expression_resource_id and motion_resource_id:
         raise ValueError("multiple_resource_layers_forbidden")
 
-    if motion_resource_id and "performance_curve_hint" in intent:
-        raise ValueError("motion_resource_timing_fields_forbidden")
-    performance_curve_hint = None
-    if "performance_curve_hint" in intent:
-        try:
-            performance_curve_hint = normalize_performance_curve_hint(
-                intent.get("performance_curve_hint")
-            )
-        except ValueError as exc:
-            raise ValueError(f"performance_curve_hint_invalid:{exc}") from exc
     sequence_axis_ids = {
         axis_id
         for step in normalized_steps or []
@@ -187,8 +176,6 @@ def normalize_motion_intent_v4_payload(intent: Any) -> dict[str, Any]:
         normalized_intent["motion_resource_id"] = motion_resource_id
     if normalized_steps:
         normalized_intent["motion_steps"] = normalized_steps
-    if performance_curve_hint is not None:
-        normalized_intent["performance_curve_hint"] = performance_curve_hint
     expression_intensity = intent.get("expression_intensity")
     if isinstance(expression_intensity, dict):
         normalized_intent["expression_intensity"] = dict(expression_intensity)
@@ -201,7 +188,6 @@ def _apply_execution_shape_priority(intent: dict[str, Any]) -> dict[str, Any]:
     if motion_resource_id:
         prioritized = dict(intent)
         prioritized.pop("motion_steps", None)
-        prioritized.pop("performance_curve_hint", None)
         prioritized.pop("expression_resource_id", None)
         return prioritized
 

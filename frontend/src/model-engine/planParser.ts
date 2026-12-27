@@ -1,6 +1,5 @@
 import type {
   DirectParameterPlanTiming,
-  PerformanceCurvePresetName,
   SemanticParameterPlan,
   SemanticPlanResource,
 } from "../types/protocol.js";
@@ -63,7 +62,7 @@ const PARAMETER_PLAN_FIELD_SCHEMA: ObjectFieldSchema = {
   ],
   children: {
     timing: {
-      fields: ["duration_ms", "blend_in_ms", "hold_ms", "blend_out_ms", "curve_preset"],
+      fields: ["duration_ms", "blend_in_ms", "hold_ms", "blend_out_ms"],
     },
     resource: {
       fields: ["kind", "resource_id", "expression_id", "parameter_ids"],
@@ -204,27 +203,11 @@ function normalizeTiming(value: unknown): DirectParameterPlanTiming | null {
     return null;
   }
 
-  const curvePreset = value.curve_preset;
-  const validCurvePresets: readonly PerformanceCurvePresetName[] = [
-    "smooth_hold",
-    "snap_hold_soft_release",
-    "slow_build_quick_release",
-    "pulse_settle",
-    "breathing_swell",
-  ];
-  if (curvePreset !== undefined && (
-    typeof curvePreset !== "string"
-    || !validCurvePresets.includes(curvePreset as PerformanceCurvePresetName)
-  )) {
-    return null;
-  }
-
   return {
     duration_ms: durationMs,
     blend_in_ms: blendInMs,
     hold_ms: holdMs,
     blend_out_ms: blendOutMs,
-    curve_preset: curvePreset as PerformanceCurvePresetName | undefined,
   };
 }
 

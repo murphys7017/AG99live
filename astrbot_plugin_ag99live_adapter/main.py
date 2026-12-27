@@ -194,7 +194,7 @@ class MyPlugin(Star):
         if self._enhanced_interaction_unavailable:
             logger.info(
                 "AG99live enhanced interaction is unavailable; "
-                "motion generation and performance curves are disabled."
+                "motion generation is disabled."
             )
 
     async def initialize(self) -> None:
@@ -258,6 +258,20 @@ class MyPlugin(Star):
             return
         await self._publish_tts_lifecycle_event(event, state)
         self._record_persona_tts_identity(event, state)
+        if state.status in {"requested", "generating"}:
+            from .middleware.interaction_motion import bind_persona_tts_request
+
+            bind_persona_tts_request(
+                event,
+                turn_id=state.turn_id,
+                message_id=state.message_id,
+                tts_request_id=state.tts_request_id,
+                external_correlation_id=state.external_correlation_id,
+                parent_message_id=getattr(state, "parent_message_id", None),
+                persona_result_id=getattr(state, "persona_result_id", None),
+                persona_segment_index=getattr(state, "persona_segment_index", None),
+                persona_segment_count=getattr(state, "persona_segment_count", None),
+            )
         if state.status == "succeeded":
             logger.info(
                 "DIAG latency.tts_material_ready turn_id=%s persona_result_id=%s "
@@ -270,26 +284,6 @@ class MyPlugin(Star):
                 time.time_ns() // 1_000_000,
             )
             return
-        if state.status not in {"requested", "generating"}:
-            return
-
-        from .middleware.interaction_motion import (
-            start_deferred_performance_curve_request,
-        )
-
-        start_deferred_performance_curve_request(
-            event,
-            turn_id=state.turn_id,
-            message_id=state.message_id,
-            tts_request_id=state.tts_request_id,
-            external_correlation_id=state.external_correlation_id,
-            stage=state.stage,
-            status=state.status,
-            parent_message_id=getattr(state, "parent_message_id", None),
-            persona_result_id=getattr(state, "persona_result_id", None),
-            persona_segment_index=getattr(state, "persona_segment_index", None),
-            persona_segment_count=getattr(state, "persona_segment_count", None),
-        )
 
     @staticmethod
     async def _publish_tts_lifecycle_event(
@@ -674,7 +668,6 @@ class MyPlugin(Star):
                                 persona_result_id=normalized_result_id,
                                 segment_index=segment_index,
                                 segment_message_id=normalized_segment_id,
-                                shadow_tasks=self._independent_motion_tasks,
                             )
                             wait_stage = "provider"
                             result = await await_with_hard_deadline(
@@ -1097,7 +1090,6 @@ class MyPlugin(Star):
                                 tasks=result_state.tasks,
                                 persona_result_id=normalized_result_id,
                                 prepared_context=prepared_context,
-                                shadow_tasks=self._independent_motion_tasks,
                             ),
                             remaining,
                             background_tasks=result_state.tasks,
@@ -1419,7 +1411,6 @@ class MyPlugin(Star):
                             ),
                             tasks=result_state.tasks,
                             segments_by_index=result_state.segments,
-                            shadow_tasks=self._independent_motion_tasks,
                         )
                         for index, segment_state in result_state.segments.items():
                             future = segment_state.result_future

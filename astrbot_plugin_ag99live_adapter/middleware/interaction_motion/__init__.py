@@ -9,7 +9,7 @@ from .effects import _register_ag99live_motion_persona_effect
 from .prompt import AG99liveMotionPromptContributor
 from .scheduling import (
     AG99liveMotionResultContributor,
-    start_deferred_performance_curve_request,
+    bind_persona_tts_request,
 )
 
 
@@ -41,6 +41,6 @@ def _include_non_stream_motion_result_contributor(event: Any) -> bool:
 
 
 __all__ = [
+    "bind_persona_tts_request",
     "register_ag99live_interaction_contributors",
-    "start_deferred_performance_curve_request",
 ]

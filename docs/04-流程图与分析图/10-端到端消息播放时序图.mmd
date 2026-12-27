@@ -7,8 +7,6 @@ sequenceDiagram
     participant Persona as Persona Runtime
     participant LLM as 主模型
     participant MotionProvider as 独立动作 Provider
-    participant Curve as 可选 Performance Curve Provider
-    participant CurveCoord as PerformanceCurveCoordinator
     participant TTS as TTS
     participant Segment as OutputSegmentCoordinator
     participant Buffer as PendingOutputSegment
@@ -74,18 +72,13 @@ sequenceDiagram
     else 官方 Core
         Persona->>LLM: 生成可见回复
         LLM-->>Persona: 可见回复
-        Note over Adapter,TTS: 官方 Core 不注入动作能力；不启动动作与可选曲线
+        Note over Adapter,TTS: 官方 Core 不注入动作能力；不启动动作生成
     end
     Adapter->>Adapter: 输出规范化阶段清洗隐藏传输标记
     Persona->>TTS: materialize spoken_reply
     opt 增强版 Core
         TTS->>Adapter: on_tts_state_changed(generating, identities)
-        opt 当前阶段存在 pending curve input
-            Adapter->>CurveCoord: 后台启动曲线请求(tts_request_id)
-            CurveCoord->>Curve: start(request)
-        end
     end
-    Note over Curve,TTS: 增强版曲线与 TTS Provider 并行；TTS 与基础 motion 不等待曲线
     alt 增强版 Core
         alt TTS 成功
             TTS-->>Adapter: WAV Record + Record.text + tts_status=succeeded
@@ -104,14 +97,7 @@ sequenceDiagram
         CoreQueue->>Adapter: complete_visible_message(message_id)<br/>仅全部物理发送成功
         Adapter->>Turn: finalize_output_segment(turn_id, message_id)
     end
-    Segment->>Segment: 校验文本冲突、多音频、motion 与 curve
-    alt 曲线在段出站前 ready
-        Curve-->>CurveCoord: ready(hint)
-        CurveCoord-->>Segment: 附加 performance_curve_hint
-    else 曲线未启动、仍 pending 或已失败
-        Segment->>CurveCoord: 取消/清理请求
-        Note over Segment,CurveCoord: pending 记录 skipped；失败保留 failed 事实；<br/>原 motion 直接出站，不生成默认曲线
-    end
+    Segment->>Segment: 校验文本冲突、多音频与 motion
 
     loop 每个完整逻辑段
         opt 已就绪语义动作
@@ -184,7 +170,7 @@ sequenceDiagram
                 end
                 Timeline->>Lip: 绑定本段播放时钟和音频特征
                 opt required motion sink 已注册且仍为 idle<br/>不阻塞 Timeline 进入 playing
-                    Timeline->>Engine: 立即启动已准备计划<br/>视觉入场由 performance curve 控制
+                    Timeline->>Engine: 立即启动已准备计划<br/>视觉入场由 parameter plan timing 控制
                     alt motion sink 启动成功
                         Engine-->>Timeline: started
                     else motion sink 返回 false 或抛出异常
@@ -296,7 +282,6 @@ sequenceDiagram
         Inbound--xAdapter: transport disconnected
         Turn->>Turn: 先 agent_stop_requested + stop_event
         Turn->>Segment: 再清理 Segment
-        Turn->>CurveCoord: 清理 optional curve
         Turn->>Turn: 清理 ID map / Turn state
         Note over Adapter,Persona: 被停止 event 的迟到输出在 OLVPetPlatformEvent.send 丢弃
         Inbound->>Timeline: stopAllTimelines(disconnect)

@@ -156,7 +156,7 @@ flowchart TD
 
     DISCONNECT[WebSocket disconnect]:::input
     STOPACTIVE[先标记 agent_stop_requested<br/>并 stop_event]:::owner
-    CLEARSTATE[再清理 Turn / Segment / Curve / ID map<br/>迟到输出在 Event.send 丢弃]:::terminal
+    CLEARSTATE[再清理 Turn / Segment / ID map<br/>迟到输出在 Event.send 丢弃]:::terminal
     DISCONNECT --> STOPACTIVE --> CLEARSTATE
 
     OBS[错误可观察性<br/>日志 reason + SessionStore terminal<br/>Timeline snapshot + MotionFeedback<br/>Motion Lab raw event]:::owner

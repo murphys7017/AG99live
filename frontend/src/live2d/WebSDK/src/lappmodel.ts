@@ -2593,7 +2593,6 @@ export class LAppModel extends CubismUserModel {
       blendInMs: 0,
       holdMs: Number.MAX_SAFE_INTEGER,
       blendOutMs: 0,
-      curvePreset: "smooth_hold",
       totalMs: Number.MAX_SAFE_INTEGER,
     };
   }

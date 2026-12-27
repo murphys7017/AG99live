@@ -1,5 +1,3 @@
-import type { PerformanceCurveHint } from "../../types/protocol.js";
-
 export type MotionPlaybackClockSource =
   | "audio"
   | "audio_tail_continuation"
@@ -39,23 +37,6 @@ export type MotionTimelinePreparationResult =
     source?: "queued_motion";
   };
 
-export type PerformanceCurveTimelineResolution =
-  | {
-    ok: true;
-      clockSource: "audio" | "audio_tail_continuation" | "audio_pending" | "synthetic";
-    targetDurationMs: number;
-    speechActive: boolean;
-  }
-  | {
-    ok: false;
-    reason:
-      | "performance_curve_hint_missing"
-      | "playback_timeline_missing"
-      | "playback_timeline_audio_unavailable"
-      | "playback_timeline_duration_missing"
-      | "playback_timeline_duration_invalid";
-  };
-
 function positiveDurationMs(value: number | null): number | null {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.round(value)
@@ -80,41 +61,4 @@ export function resolvePlaybackTargetDurationMs(
     ? Math.max(0, Math.round(clock.currentTimeMs))
     : 0;
   return Math.max(minRemainingDurationMs, durationMs - currentTimeMs);
-}
-
-export function resolvePerformanceCurveTimeline(options: {
-  hint?: PerformanceCurveHint | null;
-  clock?: MotionPlaybackClockContext | null;
-  minRemainingDurationMs: number;
-}): PerformanceCurveTimelineResolution {
-  if (!options.hint) {
-    return { ok: false, reason: "performance_curve_hint_missing" };
-  }
-  const clock = options.clock;
-  if (!clock) {
-    return { ok: false, reason: "playback_timeline_missing" };
-  }
-  if (clock.source === "audio_unavailable") {
-    return { ok: false, reason: "playback_timeline_audio_unavailable" };
-  }
-  const targetDurationMs = resolvePlaybackTargetDurationMs(
-    clock,
-    options.minRemainingDurationMs,
-  );
-  if (targetDurationMs === null) {
-    return {
-      ok: false,
-      reason: clock.durationMs === null
-        ? "playback_timeline_duration_missing"
-        : "playback_timeline_duration_invalid",
-    };
-  }
-  return {
-    ok: true,
-    clockSource: clock.source,
-    targetDurationMs,
-    speechActive:
-      (clock.source === "audio" || clock.source === "audio_pending")
-      && clock.phase !== "terminal",
-  };
 }

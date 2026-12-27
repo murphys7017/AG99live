@@ -78,7 +78,7 @@ sequenceDiagram
         end
 
         Note over Audio,Clock: Clock 永久绑定该 segment 创建的 AudioElement；<br/>禁止查询全局 active audio element。
-        Note over Engine,SDK: 不添加固定 90ms/260ms 延迟。<br/>视觉入场延迟只来自 parameter plan / performance curve。
+        Note over Engine,SDK: 不添加固定 90ms/260ms 延迟。<br/>视觉入场时序由 parameter plan 决定。
 
         loop 每个渲染帧
             Clock-->>Engine: 可用的 segment-scoped 时间上下文

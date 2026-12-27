@@ -17,7 +17,6 @@
     "motion_runtime_context": "ag99.motion_runtime_context.v1",
     "parameter_action_library": "parameter_action_library.v2",
     "parameter_plan": "engine.parameter_plan.v3",
-    "performance_curve_hint": "ag99.performance_curve_hint.v1",
     "semantic_axis_profile": "ag99.semantic_axis_profile.v3",
     "semantic_axis_relation_graph": "ag99.semantic_axis_relation_graph.v1",
     "voice_following_profile": "ag99.voice_following_profile.v3"

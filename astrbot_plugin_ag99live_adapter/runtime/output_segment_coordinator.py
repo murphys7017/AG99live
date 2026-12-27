@@ -63,7 +63,6 @@ from .output_segment import (
     PendingOutputSegment,
 )
 from .persona_lifecycle import PersonaSegmentIdentity, PersonaTurnIdentity
-from .performance_curve_coordinator import PerformanceCurveCoordinator
 from ..services.audio_analysis import AudioAnalysisRuntime, AudioStreamIdentity
 
 
@@ -82,7 +81,6 @@ class OutputSegmentCoordinator:
         send_json: Callable[[dict[str, Any]], Awaitable[bool]],
         output_port: AvatarOutputPort | None = None,
         interaction_orchestrator: InteractionOrchestrator | None = None,
-        performance_curves: PerformanceCurveCoordinator,
         observations: MotionObservationRecorder,
         is_turn_terminal: Callable[[str], bool],
         finish_turn: Callable[..., Awaitable[None]],
@@ -98,7 +96,6 @@ class OutputSegmentCoordinator:
         self._send_json = send_json
         self._output_port = output_port
         self._interaction_orchestrator = interaction_orchestrator
-        self.performance_curves = performance_curves
         self.observations = observations
         self._is_turn_terminal = is_turn_terminal
         self._finish_turn = finish_turn
@@ -659,11 +656,6 @@ class OutputSegmentCoordinator:
                 segment.merge_audio(path=record_paths[0])
             if tts_state is not None:
                 segment.merge_tts_terminal_state(**tts_state)
-                if self.performance_curves.owns_request(
-                    turn_id=normalized_turn_id,
-                    request_id=tts_state["request_id"],
-                ):
-                    segment.bind_performance_curve_request(tts_state["request_id"])
 
             if extras.pop("_ag99live_ardy_body_expected", False) is True:
                 segment.require_ardy_body()
@@ -868,13 +860,6 @@ class OutputSegmentCoordinator:
                 if not sent:
                     raise RuntimeError(f"synth_finished_send_failed:{normalized_turn_id}")
                 self._closed_turn_ids.add(normalized_turn_id)
-                try:
-                    self.performance_curves.cancel_turn(normalized_turn_id)
-                except Exception:  # noqa: BLE001 - optional cleanup must not reopen output.
-                    logger.exception(
-                        "Failed to cancel performance curve after output closure: turn_id=%s",
-                        normalized_turn_id,
-                    )
             finally:
                 self._closing_turn_ids.discard(normalized_turn_id)
 
@@ -1246,10 +1231,6 @@ class OutputSegmentCoordinator:
             task.add_done_callback(lambda done: self._material_tasks.pop(done, None))
         self._emitted_turn_ids.add(segment.turn_id)
 
-        self.performance_curves.commit_output_side_effects(
-            segment,
-            source_motion_slot,
-        )
         self.observations.record_motion_slot(
             motion_slot,
             source=segment.motion_source,
@@ -1439,12 +1420,6 @@ class OutputSegmentCoordinator:
         message_type = resolve_engine_motion_message_type(payload)
         if message_type != TYPE_ENGINE_MOTION_INTENT:
             raise ValueError("output_segment_motion_type_invalid")
-        payload = self.performance_curves.attach_ready_hint(
-            motion_payload=payload,
-            turn_id=segment.turn_id,
-            message_id=segment.message_id,
-            request_id=segment.performance_curve_request_id,
-        )
         slot = {
             "state": "present",
             "message_type": message_type,

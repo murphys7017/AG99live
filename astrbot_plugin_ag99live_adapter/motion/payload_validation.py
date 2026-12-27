@@ -69,11 +69,6 @@ def normalize_motion_arguments_payload(
         "motion_resource_id" in motion_hint
         and "motion_steps" not in motion_hint
     )
-    if is_motion_resource_only and "performance_curve_hint" in motion_hint:
-        return None, append_resolution_reason(
-            base_reason,
-            "motion_resource_timing_fields_forbidden",
-        )
     try:
         semantic_profile = resolve_selected_semantic_axis_profile(
             runtime_state=runtime_state,

@@ -239,21 +239,6 @@ def performance_unit_interval(seed: int) -> float:
 
 
 def resolve_speech_gesture_preset(semantic_plan: Mapping[str, Any]) -> str:
-    hint = _get(
-        semantic_plan,
-        "performance_curve_hint",
-        "performanceCurveHint",
-    )
-    if isinstance(hint, Mapping):
-        energy = _get(hint, "energy")
-        family = _get(hint, "curve_family", "curveFamily")
-        if energy == "high" or family == "pulse_then_settle":
-            return "emphatic"
-        if energy in {"calm", "low"} or family == "soft_breathe":
-            return "gentle_support"
-        if energy == "teasing":
-            return "lively_chat"
-
     labels = [
         _get(semantic_plan, "emotion_label", "emotionLabel") or "",
         *(_get(semantic_plan, "intent_tags", "intentTags") or ()),

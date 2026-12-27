@@ -4,7 +4,6 @@ import type {
 } from "../../../types/direct-parameter-plan";
 
 export type {
-  DirectParameterCurvePreset,
   DirectParameterPlanClockReader,
   DirectParameterExecutionPlan,
   DirectParameterModulationInput,
@@ -26,7 +25,6 @@ export function prepareDirectParameterExecution(
     blend_in_ms: blendInMs,
     hold_ms: holdMs,
     blend_out_ms: blendOutMs,
-    curve_preset: curvePreset = "smooth_hold",
   } = plan.timing;
 
   return {
@@ -36,7 +34,6 @@ export function prepareDirectParameterExecution(
       blendInMs,
       holdMs,
       blendOutMs,
-      curvePreset,
       totalMs: durationMs,
     },
   };

@@ -5,7 +5,6 @@ import type {
   CompileDiagnostics,
   MotionTimingResolution,
 } from "../../types/compiledSemanticMotion.js";
-import { SCHEMA_PERFORMANCE_CURVE_HINT_V1 } from "../../types/protocol.js";
 import { cloneJson } from "../../utils/cloneJson.js";
 
 export function cloneCompiledSemanticMotion(value: unknown): CompiledSemanticMotion | null {
@@ -17,8 +16,6 @@ export function cloneCompiledSemanticMotion(value: unknown): CompiledSemanticMot
     || (value.mode !== "idle" && value.mode !== "expressive")
     || !isNonEmptyString(value.emotionLabel)
     || !isIntentTags(value.intentTags)
-    || (value.performanceCurveHint !== undefined
-      && !isPerformanceCurveHint(value.performanceCurveHint))
     || !isMotionTimingResolution(value.timing)
     || !isCompileDiagnostics(value.diagnostics)
     || (value.expressionResourceId !== undefined && !isNonEmptyString(value.expressionResourceId))
@@ -122,17 +119,6 @@ function isIntentTags(value: unknown): value is string[] {
     && value.length <= 6
     && value.every(isNonEmptyString)
     && new Set(value).size === value.length;
-}
-
-function isPerformanceCurveHint(value: unknown): boolean {
-  return isObject(value)
-    && value.schema_version === SCHEMA_PERFORMANCE_CURVE_HINT_V1
-    && ["default", "quick_in_hold_soft_out", "slow_in_hold_quick_out", "pulse_then_settle", "soft_breathe"].includes(String(value.curve_family))
-    && ["instant", "quick", "soft", "slow"].includes(String(value.entry))
-    && ["short", "steady", "long", "breathing"].includes(String(value.hold))
-    && ["quick", "soft", "slow"].includes(String(value.exit))
-    && ["none", "early", "middle", "late", "punctuated"].includes(String(value.emphasis))
-    && ["low", "medium", "high", "teasing", "calm"].includes(String(value.energy));
 }
 
 function isFiniteNumber(value: unknown): value is number {

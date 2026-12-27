@@ -15,7 +15,6 @@ export {
   SCHEMA_MOTION_RUNTIME_CONTEXT_V1,
   SCHEMA_PARAMETER_ACTION_LIBRARY_V2,
   SCHEMA_PARAMETER_PLAN_V3,
-  SCHEMA_PERFORMANCE_CURVE_HINT_V1,
   SCHEMA_SEMANTIC_AXIS_PROFILE_V3,
   SCHEMA_SEMANTIC_AXIS_RELATION_GRAPH_V1,
   SCHEMA_VOICE_FOLLOWING_PROFILE_V3,
@@ -33,7 +32,6 @@ import {
   SCHEMA_MOTION_RUNTIME_CONTEXT_V1,
   SCHEMA_PARAMETER_ACTION_LIBRARY_V2,
   SCHEMA_PARAMETER_PLAN_V3,
-  SCHEMA_PERFORMANCE_CURVE_HINT_V1,
   SCHEMA_SEMANTIC_AXIS_PROFILE_V3,
   SCHEMA_SEMANTIC_AXIS_RELATION_GRAPH_V1,
   SCHEMA_VOICE_FOLLOWING_PROFILE_V3,
@@ -104,7 +102,6 @@ export type OutputSegmentMotionResourceIntentPayload = Omit<
   Extract<SemanticMotionIntent, { motion_resource_id: string }>,
   | "expression_intensity"
   | "intent_tags"
-  | "performance_curve_hint"
   | "summary"
 > & {
   expression_intensity?: {
@@ -114,7 +111,6 @@ export type OutputSegmentMotionResourceIntentPayload = Omit<
     secondary_travel_percent: number;
   };
   intent_tags: string[];
-  performance_curve_hint?: never;
   summary?: NonNullable<SemanticMotionIntent["summary"]>;
 };
 
@@ -500,21 +496,6 @@ export interface MotionMaterialCatalog {
   };
 }
 
-export interface PerformanceCurveHint {
-  schema_version: typeof SCHEMA_PERFORMANCE_CURVE_HINT_V1;
-  curve_family:
-    | "default"
-    | "quick_in_hold_soft_out"
-    | "slow_in_hold_quick_out"
-    | "pulse_then_settle"
-    | "soft_breathe";
-  entry: "instant" | "quick" | "soft" | "slow";
-  hold: "short" | "steady" | "long" | "breathing";
-  exit: "quick" | "soft" | "slow";
-  emphasis: "none" | "early" | "middle" | "late" | "punctuated";
-  energy: "low" | "medium" | "high" | "teasing" | "calm";
-}
-
 /** Continuous semantic axis values expressed in the axis unit space. */
 export type MotionAxisValueMap = Record<string, number>;
 export type MotionAxisValueStep = {
@@ -529,7 +510,6 @@ interface NormalizedSemanticMotionIntentBase {
   mode: "expressive" | "idle";
   intent_tags?: string[];
   emotion_label: string;
-  performance_curve_hint?: PerformanceCurveHint;
   summary?: {
     axis_count?: number;
     active_groups?: string[];
@@ -592,15 +572,7 @@ export interface DirectParameterPlanTiming {
   blend_in_ms: number;
   hold_ms: number;
   blend_out_ms: number;
-  curve_preset?: PerformanceCurvePresetName;
 }
-
-export type PerformanceCurvePresetName =
-  | "smooth_hold"
-  | "snap_hold_soft_release"
-  | "slow_build_quick_release"
-  | "pulse_settle"
-  | "breathing_swell";
 
 export type ParameterResponsePolicy =
   | { kind: "bounded" }

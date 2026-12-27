@@ -15,7 +15,6 @@ _KNOWN_EXTRA_KEYS = (
     "_interaction_wait_for_motion_execution_ack",
     "_interaction_incremental_motion_states",
     "_interaction_persona_segment_stream_active",
-    "_ag99live_pending_performance_curve",
     "_ag99live_persona_motion_source_route",
     "_turn_id",
     "output_correlation_id",
@@ -34,7 +33,6 @@ class AdapterEventContext:
     wait_for_motion_execution_ack: bool = False
     incremental_motion_states: dict[str, Any] = field(default_factory=dict)
     persona_segment_stream_active: bool = False
-    pending_performance_curve: dict[str, Any] | None = None
     persona_motion_source_route: str | None = None
     ardy_dialogue: ArdyDialogue | None = None
     core_turn_id: str = ""
@@ -59,10 +57,6 @@ class AdapterEventContext:
             )
         elif key == "_interaction_persona_segment_stream_active":
             self.persona_segment_stream_active = value is True
-        elif key == "_ag99live_pending_performance_curve":
-            self.pending_performance_curve = (
-                dict(value) if isinstance(value, dict) else None
-            )
         elif key == "_ag99live_persona_motion_source_route":
             normalized = str(value or "").strip()
             self.persona_motion_source_route = normalized or None
@@ -80,13 +74,6 @@ class AdapterEventContext:
         setter = getattr(event, "set_extra", None)
         if callable(setter):
             setter(key, value)
-
-    def set_pending_performance_curve(
-        self,
-        event: Any,
-        value: dict[str, Any] | None,
-    ) -> None:
-        self.mirror_extra(event, "_ag99live_pending_performance_curve", value)
 
     def set_raw_reply_text(self, event: Any, value: Any) -> None:
         self.mirror_extra(event, "ag99live_raw_reply_text", value)

@@ -15,7 +15,6 @@ const SECTION_GROUPS: Record<string, string> = {
   ardy_motion: "动作生成",
   expression_intensity: "动作生成",
   pre_action: "动作生成",
-  performance_curve: "动作节奏",
   passive_behavior: "动作生成",
   focus_companion: "工作陪伴",
   weather: "环境感知",

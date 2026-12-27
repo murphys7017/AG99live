@@ -278,30 +278,6 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
         ),
     ),
     ConfigSection(
-        key="performance_curve",
-        label="可选表演曲线",
-        description="为动作生成进入、保持和退出节奏提示；失败或超时不影响原动作播放。",
-        fields=(
-            ConfigField(
-                key="enabled",
-                kind="bool",
-                label="启用独立表演曲线 Provider",
-                description="调用独立 Provider 为动作生成进入、保持和退出节奏提示。",
-                default=False,
-            ),
-            ConfigField(
-                key="provider_id",
-                kind="provider",
-                label="表演曲线 Provider",
-                description="启用后必须选择一个聊天 Provider，不复用当前会话聊天模型。",
-                default="",
-                max_length=255,
-                required=False,
-                options_from="providers",
-            ),
-        ),
-    ),
-    ConfigSection(
         key="independent_motion",
         label="独立 Live2D 动作生成",
         description="为 Persona 的每个 speech 段分别调用独立 Provider 生成动作，并按段身份关联 TTS。",
@@ -322,33 +298,6 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
                 max_length=255,
                 required=False,
                 options_from="providers",
-            ),
-            ConfigField(
-                key="shadow_enabled",
-                kind="bool",
-                label="并行记录影子动作模型",
-                description="用同一段台词和对话上下文并行对照。各模型使用自己的动作 Prompt，影子结果仅供记录。",
-                default=False,
-            ),
-            ConfigField(
-                key="shadow_provider_id",
-                kind="provider",
-                label="影子动作 Provider",
-                description="用于动作对比和后续训练数据采集的聊天 Provider。请与主动作 Provider 选择不同模型。",
-                default="",
-                max_length=255,
-                required=False,
-                options_from="providers",
-            ),
-            ConfigField(
-                key="shadow_timeout_seconds",
-                kind="float",
-                label="影子请求超时（秒）",
-                description="后台影子生成的最长时间；超时会记录失败，不影响 DeepSeek 动作。",
-                default=5.0,
-                minimum=0.5,
-                maximum=60,
-                step=0.5,
             ),
             ConfigField(
                 key="speech_ms_per_han_char",
@@ -1550,11 +1499,6 @@ def _normalize_cross_field(
                     "settings_provider_unknown", "fast_asr.stt_provider_id", provider_id
                 )
 
-    curve = normalized.get("performance_curve")
-    if curve and curve.get("enabled") and not str(curve.get("provider_id") or "").strip():
-        raise ConfigValidationError(
-            "performance_curve_provider_required", "performance_curve.provider_id"
-        )
     independent_motion = normalized.get("independent_motion")
     if (
         independent_motion
@@ -1564,26 +1508,6 @@ def _normalize_cross_field(
         raise ConfigValidationError(
             "independent_motion_provider_required",
             "independent_motion.provider_id",
-        )
-    if (
-        independent_motion
-        and independent_motion.get("shadow_enabled")
-        and not str(independent_motion.get("shadow_provider_id") or "").strip()
-    ):
-        raise ConfigValidationError(
-            "independent_motion_shadow_provider_required",
-            "independent_motion.shadow_provider_id",
-        )
-    if (
-        independent_motion
-        and independent_motion.get("shadow_enabled")
-        and independent_motion.get("provider_id")
-        and independent_motion.get("provider_id")
-        == independent_motion.get("shadow_provider_id")
-    ):
-        raise ConfigValidationError(
-            "independent_motion_shadow_provider_must_differ",
-            "independent_motion.shadow_provider_id",
         )
     passive_behavior = normalized.get("passive_behavior")
     if (
