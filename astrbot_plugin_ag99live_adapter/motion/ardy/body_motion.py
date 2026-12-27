@@ -31,6 +31,7 @@ class ArdyMotionClient(Protocol):
 _BIDIRECTIONAL_CAPABILITIES = (
     ("head_pitch", "nod"),
     ("head_yaw", "shake head"),
+    ("body_yaw", "turn the upper body left and right"),
     ("head_roll", "tilt head from side to side"),
     ("body_pitch", "rock the upper body forward and back"),
     ("body_roll", "sway the upper body from side to side"),
