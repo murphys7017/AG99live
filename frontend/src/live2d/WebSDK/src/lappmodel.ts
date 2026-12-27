@@ -1999,7 +1999,7 @@ export class LAppModel extends CubismUserModel {
       || track.fps !== 20
       || track.frame_count !== 40
       || track.channels.length === 0
-      || track.channels.length > 6
+      || track.channels.length > this._model.getParameterCount()
     ) {
       return false;
     }

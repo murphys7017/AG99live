@@ -57,7 +57,12 @@ from .protocol.schema_versions import (
     MOTION_INTENT_V4_SCHEMA_VERSION,
     PARAMETER_PLAN_V3_SCHEMA_VERSION,
 )
-from .motion.ardy import ArdyMotionError, normalize_ardy_prompt
+from .motion.ardy import (
+    ArdyMotionError,
+    ArdyPreviewTarget,
+    normalize_ardy_prompt,
+    normalize_ardy_service_url,
+)
 from .prompts.expression_intensity import DEFAULT_EXPRESSION_INTENSITY_SETTINGS
 from .services.history_service import HistoryNotFoundError
 from .services.remote_asr import parse_asr_endpoint
@@ -404,7 +409,7 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
     ConfigSection(
         key="ardy_motion",
         label="ARDY 身体动作验证",
-        description="独立运行 ARDY sidecar 并预览 Core27 到当前 Live2D Profile 的身体动作映射；不接入对话链路。",
+        description="连接 Windows 上运行的 ARDY 动作服务，预览 Core27 到当前 Live2D Profile 的身体动作映射；不接入对话链路。",
         fields=(
             ConfigField(
                 key="enabled",
@@ -414,41 +419,19 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
                 default=False,
             ),
             ConfigField(
-                key="executable_path",
+                key="service_url",
                 kind="text",
-                label="ARDY CLI 可执行文件",
-                description="填写 ardy-cli.exe 的完整路径。进程会在首次预览时启动并保持常驻。",
+                label="ARDY 服务地址",
+                description="填写运行 ARDY 服务的 Windows 主机 WebSocket 地址，例如 ws://192.168.1.20:8765。",
                 default="",
-                max_length=1024,
+                max_length=2048,
                 required=False,
-            ),
-            ConfigField(
-                key="model_dir",
-                kind="text",
-                label="ARDY 模型目录",
-                description="填写包含 model.json 和 ONNX 模型文件的目录。",
-                default="",
-                max_length=1024,
-                required=False,
-            ),
-            ConfigField(
-                key="device",
-                kind="choice",
-                label="推理设备",
-                description="必须与当前 ardy-cli 构建可用的推理 Provider 一致。",
-                default="cuda",
-                options=(
-                    ("cpu", "CPU"),
-                    ("dml", "DirectML"),
-                    ("cuda", "CUDA"),
-                    ("auto", "自动选择"),
-                ),
             ),
             ConfigField(
                 key="timeout_seconds",
                 kind="int",
-                label="单次生成超时（秒）",
-                description="首次模型加载也计入本次请求超时。",
+                label="服务请求超时（秒）",
+                description="包括连接、模型生成和结果接收的总等待时间。",
                 default=120,
                 minimum=10,
                 maximum=300,
@@ -1531,6 +1514,7 @@ def _normalize_cross_field(
     normalized: dict[str, dict[str, Any]],
     *,
     validate_asr: bool = False,
+    validate_ardy: bool = False,
     raw_config: Mapping[str, Any] | None = None,
 ) -> None:
     if validate_asr:
@@ -1594,17 +1578,20 @@ def _normalize_cross_field(
             "passive_behavior.provider_id",
         )
     ardy_motion = normalized.get("ardy_motion")
-    if ardy_motion and ardy_motion.get("enabled"):
-        if not str(ardy_motion.get("executable_path") or "").strip():
+    if validate_ardy and ardy_motion and ardy_motion.get("enabled"):
+        service_url = str(ardy_motion.get("service_url") or "").strip()
+        if not service_url:
             raise ConfigValidationError(
-                "ardy_executable_path_required",
-                "ardy_motion.executable_path",
+                "ardy_service_url_required",
+                "ardy_motion.service_url",
             )
-        if not str(ardy_motion.get("model_dir") or "").strip():
+        try:
+            normalize_ardy_service_url(service_url)
+        except ArdyMotionError as exc:
             raise ConfigValidationError(
-                "ardy_model_dir_required",
-                "ardy_motion.model_dir",
-            )
+                str(exc),
+                "ardy_motion.service_url",
+            ) from exc
     expression_intensity = normalized.get("expression_intensity")
     if expression_intensity and not (
         expression_intensity["neutral_max_score"]
@@ -2276,9 +2263,10 @@ class WebControlPageApi:
             return error
         try:
             prompt = normalize_ardy_prompt(body.get("prompt"))
+            target = ArdyPreviewTarget.from_mapping(body.get("target"))
         except ArdyMotionError as exc:
             return jsonify({"ok": False, "reason": str(exc)})
-        reason = await platform.request_ardy_body_motion_preview(prompt)
+        reason = await platform.request_ardy_body_motion_preview(prompt, target)
         return jsonify({"ok": not reason, "reason": reason})
 
     async def _history_response(
@@ -2409,6 +2397,7 @@ class WebControlPageApi:
                         validate=lambda merged: _normalize_cross_field(
                             _project_settings(merged),
                             validate_asr="fast_asr" in patch,
+                            validate_ardy="ardy_motion" in patch,
                             raw_config=merged,
                         ),
                     )

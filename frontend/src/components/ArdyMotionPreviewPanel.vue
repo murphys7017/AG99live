@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 
-defineProps<{
+const props = defineProps<{
   canPreview: boolean;
   pending: boolean;
   status: string;
@@ -9,10 +9,10 @@ defineProps<{
 
 const emit = defineEmits<{ preview: [prompt: string] }>();
 const prompt = ref("A person gently nods and shifts their shoulders.");
+const canSubmit = computed(() => props.canPreview && !props.pending && !!prompt.value.trim());
 
 function submit(): void {
-  const normalized = prompt.value.trim();
-  if (normalized) emit("preview", normalized);
+  if (canSubmit.value) emit("preview", prompt.value.trim());
 }
 </script>
 
@@ -37,7 +37,7 @@ function submit(): void {
       <button
         type="button"
         class="web-control-refresh"
-        :disabled="!canPreview || pending || !prompt.trim()"
+        :disabled="!canSubmit"
         @click="submit"
       >{{ pending ? "生成中…" : "生成并播放" }}</button>
       <span v-if="status" class="ardy-motion-preview__status" role="status">{{ status }}</span>

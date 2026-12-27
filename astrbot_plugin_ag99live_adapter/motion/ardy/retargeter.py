@@ -9,7 +9,13 @@ from .normalizer import (
     BodyMotionFeatureTrack,
     normalize_ardy_chunk,
 )
-from .sidecar import ARDY_FPS, ArdyMotionError
+from .service_client import (
+    ARDY_CHUNK_SCHEMA,
+    ARDY_FPS,
+    ARDY_FRAME_COUNT,
+    ArdyMotionError,
+    ValidatedArdyChunk,
+)
 
 
 # Initial preview scale only; Mk6 direction and amplitude still need visual calibration.
@@ -17,7 +23,7 @@ BODY_AXIS_REFERENCE_DEGREES = 45.0
 
 
 def retarget_ardy_chunk(
-    chunk: Mapping[str, Any],
+    chunk: ValidatedArdyChunk,
     semantic_profile: Mapping[str, Any],
 ) -> dict[str, Any]:
     return retarget_body_motion_features(
@@ -37,9 +43,9 @@ def retarget_body_motion_features(
         raise ArdyMotionError("ardy_profile_revision_invalid")
     if (
         features.schema_version != BODY_MOTION_FEATURE_SCHEMA
-        or features.source_schema != "ardy.motion_chunk.v1"
+        or features.source_schema != ARDY_CHUNK_SCHEMA
         or features.fps != ARDY_FPS
-        or features.frame_count != ARDY_FPS * 2
+        or features.frame_count != ARDY_FRAME_COUNT
         or features.source_start_frame < 0
     ):
         raise ArdyMotionError("ardy_body_motion_features_invalid")
@@ -95,6 +101,9 @@ def retarget_body_motion_features(
         "model_id": model_id,
         "profile_id": profile_id,
         "profile_revision": revision,
+        "profile_source_hash": _required_string(
+            semantic_profile.get("source_hash"), "profile_source_hash"
+        ),
         "source_schema": features.source_schema,
         "source_start_frame": features.source_start_frame,
         "fps": features.fps,

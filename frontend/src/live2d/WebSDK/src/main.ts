@@ -248,7 +248,7 @@ export function releaseLive2D(
     releaseErrors.push(error);
   }
   delete (window as any).getLive2DManager;
-  delete (window as any).getLAppAdapter;
+  delete window.getLAppAdapter;
   if (releaseErrors.length > 0) {
     throw releaseErrors[0];
   }
@@ -296,9 +296,9 @@ async function initializeLive2DOnce(): Promise<void> {
   (window as any).getLive2DManager = () => LAppLive2DManager.getInstance();
 
   // Make sure LAppAdapter is available globally
-  if (!(window as any).getLAppAdapter) {
+  if (!window.getLAppAdapter) {
     console.log('Setting up getLAppAdapter function');
-    (window as any).getLAppAdapter = () => LAppAdapter.getInstance();
+    window.getLAppAdapter = () => LAppAdapter.getInstance();
   }
 
   const setIgnoreMouseEvents = (window as any).ag99desktop?.setIgnoreMouseEvents;

@@ -1,5 +1,6 @@
 import { LAppLive2DManager } from "./lapplive2dmanager";
 import { LAppModel } from "./lappmodel";
+import type { BodyMotionPlaybackTrack, BodyMotionPlayer } from "../../../types/bodyMotionTrack";
 import * as LAppDefine from './lappdefine';
 
 import {
@@ -23,7 +24,7 @@ import type {
 
 let s_adapter_instance: LAppAdapter | null | undefined = null;
 
-export class LAppAdapter {
+export class LAppAdapter implements BodyMotionPlayer {
   private _directParameterPlanError = "";
   public static getInstance(): LAppAdapter {
     if (s_adapter_instance == null) {
@@ -177,6 +178,14 @@ export class LAppAdapter {
 
   public releaseIdleParameterPlan(actionId?: string, reason?: string): void {
     this.getModel()?.releaseIdleParameterPlan(actionId, reason);
+  }
+
+  public startBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean {
+    return this.getModel()?.startBodyMotionTrack(track) ?? false;
+  }
+
+  public releaseBodyMotionTrack(trackId?: string): void {
+    this.getModel()?.releaseBodyMotionTrack(trackId);
   }
 
   public stopInteractionSway(): void {

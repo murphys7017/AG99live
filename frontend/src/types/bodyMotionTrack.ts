@@ -14,6 +14,7 @@ export interface BodyMotionTrack {
   model_id: string;
   profile_id: string;
   profile_revision: number;
+  profile_source_hash: string;
   source_schema: "ardy.motion_chunk.v1";
   source_start_frame: number;
   fps: 20;
@@ -30,10 +31,10 @@ export interface BodyMotionPlaybackTrack {
   track_id: string;
   fps: number;
   frame_count: number;
-  channels: Array<{
-    axis_id: string;
-    parameter_id: string;
-    weight: number;
-    values: number[];
-  }>;
+  channels: BodyMotionTrackChannel[];
+}
+
+export interface BodyMotionPlayer {
+  startBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean;
+  releaseBodyMotionTrack(trackId?: string): void;
 }

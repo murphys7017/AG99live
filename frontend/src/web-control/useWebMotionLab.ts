@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
+import type { SemanticAxisProfile } from "../types/semantic-axis-profile.js";
 import {
   extractMotionPlaybackRecords,
   type MotionLabPreview,
@@ -11,6 +12,7 @@ interface MotionLabApi {
 
 interface MotionLabInputs {
   platformId: Readonly<Ref<string>>;
+  ardyPreviewProfile: Readonly<Ref<SemanticAxisProfile | null>>;
   active: Readonly<Ref<boolean>>;
   api: MotionLabApi;
 }
@@ -203,8 +205,10 @@ export function useWebMotionLab(inputs: MotionLabInputs) {
 
   async function previewArdyMotion(prompt: string): Promise<void> {
     const platformId = inputs.platformId.value;
+    const profile = inputs.ardyPreviewProfile.value;
     const normalizedPrompt = prompt.trim();
-    if (!platformId || previewPending.value || !normalizedPrompt) return;
+    if (!platformId || !profile || !inputs.active.value || !connected.value
+      || previewPending.value || !normalizedPrompt) return;
 
     const generation = ++previewGeneration;
     previewPending.value = true;
@@ -212,18 +216,39 @@ export function useWebMotionLab(inputs: MotionLabInputs) {
     try {
       const result = await inputs.api.post<{ ok: boolean; reason: string }>(
         "control/motion-lab/ardy-preview",
-        { platform_id: platformId, prompt: normalizedPrompt },
+        {
+          platform_id: platformId,
+          prompt: normalizedPrompt,
+          target: {
+            model_id: profile.model_id,
+            profile_id: profile.profile_id,
+            revision: profile.revision,
+            source_hash: profile.source_hash,
+          },
+        },
       );
       if (!isCurrentPreview(generation, platformId)) return;
       const reasons: Record<string, string> = {
         ardy_motion_disabled: "请先在系统设置中启用 ARDY 身体动作验证。",
-        ardy_executable_path_required: "请先配置 ARDY CLI 可执行文件路径。",
-        ardy_model_dir_required: "请先配置 ARDY 模型目录。",
+        ardy_service_url_required: "请先配置 Windows ARDY 服务地址。",
+        ardy_service_url_invalid: "ARDY 服务地址必须是有效的 ws:// 或 wss:// 地址。",
         ardy_motion_preview_payload_too_large: "ARDY 提示词请求内容过大。",
-        ardy_executable_not_found: "找不到配置的 ARDY CLI 可执行文件。",
-        ardy_model_dir_not_found: "找不到配置的 ARDY 模型目录。",
+        ardy_service_connection_failed: "无法连接 Windows ARDY 服务，请检查服务和地址。",
+        ardy_service_disconnected: "Windows ARDY 服务在生成期间断开连接。",
+        ardy_service_protocol_mismatch: "Windows ARDY 服务协议版本不匹配。",
+        ardy_service_busy: "Windows ARDY 服务正在处理另一个动作请求。",
+        ardy_service_completion_invalid: "动作完成回执与本次生成不一致，请核对服务版本。",
+        ardy_service_frame_progress_invalid: "ARDY 服务的动作帧号发生回退，已拒绝本次预览。",
+        ardy_settings_changed: "ARDY 配置已变更，本次预览已取消。",
+        ardy_preview_interrupted: "对话或输入已开始，本次预览已取消。",
+        ardy_preview_target_invalid: "未取得有效模型配置，请重新加载控制台。",
+        ardy_cli_start_failed: "Windows ARDY 服务无法启动动作生成进程。",
+        ardy_motion_timeout: "ARDY 动作生成超时。",
         ardy_profile_unavailable: "当前模型没有可用的 Semantic Axis Profile。",
-        ardy_prompt_invalid: "请输入不超过 512 个字符的单行英文动作提示词。",
+        ardy_prompt_invalid: "请输入不超过 512 个字符的单行英文动作描述，不能使用 quit 或 exit。",
+        body_motion_track_profile_mismatch: "模型或 Profile 已变更，请刷新页面后重试。",
+        body_motion_preview_expired: "轨迹已过期，请检查网络及桌面与服务器的时钟。",
+        motion_preview_model_unavailable: "桌面端尚未加载当前模型。",
         body_motion_track_rejected: "桌面端拒绝了这条身体动作轨迹。",
         desktop_client_offline: "桌面端已断开连接。",
         desktop_client_send_failed: "动作轨迹未能送达桌面端。",

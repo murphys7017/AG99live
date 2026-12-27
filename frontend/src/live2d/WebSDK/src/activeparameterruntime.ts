@@ -150,7 +150,6 @@ export class ActiveParameterRuntime {
       || track.fps !== 20
       || track.frameCount !== 40
       || track.channels.length === 0
-      || track.channels.length > 6
     ) {
       return false;
     }

@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Mapping
 
-from .sidecar import (
-    ARDY_CHUNK_SCHEMA,
+from .service_client import (
     ARDY_FPS,
     CORE27_JOINT_NAMES,
     ArdyMotionError,
-    validate_ardy_motion_chunk,
+    ValidatedArdyChunk,
 )
 
 
@@ -63,17 +62,8 @@ class BodyMotionFeatureTrack:
     values_degrees: Mapping[str, tuple[float, ...]]
 
 
-def normalize_ardy_chunk(chunk: Mapping[str, Any]) -> BodyMotionFeatureTrack:
-    start_frame = chunk.get("start_frame")
-    if type(start_frame) is not int:
-        raise ArdyMotionError("ardy_chunk_start_frame_invalid")
-    record = validate_ardy_motion_chunk(
-        dict(chunk),
-        expected_start_frame=start_frame,
-    )
-    if record["schema_version"] != ARDY_CHUNK_SCHEMA:
-        raise ArdyMotionError("ardy_chunk_schema_invalid")
-
+def normalize_ardy_chunk(record: ValidatedArdyChunk) -> BodyMotionFeatureTrack:
+    """Project the Core27 window already validated against the service handshake."""
     joint_index = {
         name: index for index, name in enumerate(record["joint_names"])
     }

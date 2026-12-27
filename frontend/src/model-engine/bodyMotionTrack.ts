@@ -1,4 +1,4 @@
-import type { SemanticAxisProfile } from "../types/semantic-axis-profile.js";
+import type { SemanticAxisParameterBinding, SemanticAxisProfile } from "../types/semantic-axis-profile.js";
 import {
   SCHEMA_BODY_MOTION_TRACK_V1,
   type BodyMotionPlaybackTrack,
@@ -43,27 +43,40 @@ export function parseBodyMotionPreview(
     rawTrack.model_id !== profile.model_id
     || rawTrack.profile_id !== profile.profile_id
     || rawTrack.profile_revision !== profile.revision
+    || rawTrack.profile_source_hash !== profile.source_hash
+    || profile.status === "stale"
   ) {
     return { ok: false, reason: "body_motion_track_profile_mismatch" };
   }
   if (
     rawTrack.source_schema !== "ardy.motion_chunk.v1"
-    || !Number.isInteger(rawTrack.source_start_frame)
-    || (rawTrack.source_start_frame as number) < 0
+    || !isFiniteNumber(rawTrack.source_start_frame)
+    || !Number.isSafeInteger(rawTrack.source_start_frame)
+    || rawTrack.source_start_frame < 0
+    || rawTrack.source_start_frame % ARDY_FRAME_COUNT !== 0
     || rawTrack.fps !== ARDY_FPS
     || rawTrack.frame_count !== ARDY_FRAME_COUNT
   ) {
     return { ok: false, reason: "body_motion_track_timing_invalid" };
   }
+  const allowedBindings = new Map<string, { axisId: string; binding: SemanticAxisParameterBinding }>();
+  for (const axis of profile.axes) {
+    if (!ARDY_BODY_AXIS_IDS.has(axis.id)
+      || (axis.control_role !== "primary" && axis.control_role !== "hint")) continue;
+    for (const binding of axis.parameter_bindings) {
+      if (binding.default_weight > 0) {
+        allowedBindings.set(binding.parameter_id, { axisId: axis.id, binding });
+      }
+    }
+  }
   if (
     !Array.isArray(rawTrack.channels)
     || rawTrack.channels.length === 0
-    || rawTrack.channels.length > ARDY_BODY_AXIS_IDS.size
+    || rawTrack.channels.length > allowedBindings.size
   ) {
     return { ok: false, reason: "body_motion_track_channels_invalid" };
   }
 
-  const axesById = new Map(profile.axes.map((axis) => [axis.id, axis]));
   const usedParameters = new Set<string>();
   const channels: BodyMotionPlaybackTrack["channels"] = [];
   for (const rawChannel of rawTrack.channels) {
@@ -71,23 +84,17 @@ export function parseBodyMotionPreview(
     if (!channel) return { ok: false, reason: "body_motion_track_channel_invalid" };
     const axisId = readNonEmptyString(channel.axis_id);
     const parameterId = readNonEmptyString(channel.parameter_id);
-    if (!axisId || !parameterId || !ARDY_BODY_AXIS_IDS.has(axisId)) {
+    if (!axisId || !parameterId) {
       return { ok: false, reason: "body_motion_track_channel_identity_invalid" };
     }
     if (usedParameters.has(parameterId)) {
       return { ok: false, reason: "body_motion_track_parameter_duplicate" };
     }
-    const axis = axesById.get(axisId);
-    const binding = axis?.parameter_bindings.find(
-      (candidate) => candidate.parameter_id === parameterId,
-    );
-    if (
-      !axis
-      || (axis.control_role !== "primary" && axis.control_role !== "hint")
-      || !binding
-    ) {
+    const permitted = allowedBindings.get(parameterId);
+    if (!permitted || permitted.axisId !== axisId) {
       return { ok: false, reason: "body_motion_track_binding_not_permitted" };
     }
+    const { binding } = permitted;
     if (
       !isFiniteNumber(channel.weight)
       || channel.weight <= 0

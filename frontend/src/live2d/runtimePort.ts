@@ -10,9 +10,9 @@ import type {
   IdleParameterPlanTerminalCallback,
   MotionResourceLifecycleCallbacks,
 } from "../types/live2d-runtime.d.ts";
-import type { BodyMotionPlaybackTrack } from "../types/bodyMotionTrack.js";
+import type { BodyMotionPlayer } from "../types/bodyMotionTrack.js";
 
-export interface Live2dRuntimePort {
+export interface Live2dRuntimePort extends BodyMotionPlayer {
   applyRuntimeEffectsSettings(settings: {
     ambientMotionEnabled: boolean;
     physicsResponseScale: number;
@@ -37,8 +37,6 @@ export interface Live2dRuntimePort {
     playbackClockReader?: DirectParameterPlanClockReader,
   ): boolean;
   releaseIdleParameterPlan(actionId?: string, reason?: string): void;
-  startBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean;
-  releaseBodyMotionTrack(trackId?: string): void;
   startMotion(
     group: string,
     no: number,
@@ -99,10 +97,10 @@ export function createWindowLive2dRuntimePort(
       getAdapter()?.releaseIdleParameterPlan?.(actionId, reason);
     },
     startBodyMotionTrack(track) {
-      return getAdapter()?.startBodyMotionTrack?.(track) ?? false;
+      return getAdapter()?.startBodyMotionTrack(track) ?? false;
     },
     releaseBodyMotionTrack(trackId) {
-      getAdapter()?.releaseBodyMotionTrack?.(trackId);
+      getAdapter()?.releaseBodyMotionTrack(trackId);
     },
     startMotion(group, no, priority, callbacks) {
       return getAdapter()?.startMotion?.(group, no, priority, callbacks) ?? -1;

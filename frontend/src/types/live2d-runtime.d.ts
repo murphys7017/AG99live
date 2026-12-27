@@ -5,7 +5,7 @@ import type {
   DirectParameterPlanTerminalStatus,
   IdleParameterPlanTerminalCallback,
 } from "./direct-parameter-plan";
-import type { BodyMotionPlaybackTrack } from "./bodyMotionTrack";
+import type { BodyMotionPlayer } from "./bodyMotionTrack";
 
 export type {
   DirectParameterPlanInput,
@@ -104,7 +104,7 @@ declare global {
   interface Window {
     Live2DCubismCore?: unknown;
     initializeLive2D?: () => Promise<void>;
-    getLAppAdapter?: () => {
+    getLAppAdapter?: () => BodyMotionPlayer & {
       startMotion?: (
         group: string,
         no: number,
@@ -118,8 +118,6 @@ declare global {
         physicsResponseScale: number;
         protectedPhysicsOutputParameterIds: string[];
       }) => void;
-      startBodyMotionTrack?: (track: BodyMotionPlaybackTrack) => boolean;
-      releaseBodyMotionTrack?: (trackId?: string) => void;
       startDirectParameterPlan?: (
         plan: DirectParameterPlanInput,
         options?: DirectParameterPlanStartOptions,

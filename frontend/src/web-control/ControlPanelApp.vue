@@ -186,6 +186,12 @@ const {
   saveProfile,
   saveSample,
 } = motionTuning;
+const ardyPreviewProfile = computed(() => {
+  const model = activePlatform.value?.selected_model;
+  const current = profile.value;
+  return model && model === selectedModelName.value && current?.model_id === model
+    && current.status !== "stale" ? current : null;
+});
 const {
   connected: motionLabConnected,
   events: motionLabEvents,
@@ -198,6 +204,7 @@ const {
   status: motionLabStatus,
 } = useWebMotionLab({
   platformId: selectedPlatformId,
+  ardyPreviewProfile,
   active: computed(() => section.value === "action-lab"),
   api: { post: apiPost },
 });
@@ -491,7 +498,7 @@ onMounted(() => void loadOverview());
       <section v-else-if="section === 'action-lab'" class="web-control-content">
         <div class="web-control-section-heading"><div><p>MOTION / REFERENCES</p><h2>动作样例与 Prompt 参考</h2></div></div>
         <ArdyMotionPreviewPanel
-          :can-preview="motionLabConnected && !!profile && selectedModelName === activePlatform?.selected_model"
+          :can-preview="motionLabConnected && !!ardyPreviewProfile"
           :pending="motionPreviewPending"
           :status="ardyPreviewStatus"
           @preview="previewArdyMotion"

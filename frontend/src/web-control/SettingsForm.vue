@@ -72,15 +72,13 @@ function localError(field: ConfigField, sectionKey: string): string {
     || field.kind === "provider"
   ) {
     const text = String(value).trim();
-    const ardyPathRequired = sectionKey === "ardy_motion"
+    const ardyServiceRequired = sectionKey === "ardy_motion"
       && props.values.ardy_motion?.enabled === true
-      && (field.key === "executable_path" || field.key === "model_dir");
-    if ((field.required || ardyPathRequired) && !text) {
-      const code = field.key === "executable_path"
-        ? "ardy_executable_path_required"
-        : field.key === "model_dir"
-          ? "ardy_model_dir_required"
-          : "settings_value_required";
+      && field.key === "service_url";
+    if ((field.required || ardyServiceRequired) && !text) {
+      const code = ardyServiceRequired
+        ? "ardy_service_url_required"
+        : "settings_value_required";
       return props.message(`errors.${code}`, "");
     }
     if (field.maxLength !== undefined && text.length > field.maxLength) {

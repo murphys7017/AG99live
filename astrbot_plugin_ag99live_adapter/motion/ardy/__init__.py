@@ -1,15 +1,18 @@
-from .retargeter import retarget_ardy_chunk
-from .sidecar import (
+from .preview import ArdyPreview, ArdyPreviewTarget
+from .service_client import (
     ArdyMotionError,
+    ArdyMotionServiceClient,
     ArdyMotionSettings,
-    ArdySidecarClient,
     normalize_ardy_prompt,
+    normalize_ardy_service_url,
 )
 
 __all__ = [
     "ArdyMotionError",
+    "ArdyMotionServiceClient",
     "ArdyMotionSettings",
-    "ArdySidecarClient",
     "normalize_ardy_prompt",
-    "retarget_ardy_chunk",
+    "normalize_ardy_service_url",
+    "ArdyPreview",
+    "ArdyPreviewTarget",
 ]
