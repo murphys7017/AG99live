@@ -11,11 +11,13 @@ from .normalizer import (
     normalize_ardy_chunk,
 )
 from .service_client import (
+    ARDY_ANGLE_MAPPING_SCALE_DEFAULT,
     ARDY_CHUNK_SCHEMA,
     ARDY_FPS,
     ARDY_FRAME_COUNT,
     ArdyMotionError,
     ValidatedArdyChunk,
+    normalize_ardy_angle_mapping_scale,
 )
 
 
@@ -27,20 +29,26 @@ ResolvedBodyAxis = tuple[Mapping[str, Any], list[dict[str, Any]]]
 def retarget_ardy_chunk(
     chunk: ValidatedArdyChunk,
     semantic_profile: Mapping[str, Any],
+    *,
+    angle_mapping_scale: float = ARDY_ANGLE_MAPPING_SCALE_DEFAULT,
 ) -> dict[str, Any]:
     return retarget_body_motion_features(
         normalize_ardy_chunk(chunk),
         semantic_profile,
+        angle_mapping_scale=angle_mapping_scale,
     )
 
 
 def retarget_body_motion_features(
     features: BodyMotionFeatureTrack,
     semantic_profile: Mapping[str, Any],
+    *,
+    angle_mapping_scale: float = ARDY_ANGLE_MAPPING_SCALE_DEFAULT,
 ) -> dict[str, Any]:
     track, _ = retarget_body_motion_features_with_diagnostics(
         features,
         semantic_profile,
+        angle_mapping_scale=angle_mapping_scale,
     )
     return track
 
@@ -48,7 +56,12 @@ def retarget_body_motion_features(
 def retarget_body_motion_features_with_diagnostics(
     features: BodyMotionFeatureTrack,
     semantic_profile: Mapping[str, Any],
+    *,
+    angle_mapping_scale: float = ARDY_ANGLE_MAPPING_SCALE_DEFAULT,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    normalized_mapping_scale = normalize_ardy_angle_mapping_scale(
+        angle_mapping_scale
+    )
     model_id = _required_string(semantic_profile.get("model_id"), "profile_model_id")
     profile_id = _required_string(semantic_profile.get("profile_id"), "profile_id")
     revision = semantic_profile.get("revision")
@@ -96,7 +109,11 @@ def retarget_body_motion_features_with_diagnostics(
             reference_clipped = False
             binding_input_clipped = False
             for angle in angles:
-                axis_value, angle_was_clipped = _angle_to_axis_value(axis, angle)
+                axis_value, angle_was_clipped = _angle_to_axis_value(
+                    axis,
+                    angle,
+                    normalized_mapping_scale,
+                )
                 target, binding_was_clipped = _map_binding_target(
                     binding,
                     axis_value,
@@ -232,19 +249,21 @@ def _resolve_axis_bindings(
 def _angle_to_axis_value(
     axis: Mapping[str, Any],
     angle_degrees: float,
+    angle_mapping_scale: float,
 ) -> tuple[float, bool]:
     value_range = _pair(axis.get("value_range"), "axis_value_range")
     neutral = _finite_number(axis.get("neutral"), "axis_neutral")
+    scaled_angle = angle_degrees * angle_mapping_scale
     bounded_angle = max(
         -BODY_AXIS_REFERENCE_DEGREES,
-        min(BODY_AXIS_REFERENCE_DEGREES, angle_degrees),
+        min(BODY_AXIS_REFERENCE_DEGREES, scaled_angle),
     )
     span = value_range[1] - neutral if bounded_angle >= 0 else neutral - value_range[0]
     value = max(
         value_range[0],
         min(value_range[1], neutral + (bounded_angle / BODY_AXIS_REFERENCE_DEGREES) * span),
     )
-    return value, bounded_angle != angle_degrees
+    return value, bounded_angle != scaled_angle
 
 
 def _map_binding_target(

@@ -70,7 +70,11 @@ class ArdyPreview:
                 prompt, self.settings, request_id=self.request_id
             )
             profile = resolve_current_profile()
-            track = retarget_ardy_chunk(chunk, profile)
+            track = retarget_ardy_chunk(
+                chunk,
+                profile,
+                angle_mapping_scale=self.settings.angle_mapping_scale,
+            )
             logger.info(
                 "ARDY preview generated request_id=%s model=%s revision=%s "
                 "start_frame=%d channels=%d elapsed_ms=%.1f",

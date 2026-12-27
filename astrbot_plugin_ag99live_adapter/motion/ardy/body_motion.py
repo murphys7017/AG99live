@@ -11,6 +11,7 @@ from .retargeter import (
     retarget_body_motion_features_with_diagnostics,
 )
 from .service_client import (
+    ARDY_ANGLE_MAPPING_SCALE_DEFAULT,
     ArdyMotionError,
     ArdyMotionSettings,
     ValidatedArdyChunk,
@@ -66,18 +67,25 @@ async def generate_body_track(
         request_id=request_id,
         isolated=True,
     )
-    return retarget_ardy_chunk(chunk, profile)
+    return retarget_ardy_chunk(
+        chunk,
+        profile,
+        angle_mapping_scale=settings.angle_mapping_scale,
+    )
 
 
 def inspect_body_motion_chunk(
     chunk: ValidatedArdyChunk,
     profile: Mapping[str, Any],
+    *,
+    angle_mapping_scale: float = ARDY_ANGLE_MAPPING_SCALE_DEFAULT,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     _validate_profile_identity(profile)
     features = normalize_ardy_chunk(chunk)
     track, axes = retarget_body_motion_features_with_diagnostics(
         features,
         profile,
+        angle_mapping_scale=angle_mapping_scale,
     )
     diagnostics = {
         "profile": {

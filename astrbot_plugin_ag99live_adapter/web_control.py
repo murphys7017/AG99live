@@ -445,6 +445,16 @@ CONFIG_SCHEMA: tuple[ConfigSection, ...] = (
                 maximum=300,
                 step=1,
             ),
+            ConfigField(
+                key="angle_mapping_scale",
+                kind="float",
+                label="ARDY 角度映射倍率",
+                description="调整 ARDY 身体角度映射到当前 Profile 参数范围时的倍率；1.0 保持标准换算，超出 Profile 范围的值会被限制。只影响 ARDY 身体动作，不影响 ModelEngine 动作强度。",
+                default=1.0,
+                minimum=0.25,
+                maximum=3.0,
+                step=0.05,
+            ),
         ),
     ),
     ConfigSection(

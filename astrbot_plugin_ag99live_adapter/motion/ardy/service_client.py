@@ -18,6 +18,9 @@ ARDY_FRAME_COUNT = 40
 ARDY_FPS = 20
 MAX_PROMPT_LENGTH = 512
 MAX_JSON_MESSAGE_BYTES = 8 * 1024 * 1024
+ARDY_ANGLE_MAPPING_SCALE_DEFAULT = 1.0
+ARDY_ANGLE_MAPPING_SCALE_MIN = 0.25
+ARDY_ANGLE_MAPPING_SCALE_MAX = 3.0
 ValidatedArdyChunk = NewType("ValidatedArdyChunk", dict[str, Any])
 CORE27_JOINT_NAMES = (
     "Hips",
@@ -52,6 +55,25 @@ CORE27_JOINT_NAMES = (
 
 class ArdyMotionError(RuntimeError):
     pass
+
+
+def normalize_ardy_angle_mapping_scale(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ArdyMotionError("ardy_settings_angle_mapping_scale_invalid")
+    try:
+        normalized = float(value)
+    except OverflowError as exc:
+        raise ArdyMotionError(
+            "ardy_settings_angle_mapping_scale_invalid"
+        ) from exc
+    if (
+        not math.isfinite(normalized)
+        or not ARDY_ANGLE_MAPPING_SCALE_MIN
+        <= normalized
+        <= ARDY_ANGLE_MAPPING_SCALE_MAX
+    ):
+        raise ArdyMotionError("ardy_settings_angle_mapping_scale_invalid")
+    return normalized
 
 
 def normalize_ardy_prompt(prompt: Any) -> str:
@@ -100,6 +122,7 @@ class ArdyMotionSettings:
     enabled: bool
     service_url: str
     timeout_seconds: int
+    angle_mapping_scale: float
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any] | None) -> ArdyMotionSettings:
@@ -118,12 +141,19 @@ class ArdyMotionSettings:
         timeout = values.get("timeout_seconds", 120)
         if type(timeout) is not int or not 10 <= timeout <= 300:
             raise ArdyMotionError("ardy_settings_timeout_invalid")
+        angle_mapping_scale = normalize_ardy_angle_mapping_scale(
+            values.get(
+                "angle_mapping_scale",
+                ARDY_ANGLE_MAPPING_SCALE_DEFAULT,
+            )
+        )
         if enabled and not service_url:
             raise ArdyMotionError("ardy_service_url_required")
         return cls(
             enabled=enabled,
             service_url=service_url,
             timeout_seconds=timeout,
+            angle_mapping_scale=angle_mapping_scale,
         )
 
 
