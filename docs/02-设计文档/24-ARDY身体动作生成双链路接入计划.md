@@ -2,7 +2,7 @@
 
 > 当前实现迁移以[27 号复用语义动作编译链路计划](27-ARDY复用语义动作编译链路迁移计划.md)为准。本文早期章节中的独立身体轨迹协议是迁移前设计记录，不代表当前正式对话目标。
 
-**2026-12-27：阶段 1B 已完成 AG99live 源码集成，等待用户实机验收。** `legacy` 仍是默认模式；新模式只对普通带音频 Persona 段开放。Adapter、协议和 Electron 播放接线已进入当前工作区，控制页构建产物随本次提交刷新。Windows 服务源码支持 isolated 历史握手；目标环境上的服务版本、动作方向、视觉表现与播放同步仍须实测。
+**2026-12-27：阶段 1B 已完成 AG99live 源码集成，等待用户实机验收。** `legacy` 仍是默认模式；新模式只对普通带音频 Persona 段开放。Adapter、协议和 Electron 播放接线已进入当前工作区，控制页构建产物随本次提交刷新。Windows 服务源码支持请求级 `history=isolated`，并使用 FIFO 长连接队列；目标环境上的服务版本、动作方向、视觉表现与播放同步仍须实测。
 
 [开始预览](../部署与运行.md#ardy) · [修复记录](#review) · [验收记录](#next) · [按结果分流](#decision) · [中文对话 Prompt 草案](25-ARDY中文对话动作规划与Prompt草案.md#prompt) · [1B 实施顺序](#implementation)
 
@@ -52,10 +52,10 @@ Persona / 动作 Provider
 
 ### 2.2 ARDY 接口与运行边界
 
-ARDY 模型和 CLI 在运行 ARDY 的 Windows 主机上。Windows 服务负责持有常驻 `ardy-cli.exe`，并通过 WebSocket 向 Linux Adapter 提供一次生成请求：
+ARDY 模型和 CLI 在运行 ARDY 的 Windows 主机上。Windows 服务负责持有常驻 `ardy-cli.exe`，并通过长连接和 FIFO 队列向 Linux Adapter 提供生成请求：
 
-- Adapter 发送带 `request_id` 的英文动作提示词；服务回传 `motion.chunk` 和 `motion.completed`，两条消息都绑定该请求。
-- 服务把 CLI 的 JSONL 输出封装为 WebSocket 消息；CLI 本身没有逐请求 ID，服务端因此只允许一个活跃生成。
+- Adapter 发送带 `request_id`、`history` 的英文动作提示词；服务按入队顺序回传 `motion.ready`、`motion.chunk` 和 `motion.completed`。
+- 服务把 CLI 的 JSONL 输出封装为 WebSocket 消息；CLI 本身没有逐请求 ID，因此服务端使用一个有界 FIFO 队列，并只允许一个 CLI 生成任务进入执行态。
 - CLI 当前输出 `ardy.motion_chunk.v1`，目标是 Core27、20 FPS、每个窗口 40 帧，即 2 秒。
 - 输出包括骨骼位置、局部旋转、根节点位置和脚部接触信息。
 - ARDY 输出的是 3D 骨骼数据，不是 Live2D 参数。
@@ -70,7 +70,7 @@ ARDY 模型和 CLI 在运行 ARDY 的 Windows 主机上。Windows 服务负责�
 | 编号 | 原问题 | 当前源码处理 |
 | --- | --- | --- |
 | A · P0 | 窗口接口可选，`LAppAdapter` 缺转发，正常轨迹也会被拒绝 | `BodyMotionPlayer` 约束窗口、运行端口和适配器；`main.ts` 注册真实实例时走类型检查。`lappadapter.ts` 通过当前 `LAppModel` 启动和释放轨迹 |
-| B · P1 | 两个连接能拿到同一个起始帧，握手后还可能换进程 | Windows 服务在 `prepare()` 前独占 CLI，直到响应或异常清理结束。忙时直接返回 `service.error / ardy_service_busy`。握手后进程失效则本次失败，下次请求再启动。两端拒绝 `quit`、`exit` |
+| B · P1 | 两个连接能拿到同一个起始帧，握手后还可能换进程 | Windows 服务使用单一 FIFO worker 串行占用 CLI，`motion.ready` 在真正出队并准备好 session 后发送；Adapter 复用长连接并按请求 ID 接收结果。队列满时明确返回 `ardy_service_queue_full`；两端拒绝 `quit`、`exit` |
 | C · P1 | 已预热的新会话从非零帧开始时，客户端会一直拒收 | `service_client.py` 用地址和 session 标识进度；允许从合法的整窗起点接入，同会话禁止倒退。chunk 和 completed 的请求、session、起点和帧数必须与本次握手一致才推进本地进度 |
 | D · P1 | 断连只结束桌面回执，推理仍占用预览入口，短对话结束后可能收到旧结果 | `preview.py` 将生成、绑定发送和回执放在一个可取消任务中。断连、停止、输入打断及相关配置或 Profile 失效时释放占用并取消任务。交付前再查选中模型、配置、输入状态和轮次计数。迟到回执与清理只匹配原请求 |
 | E · P2 | 回车绕过禁用条件；六轴被误作六条参数通道 | 点击和回车共用条件，Web 带上模型、Profile ID、revision 和 source hash，Adapter 与桌面分别核对。按 `primary/hint` 允许的非零绑定限制通道数，并校验参数唯一性、权重、值域和模型可写性 |
@@ -150,13 +150,13 @@ Web 动作实验室 → POST control/motion-lab/ardy-preview
   ← system.body_motion_preview_result → Adapter → Web
 ```
 
-这里有两条独立的 WebSocket 连接。`ag99.ardy_motion_service.v1` 的 `motion.completed` 只表示本次生成完成；桌面 `ok` 只表示接受播放。两个回执都不能证明最后一帧已经呈现。`bind_current_client_sender()` 防止跨连接发送，生成任务的取消由 Adapter 单独负责。
+这里有两类独立的 WebSocket 连接：Adapter 到 ARDY 服务复用一条长连接，Adapter 到 Electron 仍复用桌面连接。`ag99.ardy_motion_service.v2` 的 `motion.completed` 只表示本次生成完成；桌面 `ok` 只表示接受播放。两个回执都不能证明最后一帧已经呈现。`bind_current_client_sender()` 防止跨连接发送，生成任务的取消由 Adapter 单独负责。
 
 #### 1A.1 服务连接与数据规范化
 
 - Windows ARDY 服务负责 CLI 启停、stdin/stdout、stderr 采集、模型驻留、超时和异常恢复；Linux Adapter 不再保存 Windows 可执行文件或模型目录，也不启动 ARDY 子进程。
-- Adapter 通过独立 WebSocket 客户端请求生成；每次请求使用独立连接并带 `request_id`，客户端本身串行处理。
-- 服务对没有请求身份的 CLI JSONL 输出执行单飞，并在 WebSocket 层补充 request/session/frame 身份。
+- Adapter 通过独立 WebSocket 客户端请求生成；客户端内部使用单消费者 FIFO 队列并复用长连接，服务端也使用有界 FIFO 队列。
+- 服务对没有请求身份的 CLI JSONL 输出执行单飞，并在 WebSocket 层补充 request/session/frame 身份；`history=isolated` 只重置 CLI 会话，不重复建立 WebSocket。
 - Adapter 在网络边界一次校验 schema、帧号、帧数、FPS、关节布局、数组尺寸、有限数值与接触标记。归一化器消费 `ValidatedArdyChunk`，不再重复扫描整个窗口。
 - 当前目标是由 Adapter 把已验证 Core27 转成 `engine.motion_intent.v4` 语义步骤；不再让正式对话发送独立身体参数轨迹。原始 Core27 数组不发给渲染器。
 
@@ -230,7 +230,7 @@ ARDY Core27
 - ARDY 与 legacy 都通过 `output.segment.v8` 的既有 `motion` slot 交付编译结果。ARDY 不再使用独立身体 slot；两种模式共用 `MotionPlanService` 与 `engine.parameter_plan.v3`。
 - `TurnPlaybackSessionStore` 以 `(turn_id, message_id)` 原子提交整段。所有实际请求的材料结算后才发出完整段；桌面先验证音频、Profile 和身体轨迹，再交给现有 `PlaybackTimelineRuntime`。身体轨迹监听同段音频时间轴生命周期并读取音频时钟，不另建计时器或播放时间轴。
 - 首版只覆盖普通带音频 Persona 段、一个 40 帧/20 FPS 的身体窗口。生成等待发生在起播前；例如 1.5 秒语音额外等待动作 1.2 秒，起播后仍从第 0 帧播放完整 1.5 秒语音。轨迹更长时不循环首窗。
-- Windows 服务握手使用 `X-Ardy-History: isolated`，客户端要求服务确认 `history=isolated` 且 `next_start_frame=0`。当前 `D:\GitHub\ardy-cpp\service\ardy_motion_service.py` 源码实现此契约；目标机器是否运行该版本仍须实测。
+- Windows 服务使用 `ag99.ardy_motion_service.v2`。客户端在每个 `motion.generate` 请求中声明 `history=isolated` 或 `continuous`；服务按 FIFO 出队后回传 `motion.ready`，必要时重置 CLI，但不重复建立 WebSocket。目标机器是否运行该版本仍须实测。
 - 身体失败只结束身体表现，不阻断文本、音频或合法面部计划。暂停、音频终态和中断由同段时间轴管理；目标模型切换、Profile 更新和断连仍列入实机验收。
 
 **模式失败规则：**
@@ -273,8 +273,8 @@ ARDY Core27
 | 组件 | 所有者 | 职责 |
 | --- | --- | --- |
 | 链路选择器 | Adapter 组合根/配置 | 在 `legacy` 与 `ardy_body` 之间选择唯一生成路径 |
-| ARDY Windows 服务 | Windows 独立进程 | 持有模型与常驻 CLI，管理单飞请求、JSONL 边界和进程终态 |
-| ARDY service client | Python Adapter | 管理 WebSocket 请求身份、超时、协议校验和 chunk 边界 |
+| ARDY Windows 服务 | Windows 独立进程 | 持有模型与常驻 CLI，管理 FIFO 队列、单飞请求、JSONL 边界和进程终态 |
+| ARDY service client | Python Adapter | 管理 FIFO 请求队列、长连接、请求身份、超时、协议校验和 chunk 边界 |
 | ARDY chunk validator | Python Adapter 新模块 | 检查原始 Core27 chunk 的结构和值域 |
 | 身体动作规范化器 | Python Adapter 新模块 | 将 Core27 变成模型无关的带时间动作特征 |
 | Mk6 Live2D retargeter | Python Adapter 新模块 | 读取选中 Profile 并产出被许可的 Live2D 轴轨迹 |
@@ -311,7 +311,7 @@ Python 负责从 ARDY 骨架到当前模型参数轨迹的转换。TypeScript �
 
 ### 8.1 一次请求如何定位
 
-- Windows 日志 `ARDY generating` 和 `ARDY sent`：同一 `request_id`、session、起始帧。监听成功、`service.ready` 只证明服务可访问和已创建进程，第一条真实动作返回才说明模型完成过推理。
+- Windows 日志 `ARDY queued request started` 和 `ARDY sent`：同一 `request_id`、session、起始帧。连接成功、`service.ready` 只证明服务接受连接并公布队列能力，第一条真实动作返回才说明模型完成过推理。
 - Linux 日志 `ARDY preview generated`：核对同一 ID 的模型、revision、起始帧、通道数、耗时。没有该行时先看 `ARDY preview result` 的拒绝原因；设置或目标在准入前无效则看 Web 提示。
 - `ARDY preview result ... desktop_accepted`：Electron 已接受轨迹。若模型没动，检查当前 Profile 绑定和画面，不重复调整生成服务。`body_motion_track_profile_mismatch` 应先刷新平台和 Profile；`body_motion_preview_expired` 要核对两台机器时间。
 
@@ -321,7 +321,7 @@ Python 负责从 ARDY 骨架到当前模型参数轨迹的转换。TypeScript �
 | --- | --- | --- |
 | 1. 冷启动 | Windows 服务重启后，从 Linux Adapter 所在平台发出第一条预览 | 区分监听、进程创建、模型首窗完成、桌面接收和可见动作；记录首窗耗时 |
 | 2. 连续三次 | 依次发送 `A person nods gently.`、`A person turns their upper body to the left.`、`A person tilts their head to the right.`，每次等上一条释放 | 同一新 session、无其他请求时起点为 0/40/80，每窗 40 帧；至少两种动作可分辨。记录方向、幅度、是否卡住和稳态耗时 |
-| 3. 竞争与恢复 | 两个独立连接交错握手；生成中关闭连接；重启服务后先由另一连接生成一个窗口 | 忙连接不推进帧；下一次请求能恢复；已运行的 session 可从 40 接入，无需重载插件。单页面重复点击只能验证前端防重 |
+| 3. 排队与恢复 | 同一长连接连续提交，并让两个独立连接交错提交；生成中关闭其中一条连接；重启服务后再生成一个窗口 | 返回顺序与入队顺序一致、session 帧起点不重复；断开的请求取消并清理 CLI，另一连接及后续请求可恢复；队列满时明确失败 |
 | 4. 预览失效 | 生成中断开并重连桌面、禁用或换地址；播放中输入文本或换 Profile | 旧结果不补播、不串模型；重连后无需等原超时即可再次请求，普通手动预览不被长期占用 |
 | 5. 基线保护 | 关闭 Windows 服务，分别操作预览和一次正常对话 | 预览明确报错；正常回复、声音、口型与原动作继续工作，普通对话不请求 ARDY |
 

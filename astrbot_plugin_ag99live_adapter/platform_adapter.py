@@ -608,6 +608,7 @@ class OLVPetPlatformAdapter(Platform):
             await self.feature_runtime.stop()
             await self.turn_coordinator.output_segments.close()
             await self.interaction_orchestrator.close()
+            await self.ardy_service.close()
             unregister_control_platform(self.platform_id, self)
             self._event_loop = None
 
@@ -1348,6 +1349,7 @@ class OLVPetPlatformAdapter(Platform):
             await self.feature_runtime.stop()
             await self.turn_coordinator.output_segments.close()
             await self.interaction_orchestrator.close()
+            await self.ardy_service.close()
             self.desktop_settings_broker.fail_pending("adapter_terminated")
             await self.transport.stop()
         finally:

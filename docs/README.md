@@ -32,7 +32,7 @@ AG99 是以桌面体验为中心的智能体主应用；AG99live 是连接智能
 | 动作意图 | Schema manifest | `engine.motion_intent.v4` |
 | 参数计划 | Schema manifest | `engine.parameter_plan.v3` |
 | 桌面身体预览轨迹 | Schema manifest | `engine.body_motion_track.v1` |
-| 可选 ARDY 服务 / 骨骼窗口 | `motion/ardy/service_client.py` 与外部服务 | `ag99.ardy_motion_service.v1` / `ardy.motion_chunk.v1` |
+| 可选 ARDY 服务 / 骨骼窗口 | `motion/ardy/service_client.py` 与外部服务 | `ag99.ardy_motion_service.v2` / `ardy.motion_chunk.v1` |
 | 动作模型基线 | Hugging Face 模型标签 | `v7-20261102` |
 
 当前动作素材生产路径已迁入 Python Adapter：Adapter 维护 `motion_material_catalog.v1`、读取动作曲线、组合素材并编译参数计划，也负责环境动作候选和冷却。TypeScript 桌面端负责 Profile/身份校验、准入、执行与参数混合。Mk6 等真实模型与真实 Provider 的专项运行验收仍待完成，状态见[第 18 号动作计划](02-设计文档/18-动作素材组合与三层动作体系计划/README.md)。

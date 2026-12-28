@@ -11,13 +11,14 @@ from websockets import connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
 
-ARDY_SERVICE_PROTOCOL = "ag99.ardy_motion_service.v1"
+ARDY_SERVICE_PROTOCOL = "ag99.ardy_motion_service.v2"
 ARDY_CHUNK_SCHEMA = "ardy.motion_chunk.v1"
 ARDY_CHUNK_TYPE = "motion_chunk"
 ARDY_FRAME_COUNT = 40
 ARDY_FPS = 20
 MAX_PROMPT_LENGTH = 512
 MAX_JSON_MESSAGE_BYTES = 8 * 1024 * 1024
+ARDY_REQUEST_QUEUE_MAXSIZE = 16
 ARDY_ANGLE_MAPPING_SCALE_DEFAULT = 1.0
 ARDY_ANGLE_MAPPING_SCALE_MIN = 0.25
 ARDY_ANGLE_MAPPING_SCALE_MAX = 3.0
@@ -219,11 +220,34 @@ def _is_finite_number(value: Any) -> bool:
         return False
 
 
+def _websocket_is_closed(websocket: Any) -> bool:
+    closed = getattr(websocket, "closed", None)
+    if closed is not None:
+        return bool(closed)
+    return getattr(websocket, "close_code", None) is not None
+
+
+@dataclass(slots=True)
+class _QueuedArdyRequest:
+    prompt: str
+    settings: ArdyMotionSettings
+    request_id: str
+    isolated: bool
+    deadline: float
+    future: asyncio.Future[ValidatedArdyChunk]
+    disconnected: asyncio.Event
+
+
 class ArdyMotionServiceClient:
     def __init__(self) -> None:
-        self._lock = asyncio.Lock()
+        self._queue: asyncio.Queue[_QueuedArdyRequest] | None = None
+        self._worker: asyncio.Task[None] | None = None
+        self._websocket: Any | None = None
+        self._service_url: str | None = None
         self._session: tuple[str, str] | None = None
         self._next_start_frame = 0
+        self._active_request: _QueuedArdyRequest | None = None
+        self._closed = False
 
     async def generate_one(
         self,
@@ -236,85 +260,269 @@ class ArdyMotionServiceClient:
         normalized_prompt = normalize_ardy_prompt(prompt)
         if not settings.enabled:
             raise ArdyMotionError("ardy_motion_disabled")
-        service_url = normalize_ardy_service_url(settings.service_url)
+        normalize_ardy_service_url(settings.service_url)
+        if self._closed:
+            raise ArdyMotionError("ardy_service_client_closed")
 
-        async with self._lock:
+        loop = asyncio.get_running_loop()
+        queue = self._ensure_worker()
+        future: asyncio.Future[ValidatedArdyChunk] = loop.create_future()
+        request = _QueuedArdyRequest(
+            prompt=normalized_prompt,
+            settings=settings,
+            request_id=request_id,
+            isolated=isolated,
+            deadline=loop.time() + settings.timeout_seconds,
+            future=future,
+            disconnected=asyncio.Event(),
+        )
+        try:
+            async with asyncio.timeout(settings.timeout_seconds):
+                await queue.put(request)
+                return await future
+        except TimeoutError as exc:
+            future.cancel()
+            request.disconnected.set()
+            if self._active_request is request:
+                await self._close_connection()
+            raise ArdyMotionError("ardy_motion_timeout") from exc
+        except asyncio.CancelledError:
+            future.cancel()
+            request.disconnected.set()
+            if self._active_request is request:
+                await self._close_connection()
+            raise
+
+    def _ensure_worker(self) -> asyncio.Queue[_QueuedArdyRequest]:
+        if self._queue is None:
+            self._queue = asyncio.Queue(maxsize=ARDY_REQUEST_QUEUE_MAXSIZE)
+        if self._worker is None or self._worker.done():
+            self._worker = asyncio.create_task(
+                self._run_queue(),
+                name="ag99live-ardy-service-queue",
+            )
+        return self._queue
+
+    async def _run_queue(self) -> None:
+        queue = self._queue
+        if queue is None:
+            return
+        while True:
+            request = await queue.get()
+            self._active_request = request
             try:
-                async with asyncio.timeout(settings.timeout_seconds):
-                    async with connect(
-                        service_url,
-                        additional_headers={"X-Ardy-History": "isolated"} if isolated else None,
-                        open_timeout=min(settings.timeout_seconds, 10),
-                        close_timeout=2,
-                        max_size=MAX_JSON_MESSAGE_BYTES,
-                        ping_interval=20,
-                        ping_timeout=20,
-                    ) as websocket:
-                        ready = _parse_service_message(await websocket.recv())
-                        session_id, next_start_frame = _validate_ready(ready)
-                        if isolated and (
-                            ready.get("history") != "isolated" or next_start_frame != 0
-                        ):
-                            raise ArdyMotionError("ardy_service_isolation_unavailable")
-                        # A resident CLI can already have served other clients.
-                        # Only a backwards jump in the same session is invalid.
-                        session = (service_url, session_id)
-                        if session == self._session and next_start_frame < self._next_start_frame:
-                            raise ArdyMotionError("ardy_service_frame_progress_invalid")
-                        await websocket.send(
-                            json.dumps(
-                                {
-                                    "type": "motion.generate",
-                                    "protocol_version": ARDY_SERVICE_PROTOCOL,
-                                    "request_id": request_id,
-                                    "prompt": normalized_prompt,
-                                },
-                                separators=(",", ":"),
-                            )
-                        )
+                if request.future.cancelled():
+                    continue
+                try:
+                    chunk = await self._execute_request(request)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - Settle one queue item.
+                    if not request.future.done():
+                        request.future.set_exception(exc)
+                else:
+                    if not request.future.done():
+                        request.future.set_result(chunk)
+            finally:
+                if self._active_request is request:
+                    self._active_request = None
+                queue.task_done()
 
-                        response = _parse_service_message(await websocket.recv())
-                        if response.get("type") == "service.error":
-                            raise ArdyMotionError(_service_reason(response))
-                        if response.get("type") == "motion.failed":
-                            _validate_request_id(response, request_id)
-                            raise ArdyMotionError(_service_reason(response))
-                        if response.get("type") != "motion.chunk":
-                            raise ArdyMotionError("ardy_service_chunk_expected")
-                        _validate_request_id(response, request_id)
-                        if response.get("service_session_id") != session_id:
-                            raise ArdyMotionError("ardy_service_session_mismatch")
-                        chunk = validate_ardy_motion_chunk(
-                            response.get("chunk"),
-                            expected_start_frame=next_start_frame,
-                        )
+    async def _execute_request(
+        self,
+        request: _QueuedArdyRequest,
+    ) -> ValidatedArdyChunk:
+        remaining = request.deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise ArdyMotionError("ardy_motion_timeout")
+        try:
+            async with asyncio.timeout(remaining):
+                service_url = normalize_ardy_service_url(request.settings.service_url)
+                websocket = await self._ensure_connection(request.settings)
+                await websocket.send(
+                    json.dumps(
+                        {
+                            "type": "motion.generate",
+                            "protocol_version": ARDY_SERVICE_PROTOCOL,
+                            "request_id": request.request_id,
+                            "prompt": request.prompt,
+                            "history": "isolated" if request.isolated else "continuous",
+                        },
+                        separators=(",", ":"),
+                    )
+                )
 
-                        completed = _parse_service_message(await websocket.recv())
-                        if completed.get("type") == "service.error":
-                            raise ArdyMotionError(_service_reason(completed))
-                        if completed.get("type") != "motion.completed":
-                            raise ArdyMotionError("ardy_service_completion_expected")
-                        _validate_request_id(completed, request_id)
-                        if (
-                            completed.get("service_session_id") != session_id
-                            or type(completed.get("start_frame")) is not int
-                            or completed["start_frame"] != next_start_frame
-                            or type(completed.get("frame_count")) is not int
-                            or completed["frame_count"] != ARDY_FRAME_COUNT
-                        ):
-                            raise ArdyMotionError("ardy_service_completion_invalid")
+                ready = _parse_service_message(await websocket.recv())
+                if ready.get("type") == "service.error":
+                    raise ArdyMotionError(_service_reason(ready))
+                if ready.get("type") == "motion.failed":
+                    _validate_request_id(ready, request.request_id)
+                    raise ArdyMotionError(_service_reason(ready))
+                if ready.get("type") != "motion.ready":
+                    raise ArdyMotionError("ardy_service_motion_ready_expected")
+                _validate_request_id(ready, request.request_id)
+                session_id, next_start_frame = _validate_motion_ready(
+                    ready,
+                    expected_history="isolated" if request.isolated else "continuous",
+                )
+                session = (service_url, session_id)
+                if (
+                    not request.isolated
+                    and session == self._session
+                    and next_start_frame < self._next_start_frame
+                ):
+                    raise ArdyMotionError("ardy_service_frame_progress_invalid")
+
+                response = _parse_service_message(await websocket.recv())
+                if response.get("type") == "service.error":
+                    raise ArdyMotionError(_service_reason(response))
+                if response.get("type") == "motion.failed":
+                    _validate_request_id(response, request.request_id)
+                    raise ArdyMotionError(_service_reason(response))
+                if response.get("type") != "motion.chunk":
+                    raise ArdyMotionError("ardy_service_chunk_expected")
+                _validate_request_id(response, request.request_id)
+                if response.get("service_session_id") != session_id:
+                    raise ArdyMotionError("ardy_service_session_mismatch")
+                chunk = validate_ardy_motion_chunk(
+                    response.get("chunk"),
+                    expected_start_frame=next_start_frame,
+                )
+
+                completed = _parse_service_message(await websocket.recv())
+                if completed.get("type") == "service.error":
+                    raise ArdyMotionError(_service_reason(completed))
+                if completed.get("type") != "motion.completed":
+                    raise ArdyMotionError("ardy_service_completion_expected")
+                _validate_request_id(completed, request.request_id)
+                if (
+                    completed.get("service_session_id") != session_id
+                    or type(completed.get("start_frame")) is not int
+                    or completed["start_frame"] != next_start_frame
+                    or type(completed.get("frame_count")) is not int
+                    or completed["frame_count"] != ARDY_FRAME_COUNT
+                ):
+                    raise ArdyMotionError("ardy_service_completion_invalid")
 
                 self._session = session
                 self._next_start_frame = next_start_frame + ARDY_FRAME_COUNT
                 return chunk
-            except TimeoutError as exc:
-                raise ArdyMotionError("ardy_motion_timeout") from exc
-            except ConnectionClosed as exc:
-                raise ArdyMotionError("ardy_service_disconnected") from exc
-            except WebSocketException as exc:
-                raise ArdyMotionError("ardy_service_connection_failed") from exc
-            except OSError as exc:
-                raise ArdyMotionError("ardy_service_connection_failed") from exc
+        except TimeoutError as exc:
+            await self._close_connection()
+            raise ArdyMotionError("ardy_motion_timeout") from exc
+        except ArdyMotionError:
+            # A rejected or malformed response must not remain in the stream
+            # and get mistaken for the next request's response.
+            await self._close_connection()
+            raise
+        except ConnectionClosed as exc:
+            await self._close_connection()
+            raise ArdyMotionError("ardy_service_disconnected") from exc
+        except WebSocketException as exc:
+            await self._close_connection()
+            raise ArdyMotionError("ardy_service_connection_failed") from exc
+        except OSError as exc:
+            await self._close_connection()
+            raise ArdyMotionError("ardy_service_connection_failed") from exc
+        except asyncio.CancelledError:
+            await self._close_connection()
+            raise
+
+    async def _ensure_connection(self, settings: ArdyMotionSettings) -> Any:
+        service_url = normalize_ardy_service_url(settings.service_url)
+        current = self._websocket
+        if (
+            current is not None
+            and self._service_url == service_url
+            and not _websocket_is_closed(current)
+        ):
+            return current
+        await self._close_connection()
+        websocket: Any | None = None
+        try:
+            websocket = await connect(
+                service_url,
+                open_timeout=min(settings.timeout_seconds, 10),
+                close_timeout=2,
+                max_size=MAX_JSON_MESSAGE_BYTES,
+                ping_interval=20,
+                ping_timeout=20,
+            )
+            ready = _parse_service_message(await websocket.recv())
+            _validate_service_ready(ready)
+        except asyncio.CancelledError:
+            if websocket is not None:
+                try:
+                    await websocket.close()
+                except Exception:
+                    pass
+            raise
+        except TimeoutError:
+            if websocket is not None:
+                await websocket.close()
+            raise
+        except ConnectionClosed as exc:
+            if websocket is not None:
+                await websocket.close()
+            raise ArdyMotionError("ardy_service_disconnected") from exc
+        except WebSocketException as exc:
+            if websocket is not None:
+                await websocket.close()
+            raise ArdyMotionError("ardy_service_connection_failed") from exc
+        except OSError as exc:
+            if websocket is not None:
+                await websocket.close()
+            raise ArdyMotionError("ardy_service_connection_failed") from exc
+        except Exception:
+            if websocket is not None:
+                try:
+                    await websocket.close()
+                except Exception:
+                    pass
+            raise
+        self._websocket = websocket
+        self._service_url = service_url
+        return websocket
+
+    async def _close_connection(self) -> None:
+        websocket = self._websocket
+        self._websocket = None
+        self._service_url = None
+        if websocket is not None:
+            try:
+                await websocket.close()
+            except Exception:
+                pass
+
+    async def close(self) -> None:
+        self._closed = True
+        worker = self._worker
+        self._worker = None
+        active_request = self._active_request
+        if active_request is not None:
+            active_request.disconnected.set()
+        if worker is not None and worker is not asyncio.current_task():
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+        if active_request is not None and not active_request.future.done():
+            active_request.future.set_exception(
+                ArdyMotionError("ardy_service_client_closed")
+            )
+        self._active_request = None
+        if self._queue is not None:
+            while True:
+                try:
+                    request = self._queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                try:
+                    if not request.future.done():
+                        request.future.set_exception(
+                            ArdyMotionError("ardy_service_client_closed")
+                        )
+                finally:
+                    self._queue.task_done()
+        await self._close_connection()
 
 
 def _parse_service_message(raw: Any) -> dict[str, Any]:
@@ -331,13 +539,25 @@ def _parse_service_message(raw: Any) -> dict[str, Any]:
     return value
 
 
-def _validate_ready(message: Mapping[str, Any]) -> tuple[str, int]:
+def _validate_service_ready(message: Mapping[str, Any]) -> None:
     if message.get("type") != "service.ready":
         if message.get("type") == "service.error":
             raise ArdyMotionError(_service_reason(message))
         raise ArdyMotionError("ardy_service_ready_expected")
     if message.get("motion_schema") != ARDY_CHUNK_SCHEMA:
         raise ArdyMotionError("ardy_service_motion_schema_mismatch")
+    queue_capacity = message.get("queue_capacity")
+    if type(queue_capacity) is not int or queue_capacity < 1:
+        raise ArdyMotionError("ardy_service_ready_invalid")
+
+
+def _validate_motion_ready(
+    message: Mapping[str, Any],
+    *,
+    expected_history: str,
+) -> tuple[str, int]:
+    if message.get("history") != expected_history:
+        raise ArdyMotionError("ardy_service_history_mismatch")
     session_id = message.get("service_session_id")
     start_frame = message.get("next_start_frame")
     if (
@@ -348,7 +568,7 @@ def _validate_ready(message: Mapping[str, Any]) -> tuple[str, int]:
         or start_frame < 0
         or start_frame % ARDY_FRAME_COUNT != 0
     ):
-        raise ArdyMotionError("ardy_service_ready_invalid")
+        raise ArdyMotionError("ardy_service_motion_ready_invalid")
     return session_id, start_frame
 
 

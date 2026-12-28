@@ -85,18 +85,18 @@ Adapter 完成连接初始化期间的 canonical settings 回放后发送一次 
 
 <a id="ardy"></a>
 
-## ARDY 身体预览：两条独立连接
+## ARDY 身体预览：服务长连接与桌面连接
 
 入口为插件页面 `POST control/motion-lab/ardy-preview`。请求携带 `platform_id`、`prompt` 和 `target`（`model_id/profile_id/revision/source_hash`）。Adapter 绑定当时的桌面连接，生成自己的 `request_id`。提示词限 512 字符、单行且非空，保留命令 `quit`、`exit` 不可用。
 
 | 连接与消息 | 身份和含义 |
 | --- | --- |
-| Adapter → ARDY 服务，每次请求新建连接 | 使用 `ag99.ardy_motion_service.v1`，独立于桌面 v2。服务先回 `service.ready`（`motion_schema`、`service_session_id`、`next_start_frame`），忙时直接回 `service.error`。 |
-| `motion.generate` → `motion.chunk` → `motion.completed` | 生成请求带 ID 和提示词。两条响应须匹配该 ID、服务 session 和本次窗口。`chunk` 内层是 `ardy.motion_chunk.v1`；完成包回显 `start_frame/frame_count`。生成失败为 `motion.failed`。 |
+| Adapter → ARDY 服务，复用一条长连接 | 使用 `ag99.ardy_motion_service.v2`，独立于桌面 v2。连接建立后服务回 `service.ready`（`motion_schema`、`queue_capacity`）；服务端把所有请求放入有界 FIFO 队列。 |
+| `motion.generate` → `motion.ready` → `motion.chunk` → `motion.completed` | 生成请求带 ID、提示词和 `history`。请求出队后，三条响应须匹配该 ID、服务 session 和本次窗口。`chunk` 内层是 `ardy.motion_chunk.v1`；完成包回显 `start_frame/frame_count`。生成失败为 `motion.failed`。 |
 | Adapter → Electron，复用桌面连接 | `system.body_motion_preview` 使用 `turn_id=null`、`message_id=request_id`。payload 为 `expires_at_epoch_ms` 和 `track`。发送和接纳回执共用 3 秒预算，超时不重发。 |
 | Electron → Adapter | `system.body_motion_preview_result` 的 payload 回显 `request_id` 和布尔 `ok`，失败时附 `error`。只接受当前预览的回执。页面得到 `ok/reason`，不等待轨迹播放完毕。 |
 
-**服务窗口**：20 FPS、40 帧，`start_frame` 必须是非负的 40 的倍数。可从已经运行的服务会话中途接入，同一地址和 session 不允许倒退；不要求相邻请求间没有其他调用者。Adapter 验证 Core27 关节集合、数组长度、数值有限性和接触标记。服务在生成中失联或交付失败时丢弃有残留风险的 CLI，下次请求另起 session。
+**服务窗口**：20 FPS、40 帧，`start_frame` 必须是非负的 40 的倍数。服务只允许一个 CLI 生成任务进入执行态，后续请求按 FIFO 等待；`history=isolated` 会在请求边界重置 CLI，但不重新建立 WebSocket。Adapter 验证 Core27 关节集合、数组长度、数值有限性和接触标记。服务在生成中失联或交付失败时丢弃有残留风险的 CLI，队列中的后续请求仍按顺序继续。
 
 **Motion Lab 身体预览**：`engine.body_motion_track.v1` 只用于手动预览 ARDY Core27 到当前模型参数的诊断结果，不用于正式对话，也不能放入 `output.segment` 的 `motion` 槽。
 
