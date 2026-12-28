@@ -179,6 +179,9 @@ async def plan_ardy_expression(
         if "face_steps" not in response:
             face_steps = []
             face_error = face_error or "ardy_face_steps_missing"
+        elif raw_face_steps == []:
+            # An empty list is the explicitly documented no-expression result.
+            face_steps = []
         else:
             try:
                 ardy_face_record(raw_face_steps, face_axes)

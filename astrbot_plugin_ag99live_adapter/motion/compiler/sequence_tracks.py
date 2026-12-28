@@ -91,10 +91,20 @@ def compile_sequence_tracks(
         ):
             return None, "sequence_tracks_synchronized_duration_invalid"
         duration_ms = synchronized_duration_ms
-        release_ms = min(
-            max(requested_release_ms, int(base_timing["blend_out_ms"])),
-            duration_ms - len(motion_steps),
+        minimum_action_ms = max(120, len(motion_steps))
+        release_budget_ms = duration_ms - minimum_action_ms
+        preferred_release_ms = max(
+            requested_release_ms,
+            int(base_timing["blend_out_ms"]),
         )
+        # A long requested release must not consume almost the entire audio
+        # window. Keep a substantial part of short synchronized speech for the
+        # authored motion sequence to play before returning toward neutral.
+        release_cap_ms = max(
+            int(base_timing["blend_out_ms"]),
+            round(duration_ms * 0.35),
+        )
+        release_ms = min(preferred_release_ms, release_cap_ms, release_budget_ms)
         action_duration_ms = duration_ms - release_ms
         blend_in_ms = min(
             int(base_timing["blend_in_ms"]),

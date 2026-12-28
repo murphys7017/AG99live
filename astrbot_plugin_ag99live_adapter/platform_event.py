@@ -683,7 +683,7 @@ class OLVPetPlatformEvent(AstrMessageEvent):
         dialogue = self._adapter_internal_state.ardy_dialogue
         if dialogue is not None and persona_segment is not None:
             resolved_platform_extras["_ag99live_ardy_dialogue"] = await dialogue.take(
-                turn_id=turn_id,
+                turn_id=self._adapter_internal_state.core_turn_id,
                 message_id=message_id,
                 segment_index=persona_segment[0],
                 persona_result_id=resolved_platform_extras.get("persona_result_id"),

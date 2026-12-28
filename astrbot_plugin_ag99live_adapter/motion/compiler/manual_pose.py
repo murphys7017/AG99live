@@ -606,6 +606,12 @@ def _resolve_relations(
                 all_values[target_id] = target_value
                 continue
 
+            # A primary axis explicitly authored by the provider is the
+            # requested pose. A follow relation may fill a missing target,
+            # but must not rewrite that explicit value.
+            if target_id in explicit and target_axis["control_role"] == "primary":
+                continue
+
             target_delta = target_value - target_axis["neutral"]
             hard_cap = _resolve_hard_cap(target_axis, rule["deadzone"], rule["max_delta"])
             direction_mismatch = (

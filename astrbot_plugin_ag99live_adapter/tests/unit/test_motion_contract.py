@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from copy import deepcopy
 from typing import Any
 
 import pytest
@@ -22,6 +24,11 @@ from astrbot_plugin_ag99live_adapter.motion.resource_catalog import (
 )
 from astrbot_plugin_ag99live_adapter.live2d.semantic_axis_profile import (
     build_default_semantic_axis_profile,
+    build_semantic_axis_profile_path,
+    build_model_source_hash,
+    ensure_semantic_axis_profile,
+    save_semantic_axis_profile,
+    validate_semantic_axis_profile,
 )
 from astrbot_plugin_ag99live_adapter.protocol.schema_versions import (
     MOTION_INTENT_V4_SCHEMA_VERSION,
@@ -92,6 +99,88 @@ def test_resource_conflicts_include_prompt_sources_from_relation_graph() -> None
         "gaze_x",
         "head_yaw",
     ]
+
+
+def test_profile_runtime_validation_rejects_cross_axis_binding_ownership() -> None:
+    model = _build_model()
+    profile = deepcopy(model["semantic_axis_profile"])
+    gaze_axis = next(axis for axis in profile["axes"] if axis["id"] == "gaze_x")
+    gaze_axis["parameter_bindings"][0]["parameter_id"] = "PHead"
+
+    with pytest.raises(ValueError, match="must be unique across axes"):
+        validate_semantic_axis_profile(
+            profile,
+            model_name="test-model",
+            bindable_parameter_ids={"PGaze", "PHead", "PBody"},
+            enforce_runtime_contracts=True,
+        )
+
+
+def test_stale_profile_with_removed_binding_is_preserved_and_can_be_repaired(
+    tmp_path,
+) -> None:
+    model_dir = tmp_path / "DemoModel"
+    model_dir.mkdir()
+    model_file = model_dir / "Demo.model3.json"
+    model_file.write_text("initial", encoding="utf-8")
+    model = {
+        "name": "test-model",
+        "parameter_scan": {
+            "standard_channels": {
+                "gaze_x": {"primary_parameter_id": "PGaze"},
+                "head_yaw": {"primary_parameter_id": "PHead"},
+                "body_yaw": {"primary_parameter_id": "PBody"},
+            },
+            "parameters": [
+                {"id": "PGaze", "name": "Gaze"},
+                {"id": "PHead", "name": "Head"},
+                {"id": "PBody", "name": "Body"},
+            ],
+        },
+    }
+
+    profile = build_default_semantic_axis_profile(
+        model_name=model["name"],
+        model_payload=model,
+        source_hash=build_model_source_hash(model_dir),
+    )
+    head_axis = next(axis for axis in profile["axes"] if axis["id"] == "head_yaw")
+    head_axis["parameter_bindings"][0]["parameter_id"] = "PRemoved"
+    profile["status"] = "user_modified"
+    profile["user_modified"] = True
+    profile_path = build_semantic_axis_profile_path(model_dir)
+    profile_path.parent.mkdir(parents=True, exist_ok=True)
+    profile_path.write_text(
+        json.dumps(profile), encoding="utf-8",
+    )
+
+    model_file.write_text("updated", encoding="utf-8")
+    current_model = deepcopy(model)
+    current_model["parameter_scan"]["parameters"].append(
+        {"id": "PNew", "name": "Replacement"}
+    )
+    stale_profile = ensure_semantic_axis_profile(
+        model_dir=model_dir,
+        model_payload=current_model,
+    )
+
+    assert stale_profile["status"] == "stale"
+    stale_head_axis = next(
+        axis for axis in stale_profile["axes"] if axis["id"] == "head_yaw"
+    )
+    assert stale_head_axis["parameter_bindings"][0]["parameter_id"] == "PRemoved"
+
+    stale_head_axis["parameter_bindings"][0]["parameter_id"] = "PNew"
+    saved_profile = save_semantic_axis_profile(
+        model_dir=model_dir,
+        model_name="test-model",
+        profile_payload=stale_profile,
+        expected_revision=stale_profile["revision"],
+        bindable_parameter_ids={"PGaze", "PHead", "PBody", "PNew"},
+    )
+
+    assert saved_profile["status"] == "user_modified"
+    assert saved_profile["source_hash"] == saved_profile["last_scanned_hash"]
 
 
 def test_expression_resource_rejects_conflicting_prompt_source_axis() -> None:

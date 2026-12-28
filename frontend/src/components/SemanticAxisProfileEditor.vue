@@ -792,7 +792,7 @@ function findRelationCycle(edges: Map<string, string[]>): string[] | null {
       <ProfileGuideHelp />
 
       <p v-if="currentProfile.status === 'stale'" class="action-preview__error">
-        当前 profile 已标记为 stale。保存仍会走 revision 校验；如果模型文件已经变化，请先重新同步最新 profile。
+        模型资源已变化，动作生成会暂停。现有手动配置已保留；请检查并修复失效参数绑定后保存，保存会按当前模型重新校验并恢复运行。
       </p>
 
       <div v-if="draftValidationErrors.length" class="profile-editor__validation">

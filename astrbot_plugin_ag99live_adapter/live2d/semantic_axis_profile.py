@@ -1228,7 +1228,7 @@ def load_semantic_axis_profile(
     *,
     model_dir: Path,
     model_name: str,
-    bindable_parameter_ids: set[str],
+    bindable_parameter_ids: set[str] | None,
 ) -> SemanticAxisProfile:
     path = build_semantic_axis_profile_path(model_dir)
     if not path.exists():
@@ -1243,6 +1243,7 @@ def load_semantic_axis_profile(
         payload,
         model_name=model_name,
         bindable_parameter_ids=bindable_parameter_ids,
+        enforce_runtime_contracts=True,
     )
 
 def ensure_semantic_axis_profile(
@@ -1262,7 +1263,10 @@ def ensure_semantic_axis_profile(
             current_profile = load_semantic_axis_profile(
                 model_dir=model_dir,
                 model_name=model_name,
-                bindable_parameter_ids=bindable_parameter_ids,
+                # A user profile may refer to removed model parameters. Load
+                # its structural contract first so it can be retained as stale
+                # and repaired in the editor instead of being regenerated.
+                bindable_parameter_ids=None,
             )
         except SemanticAxisProfileSchemaVersionError:
             return _generate_semantic_axis_profile(
@@ -1271,7 +1275,14 @@ def ensure_semantic_axis_profile(
                 model_payload=model_payload,
                 source_hash=current_source_hash,
             )
-        if str(current_profile["source_hash"]).strip() == current_source_hash:
+        profile_source_hash = str(current_profile["source_hash"]).strip()
+        if profile_source_hash == current_source_hash:
+            current_profile = validate_semantic_axis_profile(
+                current_profile,
+                model_name=model_name,
+                bindable_parameter_ids=bindable_parameter_ids,
+                enforce_runtime_contracts=True,
+            )
             expected_profile = build_default_semantic_axis_profile(
                 model_name=model_name,
                 model_payload=model_payload,
@@ -1285,7 +1296,24 @@ def ensure_semantic_axis_profile(
                     current_profile,
                     model_name=model_name,
                     bindable_parameter_ids=bindable_parameter_ids,
+                    enforce_runtime_contracts=True,
                 )
+        elif (
+            bool(current_profile.get("user_modified"))
+            or str(current_profile.get("status") or "").strip() == "stale"
+        ):
+            # Keep hand-tuned mappings available for review after model assets
+            # change. Motion generation rejects stale profiles, while the
+            # editor can repair bindings and save them against the new hash.
+            stale_profile: SemanticAxisProfile = {
+                **current_profile,
+                "status": "stale",
+                "user_modified": True,
+                "last_scanned_hash": current_source_hash,
+                "updated_at": _utc_now_iso(),
+            }
+            _write_profile(path, stale_profile)
+            return stale_profile
 
     return _generate_semantic_axis_profile(
         path=path,
@@ -1371,13 +1399,21 @@ def save_semantic_axis_profile(
         expected_revision,
         field_name="expected_revision",
     )
+    current_profile_source_hash = current_source_hash
+    is_stale_rebase = False
     if path.exists():
         current_profile = load_semantic_axis_profile(
             model_dir=model_dir,
             model_name=model_name,
-            bindable_parameter_ids=bindable_parameter_ids,
+            bindable_parameter_ids=None,
         )
-        if str(current_profile["source_hash"]).strip() != current_source_hash:
+        current_profile_source_hash = str(current_profile["source_hash"]).strip()
+        is_stale_rebase = (
+            str(current_profile.get("status") or "").strip() == "stale"
+            and bool(current_profile.get("user_modified"))
+            and current_profile_source_hash != current_source_hash
+        )
+        if current_profile_source_hash != current_source_hash and not is_stale_rebase:
             raise SemanticAxisProfileRevisionError(
                 f"SemanticAxisProfile source_hash mismatch for `{model_name}`. "
                 "The model files changed, please reload the latest profile before saving."
@@ -1385,8 +1421,15 @@ def save_semantic_axis_profile(
         current_profile = validate_semantic_axis_profile(
             current_profile,
             model_name=model_name,
-            bindable_parameter_ids=bindable_parameter_ids,
+            enforce_runtime_contracts=True,
         )
+        if not is_stale_rebase:
+            current_profile = validate_semantic_axis_profile(
+                current_profile,
+                model_name=model_name,
+                bindable_parameter_ids=bindable_parameter_ids,
+                enforce_runtime_contracts=True,
+            )
         current_revision = int(current_profile["revision"])
         if normalized_expected_revision != current_revision:
             raise SemanticAxisProfileRevisionError(
@@ -1408,7 +1451,9 @@ def save_semantic_axis_profile(
         enforce_runtime_contracts=True,
     )
     incoming_source_hash = str(normalized_profile["source_hash"]).strip()
-    if incoming_source_hash != current_source_hash:
+    if incoming_source_hash != current_source_hash and not (
+        is_stale_rebase and incoming_source_hash == current_profile_source_hash
+    ):
         raise SemanticAxisProfileRevisionError(
             f"SemanticAxisProfile save rejected for `{model_name}` because the incoming "
             f"source_hash does not match the current model hash."

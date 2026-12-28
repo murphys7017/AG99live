@@ -217,6 +217,42 @@ def test_motion_plan_service_compiles_manual_pose_with_intensity_and_relations()
     }
 
 
+def test_explicit_primary_body_axis_is_not_compressed_by_head_follow_relation() -> None:
+    profile = _manual_pose_profile()
+    body_axis = next(axis for axis in profile["axes"] if axis["id"] == "body_roll")
+    body_axis["control_role"] = "primary"
+    profile["relation_graph"]["edges"] = [
+        {
+            "id": "head-to-body",
+            "source_axis_id": "head_yaw",
+            "target_axis_id": "body_roll",
+            "kind": "bounded_ratio",
+            "mode": "same_direction",
+            "scale": 0.5,
+            "deadzone": 1,
+            "max_delta": 40,
+        }
+    ]
+    intent = _manual_pose_intent()
+    intent["axis_values"] = {"head_yaw": 40, "body_roll": 70}
+    service = MotionPlanService(
+        get_profile_snapshot=lambda: profile,
+        get_settings_snapshot=lambda: {
+            "motion_engine_intensity_scale": {"value": "1.0"}
+        },
+    )
+
+    result = service.compile_manual_pose_intent(intent)
+
+    assert result.ok
+    assert result.semantic_motion is not None
+    body_axis_result = next(
+        axis for axis in result.semantic_motion["axes"] if axis["axisId"] == "body_roll"
+    )
+    assert body_axis_result["value"] == 70
+    assert body_axis_result["source"] == "semantic_axis"
+
+
 def test_motion_plan_service_rejects_manual_pose_identity_and_missing_settings() -> None:
     profile = _manual_pose_profile()
     configured_service = MotionPlanService(
