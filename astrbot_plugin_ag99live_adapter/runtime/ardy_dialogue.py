@@ -20,7 +20,6 @@ from ..middleware.interaction_motion.independent import (
 from ..motion.ardy import (
     ArdyMotionError,
     ArdyMotionSettings,
-    resolve_body_capabilities,
 )
 from ..motion.ardy.normalizer import normalize_ardy_chunk
 from ..motion.ardy.semantic_intent import build_ardy_motion_intent
@@ -168,14 +167,8 @@ class ArdyDialogue:
             if provider is None:
                 raise ArdyMotionError("ardy_expression_provider_unavailable")
 
-            try:
-                body_capabilities = resolve_body_capabilities(self._profile)
-            except ArdyMotionError as exc:
-                body_capabilities = []
-                body_capability_error = str(exc)
-            else:
-                body_capability_error = ""
-
+            # ARDY plans natural human movement. The profile-to-model mapper
+            # adapts that movement to the selected character afterward.
             budget_seconds = resolve_stream_motion_budget_seconds(
                 self._runtime_state,
                 event=event,
@@ -208,7 +201,6 @@ class ArdyDialogue:
                                 "actions": list(frame.actions),
                                 "tendency": dict(frame.tendency),
                             },
-                            body_capabilities=body_capabilities,
                             timeout_seconds=budget_seconds,
                             expression_intensity_settings=getattr(
                                 self._runtime_state,
@@ -219,19 +211,11 @@ class ArdyDialogue:
                             turn_id=turn_id,
                             segment_index=index,
                         )
-                        if body_capability_error and not plan.body_error:
-                            plan = ArdyExpressionPlan(
-                                plan.body_prompt,
-                                plan.face_steps,
-                                body_capability_error,
-                                plan.face_error,
-                            )
                         material = await self._materialize(
                             plan,
                             index=index,
                             turn_id=turn_id,
                             result_id=result_id,
-                            body_capabilities=body_capabilities,
                             tendency=frame.tendency,
                         )
                 except asyncio.CancelledError:
@@ -365,15 +349,12 @@ class ArdyDialogue:
         index: int,
         turn_id: str,
         result_id: str,
-        body_capabilities: Sequence[str],
         tendency: Mapping[str, Any],
     ) -> _DialogueMaterial:
         body_features = None
         body_error = plan.body_error[:512] if plan.body_error else ""
         if body_error or plan.body_prompt is None:
             pass
-        elif not body_capabilities:
-            body_error = "ardy_body_capabilities_unavailable"
         elif self._settings_error:
             body_error = self._settings_error[:512]
         elif self._settings is None or not self._settings.enabled:
