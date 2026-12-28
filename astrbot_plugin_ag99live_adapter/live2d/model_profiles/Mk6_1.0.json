@@ -1,5 +1,19 @@
 {
   "model_name": "Mk6_1.0",
+  "ardy_body_mapping": {
+    "schema_version": "ag99.ardy_live2d_mapping.v1",
+    "axis_scales": {
+      "head_yaw": 1.0,
+      "head_pitch": 1.0,
+      "head_roll": 1.0,
+      "body_yaw": 1.0,
+      "body_pitch": 1.0,
+      "body_roll": 1.0
+    },
+    "head_body_coupling": {
+      "body_pitch_from_head_pitch": 0.0
+    }
+  },
   "axis_overrides": {
     "head_yaw": {
       "output_range": [

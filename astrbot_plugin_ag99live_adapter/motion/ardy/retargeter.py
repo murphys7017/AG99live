@@ -4,6 +4,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from ...live2d.semantic_axis_profile import get_model_ardy_body_mapping
 from ...protocol.schema_versions import BODY_MOTION_TRACK_SCHEMA_VERSION
 from .normalizer import (
     BODY_FEATURE_ROTATIONS,
@@ -23,6 +24,8 @@ from .service_client import (
 
 # Initial preview scale only; Mk6 direction and amplitude still need visual calibration.
 BODY_AXIS_REFERENCE_DEGREES = 45.0
+ARDY_LIVE2D_MAPPING_SCHEMA = "ag99.ardy_live2d_mapping.v1"
+BODY_FEATURE_AXIS_IDS = frozenset(BODY_FEATURE_ROTATIONS)
 ResolvedBodyAxis = tuple[Mapping[str, Any], list[dict[str, Any]]]
 
 
@@ -90,6 +93,7 @@ def retarget_body_motion_features_with_diagnostics(
             )
 
     resolved_axes = resolve_body_axis_bindings(semantic_profile)
+    model_mapping = _resolve_model_mapping(semantic_profile.get("model_id"))
     profile_channels = {
         axis_id: resolved_axes[axis_id]
         for axis_id in features.values_degrees
@@ -102,7 +106,7 @@ def retarget_body_motion_features_with_diagnostics(
     used_parameter_ids: set[str] = set()
     axis_diagnostics: dict[str, dict[str, Any]] = {}
     for axis_id, (axis, bindings) in profile_channels.items():
-        angles = features.values_degrees[axis_id]
+        angles = _mapped_axis_angles(features, axis_id, model_mapping)
         if (
             len(angles) != features.frame_count
             or any(not math.isfinite(angle) for angle in angles)
@@ -159,6 +163,14 @@ def retarget_body_motion_features_with_diagnostics(
             "peak_source_frame": features.source_start_frame + peak_frame_index,
             "peak_degrees": angles[peak_frame_index],
             "peak_magnitude_degrees": abs(angles[peak_frame_index]),
+            "mapping_scale": model_mapping["axis_scales"].get(axis_id, 1.0),
+            "head_body_coupling": (
+                model_mapping["head_body_coupling"][
+                    "body_pitch_from_head_pitch"
+                ]
+                if axis_id == "body_pitch"
+                else 0.0
+            ),
             "parameters": parameter_diagnostics,
         }
 
@@ -179,6 +191,72 @@ def retarget_body_motion_features_with_diagnostics(
         },
         axis_diagnostics,
     )
+
+
+def _resolve_model_mapping(model_id: Any) -> dict[str, Any]:
+    if not isinstance(model_id, str) or not model_id.strip():
+        raise ArdyMotionError("ardy_profile_model_id_invalid")
+    raw = get_model_ardy_body_mapping(model_id.strip())
+    if not raw:
+        return {
+            "axis_scales": {},
+            "head_body_coupling": {"body_pitch_from_head_pitch": 0.0},
+        }
+    if raw.get("schema_version") != ARDY_LIVE2D_MAPPING_SCHEMA:
+        raise ArdyMotionError("ardy_model_mapping_schema_invalid")
+    raw_scales = raw.get("axis_scales")
+    raw_coupling = raw.get("head_body_coupling")
+    if not isinstance(raw_scales, Mapping) or not isinstance(raw_coupling, Mapping):
+        raise ArdyMotionError("ardy_model_mapping_invalid")
+    scales: dict[str, float] = {}
+    for axis_id, value in raw_scales.items():
+        if axis_id not in BODY_FEATURE_AXIS_IDS:
+            raise ArdyMotionError("ardy_model_mapping_axis_invalid")
+        scale = _finite_number(value, "model_mapping_axis_scale")
+        if not 0.0 <= scale <= 3.0:
+            raise ArdyMotionError("ardy_model_mapping_axis_scale_invalid")
+        scales[axis_id] = scale
+    coupling = _finite_number(
+        raw_coupling.get("body_pitch_from_head_pitch", 0.0),
+        "model_mapping_head_body_coupling",
+    )
+    if not -1.0 <= coupling <= 1.0:
+        raise ArdyMotionError("ardy_model_mapping_head_body_coupling_invalid")
+    return {
+        "axis_scales": scales,
+        "head_body_coupling": {
+            "body_pitch_from_head_pitch": coupling,
+        },
+    }
+
+
+def _mapped_axis_angles(
+    features: BodyMotionFeatureTrack,
+    axis_id: str,
+    model_mapping: Mapping[str, Any],
+) -> tuple[float, ...]:
+    scale = model_mapping["axis_scales"].get(axis_id, 1.0)
+    values = features.values_degrees[axis_id]
+    if len(values) != features.frame_count or any(
+        not math.isfinite(value) for value in values
+    ):
+        raise ArdyMotionError(f"ardy_body_motion_feature_{axis_id}_invalid")
+    if axis_id == "body_pitch":
+        coupling = model_mapping["head_body_coupling"][
+            "body_pitch_from_head_pitch"
+        ]
+        head_pitch = features.values_degrees.get(
+            "head_pitch", (0.0,) * len(values)
+        )
+        if len(head_pitch) != features.frame_count or any(
+            not math.isfinite(value) for value in head_pitch
+        ):
+            raise ArdyMotionError("ardy_body_motion_feature_head_pitch_invalid")
+        return tuple(
+            (body + head * coupling) * scale
+            for body, head in zip(values, head_pitch, strict=True)
+        )
+    return tuple(value * scale for value in values)
 
 
 def resolve_body_axis_bindings(

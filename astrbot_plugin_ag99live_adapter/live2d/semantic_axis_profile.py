@@ -4,9 +4,11 @@ import hashlib
 import json
 import math
 import re
-from datetime import datetime, timezone
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
-from typing import Any, Mapping, NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from ..protocol.schema_versions import (
     SEMANTIC_AXIS_PROFILE_SCHEMA_VERSION,
@@ -386,10 +388,14 @@ _MODEL_PROFILE_DIRECTORY = Path(__file__).with_name("model_profiles")
 
 def _load_model_axis_configuration(
     model_name: str,
-) -> tuple[dict[str, dict[str, Any]], tuple[dict[str, Any], ...]]:
+) -> tuple[
+    dict[str, dict[str, Any]],
+    tuple[dict[str, Any], ...],
+    dict[str, Any],
+]:
     path = _MODEL_PROFILE_DIRECTORY / f"{model_name}.json"
     if not path.exists():
-        return {}, ()
+        return {}, (), {}
 
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -440,7 +446,17 @@ def _load_model_axis_configuration(
                 f"Model axis configuration `{path}` extra_axes[{index}] must be an object."
             )
         extra_axes.append(dict(extra_axis))
-    return axis_overrides, tuple(extra_axes)
+    raw_ardy_mapping = payload.get("ardy_body_mapping", {})
+    if not isinstance(raw_ardy_mapping, Mapping):
+        raise SemanticAxisProfileError(
+            f"Model axis configuration `{path}` field `ardy_body_mapping` must be an object."
+        )
+    return axis_overrides, tuple(extra_axes), dict(raw_ardy_mapping)
+
+
+def get_model_ardy_body_mapping(model_name: str) -> dict[str, Any]:
+    """Return the model-specific ARDY-to-Live2D calibration defaults."""
+    return _load_model_axis_configuration(model_name)[2]
 
 
 _RELATION_DEFAULTS = (
@@ -599,7 +615,7 @@ def build_default_semantic_axis_profile(
         for item in _as_list(parameter_scan.get("parameters"))
         if isinstance(item, Mapping) and str(item.get("id") or "").strip()
     }
-    model_axis_defaults, model_extra_axes = _load_model_axis_configuration(model_name)
+    model_axis_defaults, model_extra_axes, _ = _load_model_axis_configuration(model_name)
 
     axes: list[SemanticAxisDefinition] = []
     bound_parameter_ids: set[str] = set()
@@ -1614,7 +1630,7 @@ def _normalize_level_anchors(
     ordered_keys = ("-4", "-3", "-2", "-1", "0", "1", "2", "3", "4")
     if any(
         normalized[left] > normalized[right]
-        for left, right in zip(ordered_keys, ordered_keys[1:])
+        for left, right in pairwise(ordered_keys)
     ):
         raise SemanticAxisProfileError(
             f"`{field_name}` values must be ordered from -4 through 4."
@@ -1659,7 +1675,7 @@ def _coerce_float(value: Any, *, field_name: str) -> float:
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _coerce_bool(value: Any, *, field_name: str) -> bool:
