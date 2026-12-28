@@ -75,7 +75,7 @@ AG99 Persona
 | `service_url` | 空 | 从 Adapter 可达的 `ws://主机:端口` 或 `wss://主机:端口`，无账号、查询串或自定义路径。直接连接 Windows 服务使用 `ws://`。 |
 | `timeout_seconds` | `120` | 10–300 秒，包含连接、首次加载、生成和收包。桌面发送与等待回执另计，合计最多 3 秒。 |
 
-模型目录、推理设备和 CLI 路径只在服务主机设置。Adapter 通过 `motion/ardy/` 接收和校验 Core27 窗口，按当前 Profile 将受许可的头身轴映射为 `engine.body_motion_track.v1`。桌面离线、正在交互或 Profile 不一致时，先解决对应状态再重试。详见[部署与故障定位](../docs/部署与运行.md#ardy)。
+模型目录、推理设备和 CLI 路径只在服务主机设置。Adapter 通过 `motion/ardy/` 接收并校验 Core27 窗口，再把头身动作整理成语义动作意图，交给标准 MotionPlanService 编译。正式对话只发送 `engine.parameter_plan.v3`；独立身体轨迹只保留给 Motion Lab 手动预览。详见[部署与故障定位](../docs/部署与运行.md#ardy)。
 
 ### 对话动作生成模式
 

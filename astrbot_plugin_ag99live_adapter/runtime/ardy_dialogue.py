@@ -20,24 +20,22 @@ from ..middleware.interaction_motion.independent import (
 from ..motion.ardy import (
     ArdyMotionError,
     ArdyMotionSettings,
-    generate_body_track,
     resolve_body_capabilities,
 )
+from ..motion.ardy.normalizer import normalize_ardy_chunk
+from ..motion.ardy.semantic_intent import build_ardy_motion_intent
 from ..motion.motion_intent import resolve_selected_semantic_axis_profile
-from .plugin_runtime import get_persisted_desktop_settings
-from .provider_resolution import resolve_current_chat_provider
 from .persona_lifecycle import (
     PersonaExpressionFrame,
     PersonaTtsBinding,
 )
+from .provider_resolution import resolve_current_chat_provider
 
 
 @dataclass(frozen=True, slots=True)
 class _DialogueMaterial:
-    body: dict[str, Any]
-    face: dict[str, Any]
-    profile: dict[str, Any] | None
-    settings_snapshot: dict[str, Any]
+    intent: dict[str, Any] | None
+    failure_reason: str = ""
 
 
 class ArdyDialogue:
@@ -51,8 +49,6 @@ class ArdyDialogue:
         profile: Mapping[str, Any] | None,
         settings: ArdyMotionSettings | None,
         settings_error: str,
-        face_settings_error: str,
-        settings_snapshot: Mapping[str, Any],
         capture_error: str,
     ) -> None:
         self._runtime_state = runtime_state
@@ -60,8 +56,6 @@ class ArdyDialogue:
         self._profile = deepcopy(dict(profile)) if isinstance(profile, Mapping) else None
         self._settings = settings
         self._settings_error = settings_error
-        self._face_settings_error = face_settings_error
-        self._settings_snapshot = deepcopy(dict(settings_snapshot))
         self._capture_error = capture_error
         self._results: dict[
             tuple[str, str, int], asyncio.Future[_DialogueMaterial]
@@ -101,23 +95,12 @@ class ArdyDialogue:
             settings = None
             settings_error = str(exc)
 
-        settings_snapshot: Mapping[str, Any] = {}
-        try:
-            settings_snapshot = get_persisted_desktop_settings(
-                str(getattr(adapter, "platform_id", "") or "")
-            )
-            face_settings_error = ""
-        except Exception as exc:  # noqa: BLE001 - Face compilation will settle failed.
-            face_settings_error = f"motion_settings_unavailable:{type(exc).__name__}"
-
         return cls(
             runtime_state=runtime_state,
             adapter=adapter,
             profile=profile,
             settings=settings,
             settings_error=settings_error,
-            face_settings_error=face_settings_error,
-            settings_snapshot=settings_snapshot,
             capture_error=capture_error,
         )
 
@@ -385,68 +368,64 @@ class ArdyDialogue:
         body_capabilities: Sequence[str],
         tendency: Mapping[str, Any],
     ) -> _DialogueMaterial:
-        if plan.body_error:
-            body = {"state": "failed", "reason": plan.body_error[:512]}
-        elif plan.body_prompt is None:
-            body = {"state": "absent"}
+        body_features = None
+        body_error = plan.body_error[:512] if plan.body_error else ""
+        if body_error or plan.body_prompt is None:
+            pass
         elif not body_capabilities:
-            body = {"state": "failed", "reason": "ardy_body_capabilities_unavailable"}
+            body_error = "ardy_body_capabilities_unavailable"
         elif self._settings_error:
-            body = {"state": "failed", "reason": self._settings_error[:512]}
+            body_error = self._settings_error[:512]
         elif self._settings is None or not self._settings.enabled:
-            body = {"state": "failed", "reason": "ardy_motion_disabled"}
+            body_error = "ardy_motion_disabled"
         else:
             try:
                 client = getattr(self._adapter, "ardy_service", None)
                 if client is None:
                     raise ArdyMotionError("ardy_service_client_unavailable")
-                track = await generate_body_track(
-                    client,
+                chunk = await client.generate_one(
                     plan.body_prompt,
                     self._settings,
-                    self._profile or {},
                     request_id=uuid4().hex,
+                    isolated=True,
                 )
-                body = {"state": "present", "track": track}
+                body_features = normalize_ardy_chunk(chunk)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - Face may still be delivered.
-                body = {"state": "failed", "reason": _reason(exc)[:512]}
+                body_error = _reason(exc)[:512]
 
-        if plan.face_error:
-            face = {"state": "failed", "reason": plan.face_error[:512]}
-        elif not plan.face_steps:
-            face = {"state": "absent"}
-        elif self._face_settings_error:
-            face = {
-                "state": "failed",
-                "reason": self._face_settings_error[:512],
-            }
-        else:
-            face = {
-                "state": "present",
-                "steps": deepcopy(plan.face_steps),
-                "tendency": deepcopy(dict(tendency)),
-            }
+        face_error = plan.face_error[:512] if plan.face_error else ""
+        intent = None
+        failure_reason = ""
+        if body_features is not None or (plan.face_steps and not face_error):
+            try:
+                intent = build_ardy_motion_intent(
+                    profile=self._profile or {},
+                    body_features=body_features,
+                    face_steps=plan.face_steps if not face_error else (),
+                    tendency=tendency,
+                    expression_intensity_settings=getattr(
+                        self._runtime_state, "expression_intensity_settings", None,
+                    ),
+                )
+            except (TypeError, ValueError, KeyError) as exc:
+                failure_reason = f"ardy_motion_intent_invalid:{type(exc).__name__}"
+        elif body_error or face_error:
+            failure_reason = body_error or face_error
 
-        if body["state"] == "failed" or face["state"] == "failed":
+        if body_error or face_error or failure_reason:
             logger.warning(
                 "ARDY segment material settled turn_id=%s persona_result_id=%s "
-                "segment_index=%s body_state=%s face_state=%s body_reason=%s face_reason=%s",
+                "segment_index=%s body_reason=%s face_reason=%s intent_reason=%s",
                 turn_id,
                 result_id,
                 index,
-                body["state"],
-                face["state"],
-                body.get("reason", ""),
-                face.get("reason", ""),
+                body_error,
+                face_error,
+                failure_reason,
             )
-        return _DialogueMaterial(
-            body=body,
-            face=face,
-            profile=deepcopy(self._profile),
-            settings_snapshot=deepcopy(self._settings_snapshot),
-        )
+        return _DialogueMaterial(intent=intent, failure_reason=failure_reason or (body_error if intent is None else ""))
 
     def _future(
         self,
@@ -502,21 +481,13 @@ class ArdyDialogue:
 
     def _failed_material(self, reason: str) -> _DialogueMaterial:
         normalized = str(reason or "ardy_generation_failed")[:512]
-        return _DialogueMaterial(
-            body={"state": "failed", "reason": normalized},
-            face={"state": "failed", "reason": normalized},
-            profile=deepcopy(self._profile),
-            settings_snapshot=deepcopy(self._settings_snapshot),
-        )
+        return _DialogueMaterial(intent=None, failure_reason=normalized)
 
     @staticmethod
     def _material_payload(material: _DialogueMaterial) -> dict[str, Any]:
-        face = material.face
         return {
-            "body": deepcopy(material.body),
-            "face": deepcopy(face),
-            "profile": deepcopy(material.profile),
-            "settings_snapshot": deepcopy(material.settings_snapshot),
+            "intent": deepcopy(material.intent),
+            "failure_reason": material.failure_reason,
         }
 
 

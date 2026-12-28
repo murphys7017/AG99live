@@ -154,11 +154,6 @@ export type OutputSegmentSpeechSlot =
   | { state: "present"; cues: OutputSegmentSpeechCue[] }
   | { state: "absent" };
 
-export type OutputSegmentArdyBodySlot =
-  | { state: "present"; track: unknown }
-  | { state: "absent" }
-  | { state: "failed"; reason: string };
-
 export interface OutputSegmentPayload {
   schema_version: typeof SCHEMA_OUTPUT_SEGMENT_V8;
   sequence: number;
@@ -166,7 +161,6 @@ export interface OutputSegmentPayload {
   audio: OutputSegmentAudioSlot;
   motion: OutputSegmentMotionSlot;
   speech: OutputSegmentSpeechSlot;
-  ardy_body?: OutputSegmentArdyBodySlot;
   images: string[];
   speaker_name: string;
   avatar: string;

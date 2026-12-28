@@ -5,15 +5,17 @@ from __future__ import annotations
 import asyncio
 import time
 import wave
-from collections.abc import Mapping
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
 from uuid import uuid4
 
 from astrbot.api import logger
 
-from ..motion.motion_intent import normalize_motion_intent_payload
-from ..motion.material_recipe import select_material_recipe
+from ..motion.compiler import MotionPlanService
+from ..motion.ardy.semantic_intent import estimate_ardy_text_duration_ms
 from ..motion.material_composer import MaterialMotionComposer
+from ..motion.material_recipe import select_material_recipe
+from ..motion.motion_intent import normalize_motion_intent_payload
 from ..motion.output_sanitizer import (
     sanitize_assistant_output_segment_text,
     sanitize_assistant_output_text,
@@ -22,10 +24,9 @@ from ..motion.payload_dispatch import (
     resolve_engine_motion_message_type,
     resolve_motion_payload_schema_version,
 )
-from ..motion.compiler import MotionPlanService
-from ..motion.compiler.ardy_face import compile_ardy_face
 from ..motion.resource_catalog import ModelInfoRuntimeContext
 from ..protocol.ambient_action import build_ambient_action
+from ..protocol.audio_features import build_output_audio_features
 from ..protocol.builder import (
     build_control_error,
     build_control_synth_finished,
@@ -38,7 +39,6 @@ from ..protocol.constants import (
     TYPE_SYSTEM_SPEECH_ONLY_MOTION_RESULT,
 )
 from ..protocol.parser import build_message_envelope
-from ..protocol.audio_features import build_output_audio_features
 from ..protocol.schema_versions import (
     MOTION_INTENT_V4_SCHEMA_VERSION,
     SPEECH_ONLY_MOTION_SCHEMA_VERSION,
@@ -49,10 +49,11 @@ from ..providers.contracts import (
     OutputSegmentEnvelope,
     ProtocolError,
 )
-from .interaction_orchestrator import InteractionOrchestrator
+from ..services.audio_analysis import AudioAnalysisRuntime, AudioStreamIdentity
 from .audio_credit import AudioCredit
 from .deferred_motion import DeferredMotionDelivery
 from .incremental_output import IncrementalOutputSession, SendPayload
+from .interaction_orchestrator import InteractionOrchestrator
 from .message_utils import (
     extract_outbound_message_parts,
     iter_platform_motion_client_objects,
@@ -63,7 +64,6 @@ from .output_segment import (
     PendingOutputSegment,
 )
 from .persona_lifecycle import PersonaSegmentIdentity, PersonaTurnIdentity
-from ..services.audio_analysis import AudioAnalysisRuntime, AudioStreamIdentity
 
 
 class OutputSegmentCoordinator:
@@ -657,13 +657,6 @@ class OutputSegmentCoordinator:
             if tts_state is not None:
                 segment.merge_tts_terminal_state(**tts_state)
 
-            if extras.pop("_ag99live_ardy_body_expected", False) is True:
-                segment.require_ardy_body()
-            ardy_body = extras.pop("_ag99live_ardy_body", None)
-            if ardy_body is not None:
-                if not isinstance(ardy_body, dict):
-                    raise ValueError("output_segment_ardy_body_invalid")
-                segment.merge_ardy_body(ardy_body)
             ardy_dialogue = extras.pop("_ag99live_ardy_dialogue", None)
             if ardy_dialogue is not None:
                 segment.merge_ardy_dialogue(ardy_dialogue)
@@ -1110,25 +1103,17 @@ class OutputSegmentCoordinator:
         segment: PendingOutputSegment,
         audio_slot: dict[str, Any],
     ) -> None:
-        if segment.ardy_dialogue_mode:
-            source_motion_slot = {"state": "absent"}
-            motion_slot = self.compile_ardy_face_slot(segment, audio_slot)
-        else:
-            source_motion_slot = self.build_motion_slot(segment)
-            motion_slot = source_motion_slot
-            motion_slot = self.compile_motion_slot(segment, motion_slot, audio_slot)
-            if self.deferred_motion.contains(segment.turn_id, segment.message_id):
-                ready_slot = await self.deferred_motion.wait_ready(
-                    segment.turn_id,
-                    segment.message_id,
-                    timeout_seconds=0.25,
-                )
-                if ready_slot is not None:
-                    motion_slot = ready_slot
-                    self.deferred_motion.mark_inline(
-                        segment.turn_id,
-                        segment.message_id,
-                    )
+        source_motion_slot = self.build_motion_slot(segment)
+        motion_slot = self.compile_motion_slot(segment, source_motion_slot, audio_slot)
+        if self.deferred_motion.contains(segment.turn_id, segment.message_id):
+            ready_slot = await self.deferred_motion.wait_ready(
+                segment.turn_id,
+                segment.message_id,
+                timeout_seconds=0.25,
+            )
+            if ready_slot is not None:
+                motion_slot = ready_slot
+                self.deferred_motion.mark_inline(segment.turn_id, segment.message_id)
         logger.debug(
             "WIRING output_motion_slot_built turn_id=%s message_id=%s "
             "state=%s source=%s schema=%s",
@@ -1162,8 +1147,6 @@ class OutputSegmentCoordinator:
             "speaker_name": self.speaker_name,
             "avatar": "",
         }
-        if segment.ardy_body is not None:
-            segment_payload["ardy_body"] = segment.ardy_body
         if self._output_port is not None:
             try:
                 await self._output_port.publish_segment(
@@ -1191,7 +1174,6 @@ class OutputSegmentCoordinator:
                     images=segment.images,
                     speaker_name=self.speaker_name,
                     avatar="",
-                    ardy_body=segment.ardy_body,
                 )
             )
             if not sent:
@@ -1463,6 +1445,10 @@ class OutputSegmentCoordinator:
             target_duration_ms = self._read_audio_duration_ms(
                 segment.cached_audio_path
             )
+        if target_duration_ms is None and segment.ardy_dialogue_mode:
+            target_duration_ms = estimate_ardy_text_duration_ms(
+                segment.semantic_text or segment.text
+            )
         if audio_slot.get("state") == "present" and target_duration_ms is None:
             return {
                 "state": "failed",
@@ -1538,80 +1524,6 @@ class OutputSegmentCoordinator:
             "mode": plan["mode"],
             "source": str(slot.get("source") or "provider"),
             "payload": plan,
-        }
-
-    def compile_ardy_face_slot(
-        self,
-        segment: PendingOutputSegment,
-        audio_slot: dict[str, Any],
-    ) -> dict[str, Any]:
-        material = segment.ardy_face
-        face = material.get("face") if isinstance(material, dict) else None
-        if not isinstance(face, dict):
-            return {"state": "failed", "reason": "ardy_face_material_missing"}
-        if face.get("state") == "absent":
-            return {"state": "absent"}
-        if face.get("state") == "failed":
-            reason = str(face.get("reason") or "ardy_face_generation_failed").strip()
-            return {"state": "failed", "reason": reason[:256]}
-        if face.get("state") != "present":
-            return {"state": "failed", "reason": "ardy_face_state_invalid"}
-        if audio_slot.get("state") != "present":
-            return {
-                "state": "failed",
-                "reason": f"ardy_face_audio_unavailable:{audio_slot.get('state', 'unknown')}",
-            }
-        profile = material.get("profile")
-        settings_snapshot = material.get("settings_snapshot")
-        if not isinstance(profile, Mapping) or not isinstance(settings_snapshot, Mapping):
-            return {"state": "failed", "reason": "ardy_face_compile_context_missing"}
-        target_duration_ms = segment.cached_audio_duration_ms
-        if target_duration_ms is None and segment.cached_audio_path:
-            target_duration_ms = self._read_audio_duration_ms(segment.cached_audio_path)
-        if target_duration_ms is None:
-            return {"state": "failed", "reason": "ardy_face_audio_duration_unavailable"}
-        try:
-            result = compile_ardy_face(
-                face_steps=face["steps"],
-                profile=profile,
-                settings_snapshot=settings_snapshot,
-                assistant_text=segment.semantic_text or segment.text,
-                target_duration_ms=target_duration_ms,
-                segment_intent={"tendency": face.get("tendency", {})},
-                expression_intensity_settings=getattr(
-                    self.runtime_state,
-                    "expression_intensity_settings",
-                    None,
-                ),
-            )
-        except Exception as exc:  # noqa: BLE001 - Face motion never fails the segment.
-            logger.warning(
-                "ARDY face compile failed turn_id=%s message_id=%s error=%s",
-                segment.turn_id,
-                segment.message_id,
-                exc,
-                exc_info=True,
-            )
-            return {
-                "state": "failed",
-                "reason": f"ardy_face_compile_exception:{type(exc).__name__}",
-            }
-        if not result.ok or result.plan is None:
-            reason = str(result.reason or "ardy_face_compile_failed")
-            logger.warning(
-                "ARDY face compile rejected turn_id=%s message_id=%s stage=%s reason=%s",
-                segment.turn_id,
-                segment.message_id,
-                result.stage,
-                reason,
-            )
-            return {"state": "failed", "reason": reason[:256]}
-        return {
-            "state": "present",
-            "message_type": "engine.parameter_plan",
-            "mode": result.plan["mode"],
-            "source": "ardy_face",
-            "payload": result.plan,
         }
 
     def compile_speech_only_slot(

@@ -1,5 +1,7 @@
 # ARDY 身体动作生成双链路接入计划
 
+> 当前实现迁移以[27 号复用语义动作编译链路计划](27-ARDY复用语义动作编译链路迁移计划.md)为准。本文早期章节中的独立身体轨迹协议是迁移前设计记录，不代表当前正式对话目标。
+
 **2026-12-27：阶段 1B 已完成 AG99live 源码集成，等待用户实机验收。** `legacy` 仍是默认模式；新模式只对普通带音频 Persona 段开放。Adapter、协议和 Electron 播放接线已进入当前工作区，控制页构建产物随本次提交刷新。Windows 服务源码支持 isolated 历史握手；目标环境上的服务版本、动作方向、视觉表现与播放同步仍须实测。
 
 [开始预览](../部署与运行.md#ardy) · [修复记录](#review) · [验收记录](#next) · [按结果分流](#decision) · [中文对话 Prompt 草案](25-ARDY中文对话动作规划与Prompt草案.md#prompt) · [1B 实施顺序](#implementation)
@@ -9,7 +11,7 @@
 | Windows ARDY | 同一 CLI 生成过 3 个窗口；独立 WebSocket 服务已有源码 | 模型随服务成功加载、并发安全及断线恢复 |
 | Linux Adapter 与 Web | 已改为按 URL 请求；仓库控制页入口引用的 JS 包含 `service_url` 和 `control/motion-lab/ardy-preview` | Linux 已更新、设置已持久化、已接收真实远端 chunk |
 | Electron / Mk6 | `LAppAdapter` 已转发轨迹启动和释放；用户报告可见扭头动作 | 方向与幅度标定、重复性、恢复与释放 |
-| 对话模式 | 已集成 `legacy` / `ardy_body` 选择、一次表达请求、面部编译、独立身体轨迹 slot 和同段音频时钟播放 | 还未完成真实 TTS、Mk6、Windows 服务与 Linux Adapter 的联合验收；新模式仍为实验选项 |
+| 对话模式 | 已集成 `legacy` / `ardy_body` 选择和 ARDY 表达生成；当前迁移改为将 ARDY 身体与面部整理成统一语义动作意图，再走标准 MotionPlanService | 旧版独立身体轨迹播放器正在退出正式对话链路；真实 TTS、Mk6、Windows 服务与 Linux Adapter 联合验收仍待完成 |
 
 ## 1. 目标与决策
 
@@ -156,7 +158,7 @@ Web 动作实验室 → POST control/motion-lab/ardy-preview
 - Adapter 通过独立 WebSocket 客户端请求生成；每次请求使用独立连接并带 `request_id`，客户端本身串行处理。
 - 服务对没有请求身份的 CLI JSONL 输出执行单飞，并在 WebSocket 层补充 request/session/frame 身份。
 - Adapter 在网络边界一次校验 schema、帧号、帧数、FPS、关节布局、数组尺寸、有限数值与接触标记。归一化器消费 `ValidatedArdyChunk`，不再重复扫描整个窗口。
-- `engine.body_motion_track.v1` 包含模型、Profile ID、revision、`profile_source_hash`、来源帧号、FPS、帧数和参数轨迹。播放身份来自桌面信封的 `message_id`，不在轨迹内。原始 Core27 数组不发给渲染器。
+- 当前目标是由 Adapter 把已验证 Core27 转成 `engine.motion_intent.v4` 语义步骤；不再让正式对话发送独立身体参数轨迹。原始 Core27 数组不发给渲染器。
 
 #### 1A.2 中性骨骼动作表示
 
@@ -225,7 +227,7 @@ ARDY Core27
 #### 1B.1 当前源码接入边界（2026-12-27）
 
 - `ArdyDialogue` 在 `OLVPetPlatformEvent` 创建时捕获当前模式与 Profile/设置快照；Persona 完整结果路径按段身份发起一次表达请求，并把每段身体和面部结果分别结算。TTS 绑定按 `turn_id + persona_result_id + segment_index + message_id` 对应。
-- `output.segment.v8` 保留旧 `motion` 槽语义，新增可选 `ardy_body` slot。面部计划仍在既有 `motion` slot 中交付；ARDY 轨迹只进入独立身体 slot，不发送 `output.segment_body_motion`，也不调用旧动作编译器。
+- ARDY 与 legacy 都通过 `output.segment.v8` 的既有 `motion` slot 交付编译结果。ARDY 不再使用独立身体 slot；两种模式共用 `MotionPlanService` 与 `engine.parameter_plan.v3`。
 - `TurnPlaybackSessionStore` 以 `(turn_id, message_id)` 原子提交整段。所有实际请求的材料结算后才发出完整段；桌面先验证音频、Profile 和身体轨迹，再交给现有 `PlaybackTimelineRuntime`。身体轨迹监听同段音频时间轴生命周期并读取音频时钟，不另建计时器或播放时间轴。
 - 首版只覆盖普通带音频 Persona 段、一个 40 帧/20 FPS 的身体窗口。生成等待发生在起播前；例如 1.5 秒语音额外等待动作 1.2 秒，起播后仍从第 0 帧播放完整 1.5 秒语音。轨迹更长时不循环首窗。
 - Windows 服务握手使用 `X-Ardy-History: isolated`，客户端要求服务确认 `history=isolated` 且 `next_start_frame=0`。当前 `D:\GitHub\ardy-cpp\service\ardy_motion_service.py` 源码实现此契约；目标机器是否运行该版本仍须实测。

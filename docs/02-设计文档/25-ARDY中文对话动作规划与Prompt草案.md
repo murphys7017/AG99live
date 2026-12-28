@@ -1,5 +1,7 @@
 # ARDY 中文对话动作规划与 Prompt 草案
 
+> 本文保留 ARDY 表达请求与 Prompt 的设计内容。身体结果的正式接入方式已由[27 号计划](27-ARDY复用语义动作编译链路迁移计划.md)更新为合并进 `motion_intent.v4`；本文旧的独立身体轨迹描述不再适用。
+
 **2026-12-27 · 1B 已接入源码，等待实机验收。** 本文保留较完整的人工 Prompt 试用样例和动作判别标准；运行时实际使用的专用 Prompt 与解析逻辑位于 [`ardy_expression.py`](../../astrbot_plugin_ag99live_adapter/middleware/interaction_motion/ardy_expression.py)，两者不是逐字相同。手动预览曾观察到可见扭头，但自然对话选词、方向、幅度和音频同步仍待验收。当前新模式默认关闭，进度见[双链路接入计划](24-ARDY身体动作生成双链路接入计划.md#implementation)和[并行集成记录](26-ARDY分段同步起播/00-并行开发与集成.md)。
 
 ## 1. 改哪一次请求

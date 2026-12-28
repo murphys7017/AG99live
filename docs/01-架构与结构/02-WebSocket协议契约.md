@@ -15,7 +15,7 @@ uv run --python 3.12 python scripts/check_protocol_schema_manifest.py
 - WebSocket 在解析边界校验协议版本、消息类型、信封基本字段和消息专属必填字段。前端要求 `timestamp` 为非空字符串；后端归一化入站消息时会为缺失的 `timestamp` 补当前 UTC 时间。`turn_id` 是否允许为 `null` 由消息类型决定。
 - `system.server_info` 携带 Adapter 的 `product_version`，当前配套版本为 `1.0.0`。桌面端保留旧 Adapter 未发送该字段时的 `unknown` 兼容值。
 - 对启用精确键校验的 payload 和 slot，未知字段会被拒绝；不能将这一行为概括为所有后端 payload 的未知字段一律拒绝。
-- 完整文本/音频段通过 `type: output.segment` 一次提交，Payload 的 `schema_version` 为 `output.segment.v8`。可选 `ardy_body` slot 携带已结算的 ARDY 身体轨迹状态；普通模式仍使用既有 `motion` slot。若既有动作仍未完成，`motion.state=pending` 及同身份 `output.segment_motion` 终态更新仍按原契约工作。
+- 完整文本/音频段通过 `type: output.segment` 一次提交，Payload 的 `schema_version` 为 `output.segment.v8`。所有正式动作都使用既有 `motion` slot；ARDY 的 Core27 只在 Adapter 内转换成语义动作意图，不进入输出协议。若既有动作仍未完成，`motion.state=pending` 及同身份 `output.segment_motion` 终态更新仍按原契约工作。
 - 模型和缓存媒体由 Adapter 的 HTTP 资源服务提供，桌面与 Adapter 可以分机运行。
 - `protocol/binary_frame.py` 定义共用二进制信封：输入音频、输出音频、桌面图片分别使用类型 1、2、3。桌面观察的 JPEG 分片携带请求身份和顺序；图像字节不塞入 JSON 文本。完整文件音频仍可通过 URL 播放。
 - `output.audio_features`（`ag99.audio_features.v1`）是与音频分离的特征序列，按 `turn_id/message_id` 核对。桌面依照本段播放时钟采样，不以网络到达时间推进口型。
@@ -98,7 +98,7 @@ Adapter 完成连接初始化期间的 canonical settings 回放后发送一次 
 
 **服务窗口**：20 FPS、40 帧，`start_frame` 必须是非负的 40 的倍数。可从已经运行的服务会话中途接入，同一地址和 session 不允许倒退；不要求相邻请求间没有其他调用者。Adapter 验证 Core27 关节集合、数组长度、数值有限性和接触标记。服务在生成中失联或交付失败时丢弃有残留风险的 CLI，下次请求另起 session。
 
-**桌面轨迹**：`engine.body_motion_track.v1` 带 `model_id/profile_id/profile_revision/profile_source_hash`、`source_schema/source_start_frame`、`fps/frame_count` 和 `channels`。每条通道为 `axis_id/parameter_id/weight/values`。只准入 Profile 许可的头身轴和有效绑定；参数不能重复，权重、值域和采样数须匹配。禁止在 `output.segment` 或 `output.segment_motion` 的 `motion` 槽塞入这类轨迹。
+**Motion Lab 身体预览**：`engine.body_motion_track.v1` 只用于手动预览 ARDY Core27 到当前模型参数的诊断结果，不用于正式对话，也不能放入 `output.segment` 的 `motion` 槽。
 
 `motion.completed` 表示推理服务完成交付，`ok=true` 表示桌面接受启动。两者均不等价于播放完成。预览不发送 `control.playback_finished`，也不会创建对话。详见[预览链路](03-前后端动作链路结构.md#ardy)。
 

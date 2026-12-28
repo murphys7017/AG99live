@@ -28,19 +28,23 @@ from .constants import (
     TYPE_CONTROL_SYNTH_FINISHED,
     TYPE_CONTROL_TURN_FINISHED,
     TYPE_CONTROL_TURN_STARTED,
-    TYPE_OUTPUT_SEGMENT,
     TYPE_OUTPUT_EXECUTION,
+    TYPE_OUTPUT_SEGMENT,
     TYPE_OUTPUT_TRANSCRIPTION,
     TYPE_SYSTEM_DESKTOP_SETTINGS_QUERY,
     TYPE_SYSTEM_DESKTOP_SETTINGS_SYNC_COMPLETE,
     TYPE_SYSTEM_HEARTBEAT_ACK,
     TYPE_SYSTEM_MODEL_SYNC,
-    TYPE_SYSTEM_MOTION_TUNING_SAMPLES_STATE,
     TYPE_SYSTEM_MOTION_LAB_RAW_EVENT_RECORDED,
+    TYPE_SYSTEM_MOTION_TUNING_SAMPLES_STATE,
     TYPE_SYSTEM_SERVER_INFO,
 )
-from .schema_versions import OUTPUT_SEGMENT_SCHEMA_VERSION, PRODUCT_VERSION, SCHEMA_MANIFEST
 from .parser import build_message_envelope
+from .schema_versions import (
+    OUTPUT_SEGMENT_SCHEMA_VERSION,
+    PRODUCT_VERSION,
+    SCHEMA_MANIFEST,
+)
 
 
 def build_system_motion_lab_raw_event_recorded(
@@ -146,7 +150,6 @@ def build_output_segment(
     images: list[str],
     speaker_name: str,
     avatar: str,
-    ardy_body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload = {
         "schema_version": OUTPUT_SEGMENT_SCHEMA_VERSION,
@@ -159,8 +162,6 @@ def build_output_segment(
         "speaker_name": speaker_name,
         "avatar": avatar,
     }
-    if ardy_body is not None:
-        payload["ardy_body"] = ardy_body
     return build_message_envelope(
         TYPE_OUTPUT_SEGMENT,
         turn_id=turn_id,

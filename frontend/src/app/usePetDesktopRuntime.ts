@@ -831,8 +831,6 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
 
   const turnPlaybackOrchestrator = useTurnPlaybackOrchestrator({
     sessionStore,
-    getArdyProfile: () => selectedModel.value?.semantic_axis_profile ?? null,
-    bodyMotionPlayer: live2dRuntime,
     timelineRuntime: playbackTimeline,
   });
 

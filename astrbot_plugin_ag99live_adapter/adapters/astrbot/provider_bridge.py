@@ -9,10 +9,17 @@ bridges incrementally without changing its current output path.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
+from ...protocol.builder import (
+    build_control_error,
+    build_output_execution,
+    build_output_segment,
+)
+from ...protocol.constants import SOURCE_ADAPTER
+from ...protocol.parser import build_message_envelope
 from ...providers.contracts import (
     AudioArtifact,
     AvatarOutputPort,
@@ -24,8 +31,8 @@ from ...providers.contracts import (
     ExecutionEvent,
     OutputSegmentEnvelope,
     PartialTranscriptListener,
-    ProviderFailure,
     ProtocolError,
+    ProviderFailure,
     SttProvider,
     SttResult,
     SttSessionOptions,
@@ -37,14 +44,6 @@ from ...providers.contracts import (
     TtsResult,
     Unsubscribe,
 )
-from ...protocol.builder import (
-    build_control_error,
-    build_output_execution,
-    build_output_segment,
-)
-from ...protocol.constants import SOURCE_ADAPTER
-from ...protocol.parser import build_message_envelope
-
 
 BridgeResult: TypeAlias = Awaitable[None] | None
 ConversationSubmit: TypeAlias = Callable[[ConversationInput], Awaitable[None]]
@@ -404,11 +403,6 @@ class AstrBotAvatarOutputPort(AvatarOutputPort):
             images=list(payload["images"]),
             speaker_name=str(payload.get("speaker_name") or ""),
             avatar=str(payload.get("avatar") or ""),
-            ardy_body=(
-                dict(payload["ardy_body"])
-                if isinstance(payload.get("ardy_body"), Mapping)
-                else None
-            ),
         )
         sent = await self._send_json(envelope)
         if not sent:
@@ -548,11 +542,11 @@ def _set_unsubscriber(listeners: set[Any], listener: Any) -> Unsubscribe:
 
 
 __all__ = [
+    "AstrBotAvatarOutputPort",
     "AstrBotConversationProvider",
     "AstrBotProviderBridge",
     "AstrBotSttProvider",
     "AstrBotTtsProvider",
-    "AstrBotAvatarOutputPort",
-    "ProviderBridgeError",
     "ProviderBridgeCallbacks",
+    "ProviderBridgeError",
 ]
