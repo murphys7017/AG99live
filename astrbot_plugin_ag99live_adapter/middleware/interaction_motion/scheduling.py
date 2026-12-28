@@ -618,8 +618,9 @@ class AG99liveMotionResultContributor:
                     )
                     continue
                 dialogue.bind(binding, None)
-            if not incremental or last_segment:
-                sessions.clear_result(PersonaTurnIdentity(normalized_turn_id), normalized_result_id)
+            # The physical segment delivery still needs this Persona result
+            # when it records presentation state. The turn lifecycle retires
+            # the result after delivery completes.
             return None
         identity = _resolve_frontend_identity_snapshot(event)
         client_objects: list[dict[str, Any]] = []
