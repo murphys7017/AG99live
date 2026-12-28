@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 from .service_client import (
     ARDY_FPS,
@@ -11,8 +11,7 @@ from .service_client import (
     ValidatedArdyChunk,
 )
 
-
-BODY_MOTION_FEATURE_SCHEMA = "ag99.body_motion_features.v1"
+BODY_MOTION_FEATURE_SCHEMA = "ag99.body_motion_features.v2"
 BODY_FEATURE_ROTATIONS = {
     "head_yaw": ("Head", "y", -1.0),
     "head_pitch": ("Head", "x", -1.0),
@@ -50,6 +49,7 @@ CORE27_PARENT_BY_NAME = {
     "LeftFoot": "LeftLeg",
     "LeftToeBase": "LeftFoot",
 }
+BODY_SPINE_JOINT_NAMES = ("Spine", "Spine1", "Spine2", "Spine3")
 
 
 @dataclass(frozen=True)
@@ -60,6 +60,9 @@ class BodyMotionFeatureTrack:
     fps: int
     frame_count: int
     values_degrees: Mapping[str, tuple[float, ...]]
+    spine_segment_values_degrees: Mapping[
+        str, Mapping[str, tuple[float, ...]]
+    ]
 
 
 def normalize_ardy_chunk(record: ValidatedArdyChunk) -> BodyMotionFeatureTrack:
@@ -68,14 +71,23 @@ def normalize_ardy_chunk(record: ValidatedArdyChunk) -> BodyMotionFeatureTrack:
         name: index for index, name in enumerate(record["joint_names"])
     }
     rotations = record["local_rotations"]
-    body_rotations: list[tuple[tuple[float, ...], ...]] = []
     head_relative_rotations: list[tuple[tuple[float, ...], ...]] = []
+    body_rotations: list[tuple[tuple[float, ...], ...]] = []
+    local_rotations_by_frame: list[
+        dict[str, tuple[tuple[float, ...], ...]]
+    ] = []
+    spine_segment_values: dict[str, dict[str, list[float]]] = {
+        joint_name: {"yaw": [], "pitch": [], "roll": []}
+        for joint_name in BODY_SPINE_JOINT_NAMES
+    }
     for frame_index in range(record["frame_count"]):
-        world = _resolve_world_rotations(
+        local = _read_local_rotations(
             rotations,
             frame_index=frame_index,
             joint_index=joint_index,
         )
+        local_rotations_by_frame.append(local)
+        world = _resolve_world_rotations(local)
         body_rotation = world["Spine3"]
         body_rotations.append(body_rotation)
         head_relative_rotations.append(
@@ -86,13 +98,24 @@ def normalize_ardy_chunk(record: ValidatedArdyChunk) -> BodyMotionFeatureTrack:
     head_reference = head_relative_rotations[0]
     values_by_feature = {feature: [] for feature in BODY_FEATURE_ROTATIONS}
     for frame_index in range(record["frame_count"]):
-        relative_body = _multiply(
-            _transpose(body_reference),
-            body_rotations[frame_index],
-        )
+        for joint_name in BODY_SPINE_JOINT_NAMES:
+            relative_spine = _relative_rotation(
+                local_rotations_by_frame[0][joint_name],
+                local_rotations_by_frame[frame_index][joint_name],
+            )
+            components = _matrix_to_euler_zxy(relative_spine)
+            for component in ("y", "x", "z"):
+                spine_segment_values[joint_name][
+                    {"y": "yaw", "x": "pitch", "z": "roll"}[component]
+                ].append(components[component])
+
         relative_head = _multiply(
             _transpose(head_reference),
             head_relative_rotations[frame_index],
+        )
+        relative_body = _relative_rotation(
+            body_reference,
+            body_rotations[frame_index],
         )
         for feature_id, (joint_name, component, sign) in BODY_FEATURE_ROTATIONS.items():
             rotation = relative_head if joint_name == "Head" else relative_body
@@ -111,34 +134,52 @@ def normalize_ardy_chunk(record: ValidatedArdyChunk) -> BodyMotionFeatureTrack:
             feature_id: tuple(values)
             for feature_id, values in values_by_feature.items()
         },
+        spine_segment_values_degrees={
+            joint_name: {
+                axis: tuple(values)
+                for axis, values in axes.items()
+            }
+            for joint_name, axes in spine_segment_values.items()
+        },
     )
 
 
 def _resolve_world_rotations(
-    local_rotations: list[float],
+    local: Mapping[str, tuple[tuple[float, ...], ...]],
+) -> dict[str, tuple[tuple[float, ...], ...]]:
+    world: dict[str, tuple[tuple[float, ...], ...]] = {}
+    for joint_name in CORE27_JOINT_NAMES:
+        parent_name = CORE27_PARENT_BY_NAME[joint_name]
+        world[joint_name] = (
+            local[joint_name]
+            if parent_name is None
+            else _multiply(world[parent_name], local[joint_name])
+        )
+    return world
+
+
+def _read_local_rotations(
+    flattened: list[float],
     *,
     frame_index: int,
     joint_index: Mapping[str, int],
 ) -> dict[str, tuple[tuple[float, ...], ...]]:
-    world: dict[str, tuple[tuple[float, ...], ...]] = {}
     frame_offset = frame_index * len(CORE27_JOINT_NAMES) * 9
+    local: dict[str, tuple[tuple[float, ...], ...]] = {}
     for joint_name in CORE27_JOINT_NAMES:
-        index = joint_index[joint_name]
-        offset = frame_offset + index * 9
-        local = tuple(
-            tuple(
-                float(local_rotations[offset + row * 3 + column])
-                for column in range(3)
-            )
+        offset = frame_offset + joint_index[joint_name] * 9
+        local[joint_name] = tuple(
+            tuple(float(flattened[offset + row * 3 + column]) for column in range(3))
             for row in range(3)
         )
-        parent_name = CORE27_PARENT_BY_NAME[joint_name]
-        world[joint_name] = (
-            local
-            if parent_name is None
-            else _multiply(world[parent_name], local)
-        )
-    return world
+    return local
+
+
+def _relative_rotation(
+    reference: tuple[tuple[float, ...], ...],
+    current: tuple[tuple[float, ...], ...],
+) -> tuple[tuple[float, ...], ...]:
+    return _multiply(_transpose(reference), current)
 
 
 def _matrix_to_euler_zxy(

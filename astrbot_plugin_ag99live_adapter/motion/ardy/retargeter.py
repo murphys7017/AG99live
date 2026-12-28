@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from ...protocol.schema_versions import BODY_MOTION_TRACK_SCHEMA_VERSION
 from .normalizer import (
@@ -19,7 +20,6 @@ from .service_client import (
     ValidatedArdyChunk,
     normalize_ardy_angle_mapping_scale,
 )
-
 
 # Initial preview scale only; Mk6 direction and amplitude still need visual calibration.
 BODY_AXIS_REFERENCE_DEGREES = 45.0
@@ -75,6 +75,19 @@ def retarget_body_motion_features_with_diagnostics(
         or features.source_start_frame < 0
     ):
         raise ArdyMotionError("ardy_body_motion_features_invalid")
+    if set(features.spine_segment_values_degrees) != {
+        "Spine", "Spine1", "Spine2", "Spine3"
+    }:
+        raise ArdyMotionError("ardy_body_motion_spine_segments_invalid")
+    for joint_name, axes in features.spine_segment_values_degrees.items():
+        if set(axes) != {"yaw", "pitch", "roll"} or any(
+            len(values) != features.frame_count
+            or any(not math.isfinite(value) for value in values)
+            for values in axes.values()
+        ):
+            raise ArdyMotionError(
+                f"ardy_body_motion_spine_segment_{joint_name}_invalid"
+            )
 
     resolved_axes = resolve_body_axis_bindings(semantic_profile)
     profile_channels = {

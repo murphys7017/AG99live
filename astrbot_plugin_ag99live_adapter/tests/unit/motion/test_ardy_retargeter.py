@@ -53,6 +53,13 @@ def _features(angle_degrees: float) -> BodyMotionFeatureTrack:
         fps=ARDY_FPS,
         frame_count=ARDY_FRAME_COUNT,
         values_degrees={"head_yaw": values},
+        spine_segment_values_degrees={
+            joint_name: {
+                axis: (0.0,) * ARDY_FRAME_COUNT
+                for axis in ("yaw", "pitch", "roll")
+            }
+            for joint_name in ("Spine", "Spine1", "Spine2", "Spine3")
+        },
     )
 
 

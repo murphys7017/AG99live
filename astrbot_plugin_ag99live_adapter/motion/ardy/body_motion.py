@@ -98,6 +98,19 @@ def inspect_body_motion_chunk(
         "source_start_frame": track["source_start_frame"],
         "fps": track["fps"],
         "frame_count": track["frame_count"],
+        "spine_segments": {
+            joint_name: {
+                axis: {
+                    "first_value_degrees": values[0],
+                    "peak_frame_index": max(
+                        range(len(values)), key=lambda index: abs(values[index])
+                    ),
+                    "peak_degrees": max(values, key=abs),
+                }
+                for axis, values in axes.items()
+            }
+            for joint_name, axes in features.spine_segment_values_degrees.items()
+        },
         "axes": axes,
     }
     return track, diagnostics

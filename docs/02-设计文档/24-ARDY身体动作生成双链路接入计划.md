@@ -160,7 +160,7 @@ Web 动作实验室 → POST control/motion-lab/ardy-preview
 
 #### 1A.2 中性骨骼动作表示
 
-在 ARDY chunk 和渲染目标之间增加一个内部规范化表示。当前实现使用 `ag99.body_motion_features.v1`，表达头部与躯干的六个旋转特征、采样帧率和帧数；它不包含 Cubism 参数 ID，也不绑定某个 Live2D 模型。
+在 ARDY chunk 和渲染目标之间增加一个内部规范化表示。当前实现使用 `ag99.body_motion_features.v2`，表达头部与躯干的六个合成旋转特征、`Spine` 至 `Spine3` 的逐节旋转特征、采样帧率和帧数；它不包含 Cubism 参数 ID，也不绑定某个 Live2D 模型。六轴继续由累计骨骼朝向计算，保持现有播放映射；逐节特征按各关节相对首帧的局部旋转保留脊柱弯曲分布，并提供逐轴首值和峰值诊断。当前播放仍只下发六轴，逐节特征尚未驱动模型参数，后续由 Profile 映射阶段决定如何使用。
 
 这样分层后：
 
