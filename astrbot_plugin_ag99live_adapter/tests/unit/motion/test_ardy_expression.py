@@ -5,6 +5,8 @@ import json
 import math
 from types import SimpleNamespace
 
+import pytest
+
 
 def _profile() -> dict:
     from astrbot_plugin_ag99live_adapter.live2d.semantic_axis_profile import (
@@ -115,8 +117,41 @@ def test_ardy_expression_converts_flat_timed_axes_to_runtime_motion_steps(
     assert intent["schema_version"] == "engine.motion_intent.v4"
     assert intent["motion_steps"][-1]["axis_values"] == {
         "gaze_x": 65.0,
-        "head_yaw": 80.0,
+        "head_yaw": 100.0,
     }
+
+
+def test_ardy_body_angle_maps_to_full_semantic_axis_range_and_clamps(
+    install_fake_astrbot,
+) -> None:
+    install_fake_astrbot()
+    from astrbot_plugin_ag99live_adapter.motion.ardy.semantic_intent import (
+        build_ardy_motion_intent,
+    )
+    from astrbot_plugin_ag99live_adapter.motion.ardy.service_client import (
+        ARDY_FRAME_COUNT,
+    )
+
+    profile = _profile()
+    profile["axes"].append(_body_axis())
+    cases = (
+        (0.0, 50.0),
+        (50.0, 75.0),
+        (100.0, 100.0),
+        (150.0, 100.0),
+        (-100.0, 0.0),
+    )
+    for angle, expected in cases:
+        intent = build_ardy_motion_intent(
+            profile=profile,
+            body_features=_body_features(
+                yaw_values=(angle,) * ARDY_FRAME_COUNT,
+            ),
+            face_steps=(),
+        )
+        assert intent["motion_steps"][-1]["axis_values"]["head_yaw"] == pytest.approx(
+            expected
+        )
 
 
 def test_ardy_body_track_uses_adaptive_nonuniform_keyframes(

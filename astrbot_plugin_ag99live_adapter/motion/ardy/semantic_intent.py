@@ -255,20 +255,32 @@ def _angle_to_semantic_value(
 ) -> float:
     neutral = axis.get("neutral", 50.0)
     value_range = axis.get("value_range", [0.0, 100.0])
-    strong_range = axis.get("strong_range", value_range)
     if (
         isinstance(neutral, bool)
         or not isinstance(neutral, (int, float))
         or not isinstance(value_range, Sequence)
         or len(value_range) != 2
-        or not isinstance(strong_range, Sequence)
-        or len(strong_range) != 2
     ):
         raise ValueError("ardy_profile_body_axis_range_invalid")
+    lower = float(value_range[0])
+    upper = float(value_range[1])
+    neutral_value = float(neutral)
+    if (
+        not math.isfinite(lower)
+        or not math.isfinite(upper)
+        or not math.isfinite(neutral_value)
+        or lower >= upper
+        or not lower <= neutral_value <= upper
+    ):
+        raise ValueError("ardy_profile_body_axis_range_invalid")
+
+    # ARDY's source angle is mapped across the complete semantic axis range.
+    # strong_range is an LLM intensity guide; it must not reduce the physical
+    # motion span produced by a valid ARDY body rotation.
     scaled_angle = angle * angle_mapping_scale
     side = 1.0 if scaled_angle >= 0 else -1.0
-    target = float(strong_range[1] if side > 0 else strong_range[0])
-    profile_span = abs(target - float(neutral))
+    target = upper if side > 0 else lower
+    profile_span = abs(target - neutral_value)
     fraction = min(abs(scaled_angle) / ARDY_ANGLE_REFERENCE_DEGREES, 1.0)
-    output = float(neutral) + side * profile_span * fraction
-    return max(float(value_range[0]), min(float(value_range[1]), output))
+    output = neutral_value + side * profile_span * fraction
+    return max(lower, min(upper, output))
