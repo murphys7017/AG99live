@@ -6,6 +6,7 @@ from typing import Any
 
 from ...prompts.expression_intensity import build_expression_intensity
 from ...protocol.schema_versions import MOTION_INTENT_V4_SCHEMA_VERSION
+from ..provider_contract import expression_record
 from .normalizer import BODY_FEATURE_ROTATIONS, BodyMotionFeatureTrack
 
 MAX_MOTION_STEPS = 8
@@ -47,14 +48,12 @@ def build_ardy_motion_intent(
     face_duration = sum(_positive_int(step.get("ms"), "ardy_face_step_ms_invalid") for step in face_steps)
     source_duration = max(2000, face_duration)
     step_count = MAX_MOTION_STEPS
-    steps: list[dict[str, Any]] = []
+    flat_steps: list[dict[str, Any]] = []
     face_elapsed = 0
     face_events: list[tuple[int, Mapping[str, Any]]] = []
     for step in face_steps:
         face_elapsed += _positive_int(step.get("ms"), "ardy_face_step_ms_invalid")
-        values = step.get("axis_values")
-        if not isinstance(values, Mapping):
-            raise TypeError("ardy_face_step_axis_values_invalid")
+        values = {axis_id: value for axis_id, value in step.items() if axis_id != "ms"}
         face_events.append((round(face_elapsed / face_duration * source_duration), values))
 
     active_face: dict[str, float] = {}
@@ -79,9 +78,10 @@ def build_ardy_motion_intent(
                 if not math.isfinite(angle):
                     raise ValueError("ardy_body_feature_non_finite")
                 axis_values[axis_id] = _angle_to_semantic_value(angle, axes[axis_id])
-        steps.append({"ms": time_ms - previous_time_ms, "axis_values": axis_values})
+        flat_steps.append({"ms": time_ms - previous_time_ms, **axis_values})
         previous_time_ms = time_ms
 
+    motion_steps = expression_record(flat_steps)["motion_steps"]
     return {
         "schema_version": MOTION_INTENT_V4_SCHEMA_VERSION,
         "profile_id": profile.get("profile_id"),
@@ -89,7 +89,7 @@ def build_ardy_motion_intent(
         "model_id": profile.get("model_id"),
         "mode": "expressive",
         "intent_tags": ["ardy_body_motion"],
-        "motion_steps": steps,
+        "motion_steps": motion_steps,
         "expression_intensity": dict(expression_intensity or build_expression_intensity(
             tendency or {}, expression_intensity_settings,
         )),
