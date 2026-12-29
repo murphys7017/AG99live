@@ -69,7 +69,7 @@ WebSocketTransport
 | `middleware/interaction_motion/` | AG99 Persona、动作 Provider 选择及输出编排 | 保留为 AG99live 动作领域；动作生成不经过通用 Interaction Provider |
 | `protocol/` | 已提供 envelope、二进制帧、版本和输出段 DTO | 继续作为跨 Adapter 和前端的稳定边界 |
 
-当前代码中没有发现活动的 `<@anim>` 生成或解析路径。生产动作已经走结构化 Motion 和 `output.segment`；残留样例属于文本清洗/透传回归测试，历史审计文档中的旧描述不作为当前实现规范。
+生产动作统一走结构化 Motion 和 `output.segment`；文本输出清洗只处理系统内部提醒，不承担动作传输。
 
 ## 3. 不变的架构约束
 
@@ -78,7 +78,7 @@ WebSocketTransport
 1. **前端仍然是唯一播放时钟所有者。** Adapter、Orchestrator 和 Provider 不创建第二个音频或动作时钟。
 2. **保留当前 Turn 身份语义。** `turn_id`、`message_id`、`sequence`、Persona 分段身份和 TTS 绑定不能因拆层而重新生成或互相替代。
 3. **第一阶段不改变 `output.segment` 行为。** 新 Provider 先适配现有协议；只有协议需求明确出现时才评估版本升级。
-4. **动作只通过结构化字段传输。** 不恢复 `<@anim>`，不新增文本标记、Prompt 标签或隐式 fallback。
+4. **动作只通过结构化字段传输。** 不新增文本标记、Prompt 标签或隐式 fallback。
 5. **文本、音频和动作的失败可以独立表达。** Provider 失败不能伪造成功，也不能让 Adapter 重新猜测动作或音频状态。
 6. **中断和取消必须有唯一 owner。** 每个后台任务、监听器、WebSocket、文件和设备资源都必须由明确的生命周期持有者释放。
 7. **领域代码不依赖 AstrBot、WebSocket 或 Electron。** 宿主 API 只能通过窄接口进入 Orchestrator 和 Domain。
@@ -229,7 +229,6 @@ frontend/
 - 为一条成功文本回复、一条带 TTS 的回复、一条动作失败回复和一条被打断回复记录黄金事件序列；至少覆盖 `input.text`、`turn_started`、文本完成、TTS、Motion、`output.segment`、`control.synth_finished`、`control.playback_finished` 和 `control.turn_finished`。
 - 同时记录输入到 STT partial、STT final 到 Conversation 首 token、首 token 到首个 TTS、TTS 到 `output.segment`、`output.segment` 到前端起播的时间点；这些是后续判断 Provider 解耦是否改善延迟的基线，不把 Port 本身当作性能优化。
 - 标记 AstrBot 依赖入口：`main.py`、`platform_adapter.py`、`platform_event.py`、`runtime/state.py`、`services/speech_service.py`。
-- 将 `<@anim>` 旧路径标记为历史兼容清理项，不新增任何兼容分支。
 - 建立一条当前 AstrBot 模式的端到端验收脚本或可复用日志样本，作为后续重构对照。
 
 完成标准：不改协议、不改前端、不改运行行为，能够从源码和日志解释一轮输入如何成为一个或多个 `output.segment`。
@@ -304,11 +303,9 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 
 进程化不是本计划的前置条件，也不能改变唯一的 Turn/Segment 和播放终态规则。
 
-## 7. 历史兼容路径清理状态
+## 7. 当前动作传输状态
 
-`<@anim>` 文本动作路径已从当前生产生成和解析流程移除，不属于本计划后续实施项。审计快照中保留的说明用于还原当时状态，不作为当前兼容入口或恢复该路径的依据。
-
-后续发现生产路径仍有相关逻辑时，按实际调用关系判断是否删除；不新增兼容 wrapper、fallback 或第二条动作传输路径。
+生产动作只通过结构化 Motion 字段进入 Adapter 的编译和输出段流程。文本输出清洗与动作编译相互独立，Adapter 不从回复文本中推断动作。
 
 ## 8. 验证策略
 
@@ -364,7 +361,6 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 - 不建立新的 AG99live PluginManager、ConversationManager 或认证系统；
 - 不把所有 Provider 拆成独立服务；
 - 不把模型动作语义编译搬到后端或 Platform Adapter；
-- 不恢复 `<@anim>` 或任何文本动作标记；
 
 ## 11. 完成定义
 
@@ -374,8 +370,7 @@ Phase 2 稳定后，先做一个只处理文本的 `AstrBotConversationProvider`
 2. STT、TTS、Motion 都有明确输入、输出、取消和失败契约。
 3. Platform Adapter 只负责平台连接、会话转换和 Provider 绑定。
 4. 前端仍然是唯一播放时钟和 Live2D 执行者。
-5. `<@anim>` 不再出现在活动协议、Prompt、解析器或 fallback 中。
-6. 真实运行日志可以用同一组身份解释输入、Provider 结果、输出段和播放终态。
+5. 真实运行日志可以用同一组身份解释输入、Provider 结果、输出段和播放终态。
 
 ## 12. 当前下一步
 

@@ -28,7 +28,7 @@ sequenceDiagram
     Core->>Segments: 交付文本、TTS 与对应动作
     Segments->>Segments: 按 turn_id/message_id 聚合，按 sequence 排序
     Segments->>Segments: 将已就绪的语义动作编译成参数计划
-    Segments-->>Frontend: output.segment (schema v7)
+    Segments-->>Frontend: output.segment (schema v8)
     opt 先交付 pending 动作槽
         Segments-->>Frontend: output.segment_motion 仅补同一段的终态
     end

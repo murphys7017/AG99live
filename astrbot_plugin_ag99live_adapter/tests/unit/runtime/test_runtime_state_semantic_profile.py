@@ -158,7 +158,7 @@ def test_runtime_state_invalidates_old_scan_cache_version(
                 "schema_version": "live2d_runtime_cache.v3",
                 "scan_cache": {
                     # This was the cache marker used while model snapshots still
-                    # contained ag99.voice_following_profile.v1.
+                    # contained an obsolete voice-following profile marker.
                     "cache_version": "voice_following_tuning.v2",
                     "live2d_dir_md5": "sig-current",
                     "base_url": "http://127.0.0.1:12397",

@@ -94,6 +94,6 @@ def test_output_audio_frame_requires_incremental_output_v2(install_fake_astrbot)
     frame = build_output_audio_frame(metadata, b"\x01\x00")
     assert frame
 
-    metadata["schema_version"] = "olv.incremental_output.v1"
+    metadata["schema_version"] = "olv.incremental_output.invalid"
     with pytest.raises(BinaryAudioFrameError, match="output_audio_format_invalid"):
         build_output_audio_frame(metadata, b"\x01\x00")

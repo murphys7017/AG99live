@@ -207,11 +207,7 @@ class OutputSegmentCoordinator:
     def release_audio_credit(self, *, turn_id: str, payload: dict[str, Any]) -> None:
         writers = self._incremental_outputs.get(turn_id, {})
         persona_result_id = str(payload.get("persona_result_id") or "").strip()
-        writer = writers.get(persona_result_id) if persona_result_id else None
-        if writer is None and not persona_result_id and len(writers) == 1:
-            # Older desktop clients scoped credit only by Turn. Keep that
-            # protocol compatible while still rejecting ambiguous late credit.
-            writer = next(iter(writers.values()))
+        writer = writers.get(persona_result_id)
         if writer is None:
             return  # Late credit for an already retired Turn grants nothing.
         writer.release_audio_credit(

@@ -104,7 +104,7 @@ sequenceDiagram
             Segment->>Compiler: 校验、预算、时序、Profile 参数映射
             Compiler-->>Segment: 参数计划或明确失败
         end
-        Segment->>Inbound: output.segment (schema v7)<br/>唯一 text / audio URL / motion / speech / images 完整 slots
+        Segment->>Inbound: output.segment (schema v8)<br/>唯一 text / audio URL / motion / speech / images 完整 slots
         Segment->>Observations: 记录 assistant_output 与 motion slot
         Inbound->>Inbound: parser 校验信封、身份与 slot 结构
         alt 信封或 slot 结构非法

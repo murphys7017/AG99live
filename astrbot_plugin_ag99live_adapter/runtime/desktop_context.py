@@ -8,9 +8,8 @@ from collections.abc import Iterable
 from typing import Any
 
 
-# Keep this value stable across the Adapter/Core boundary.  AstrBot treats the
-# marker as an optional event extra so older Core builds keep their existing
-# behavior until the new prompt projection is deployed.
+# Keep this value stable across the Adapter/Core boundary. AstrBot treats the
+# marker as an event extra used by the prompt projection.
 DESKTOP_CONTEXT_ALLOWED_EXTRA_KEY = "interaction.desktop_context_allowed"
 DESKTOP_CONTEXT_MATCHED_KEY_EXTRA_KEY = "interaction.desktop_context_matched"
 

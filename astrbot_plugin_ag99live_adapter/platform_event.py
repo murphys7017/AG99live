@@ -175,9 +175,8 @@ class OLVPetPlatformEvent(AstrMessageEvent):
                     "_interaction_persona_segment_stream_requested",
                     True,
                 )
-                # The Core producer may opt into the connection-bound
-                # incremental writer. Keep this separate from the existing
-                # segment-stream gate so older Core builds can still fall back.
+                # The Core producer opts into the connection-bound
+                # incremental writer through the same segment-stream gate.
                 self.set_extra(
                     "_interaction_incremental_output_requested",
                     True,
