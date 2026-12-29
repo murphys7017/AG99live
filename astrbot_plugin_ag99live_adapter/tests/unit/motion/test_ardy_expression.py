@@ -121,6 +121,55 @@ def test_ardy_expression_converts_flat_timed_axes_to_runtime_motion_steps(
     }
 
 
+def test_ardy_expression_prompt_preserves_bidirectional_body_sequence(
+    install_fake_astrbot,
+    monkeypatch,
+) -> None:
+    install_fake_astrbot()
+    from astrbot_plugin_ag99live_adapter.middleware.interaction_motion import (
+        ardy_expression,
+    )
+
+    captured: dict[str, str] = {}
+
+    async def read_model_output(*_args, **kwargs) -> str:
+        captured["system_prompt"] = kwargs["system_prompt"]
+        captured["prompt"] = kwargs["prompt"]
+        return json.dumps({
+            "body_prompt": (
+                "A person smoothly turns their head to the left, passes through "
+                "center, then turns to the right in one continuous motion and "
+                "settles near center."
+            ),
+            "face_steps": [],
+        })
+
+    monkeypatch.setattr(ardy_expression, "read_text_chat_stream", read_model_output)
+    result = asyncio.run(
+        ardy_expression.plan_ardy_expression(
+            provider=object(),
+            prepared_context=SimpleNamespace(
+                current_user_text="左右扭头。",
+                persona_guidance={},
+                contexts=(),
+            ),
+            profile=_profile(),
+            assistant_text="好，我来左右转一下。",
+            segment_intent={"actions": ["左右扭头"], "tendency": {}},
+            timeout_seconds=1,
+            turn_id="turn-sequence",
+            segment_index=0,
+        )
+    )
+
+    assert result.body_error == ""
+    assert result.body_prompt is not None
+    assert "左右扭头" in captured["prompt"]
+    assert "先清楚地向左转头" in captured["system_prompt"]
+    assert "不要只写“turns their head to the left”" in captured["system_prompt"]
+    assert "经过中间位置" in captured["system_prompt"]
+
+
 def test_ardy_body_angle_maps_to_full_semantic_axis_range_and_clamps(
     install_fake_astrbot,
 ) -> None:

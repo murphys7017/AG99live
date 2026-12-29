@@ -185,11 +185,10 @@ class ArdyDialogue:
                 timeout=budget_seconds,
             )
 
-            async def generate_one(
+            async def plan_one(
                 frame: PersonaExpressionFrame,
-            ) -> tuple[int, _DialogueMaterial]:
+            ) -> tuple[int, ArdyExpressionPlan]:
                 index = frame.identity.segment_index
-                future = result_futures[index]
                 try:
                     async with concurrency_gate:
                         plan = await plan_ardy_expression(
@@ -211,13 +210,6 @@ class ArdyDialogue:
                             turn_id=turn_id,
                             segment_index=index,
                         )
-                        material = await self._materialize(
-                            plan,
-                            index=index,
-                            turn_id=turn_id,
-                            result_id=result_id,
-                            tendency=frame.tendency,
-                        )
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - Settle this segment independently.
@@ -230,11 +222,8 @@ class ArdyDialogue:
                         index,
                         reason,
                     )
-                    material = self._failed_material(reason)
-
-                if not future.done():
-                    future.set_result(material)
-                return index, material
+                    plan = ArdyExpressionPlan(None, [], reason, reason)
+                return index, plan
 
             try:
                 configured_concurrency = int(
@@ -251,7 +240,7 @@ class ArdyDialogue:
 
             tasks = [
                 asyncio.create_task(
-                    generate_one(frame),
+                    plan_one(frame),
                     name=(
                         f"ag99live-ardy-expression-{result_id[:10]}-"
                         f"{frame.identity.segment_index}"
@@ -260,6 +249,7 @@ class ArdyDialogue:
                 for frame in frame_items
                 if frame.speech and frame.speech.strip()
             ]
+            planned: dict[int, tuple[PersonaExpressionFrame, ArdyExpressionPlan]] = {}
             if tasks:
                 completed = await asyncio.gather(*tasks, return_exceptions=True)
                 for value in completed:
@@ -274,10 +264,102 @@ class ArdyDialogue:
                             value,
                         )
                         continue
-                    index, material = value
-                    future = result_futures[index]
-                    if not future.done():
-                        future.set_result(material)
+                    index, plan = value
+                    planned[index] = (
+                        next(
+                            frame
+                            for frame in frame_items
+                            if frame.identity.segment_index == index
+                        ),
+                        plan,
+                    )
+
+            # Planning may run in parallel, but ARDY body generation must be
+            # submitted as one ordered session. Otherwise each Persona segment
+            # can reset the CLI or interleave with another turn before its
+            # predecessor has established the continuous pose history.
+            body_indexes: list[int] = []
+            body_requests: list[tuple[str, str]] = []
+            body_features: dict[int, Any] = {}
+            body_errors: dict[int, str] = {}
+            for index in sorted(planned):
+                plan = planned[index][1]
+                if plan.body_error or plan.body_prompt is None:
+                    continue
+                if self._settings_error:
+                    body_errors[index] = self._settings_error[:512]
+                elif self._settings is None or not self._settings.enabled:
+                    body_errors[index] = "ardy_motion_disabled"
+                else:
+                    body_indexes.append(index)
+                    body_requests.append((plan.body_prompt, uuid4().hex))
+
+            if body_requests:
+                try:
+                    client = getattr(self._adapter, "ardy_service", None)
+                    if client is None:
+                        raise ArdyMotionError("ardy_service_client_unavailable")
+                    sequence_results = await client.generate_sequence(
+                        body_requests,
+                        self._settings,
+                    )
+                    if len(sequence_results) != len(body_indexes):
+                        raise ArdyMotionError("ardy_service_sequence_result_invalid")
+                    for index, result in zip(
+                        body_indexes,
+                        sequence_results,
+                        strict=True,
+                    ):
+                        if isinstance(result, BaseException):
+                            body_errors[index] = _reason(result)[:512]
+                            continue
+                        try:
+                            body_features[index] = normalize_ardy_chunk(result)
+                            logger.debug(
+                                "ARDY body sequence chunk turn_id=%s "
+                                "persona_result_id=%s segment_index=%s "
+                                "start_frame=%s",
+                                turn_id,
+                                result_id,
+                                index,
+                                result.get("start_frame"),
+                            )
+                        except Exception as exc:  # noqa: BLE001 - Settle this segment.
+                            body_errors[index] = _reason(exc)[:512]
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - Body is optional material.
+                    reason = _reason(exc)[:512]
+                    for index in body_indexes:
+                        body_errors[index] = reason
+
+            for index, (frame, plan) in sorted(planned.items()):
+                future = result_futures[index]
+                try:
+                    material = await self._materialize(
+                        plan,
+                        index=index,
+                        turn_id=turn_id,
+                        result_id=result_id,
+                        tendency=frame.tendency,
+                        body_features=body_features.get(index),
+                        body_error=body_errors.get(index, ""),
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - Settle this segment independently.
+                    reason = _reason(exc)
+                    logger.warning(
+                        "ARDY segment materialization failed turn_id=%s "
+                        "persona_result_id=%s segment_index=%s reason=%s",
+                        turn_id,
+                        result_id,
+                        index,
+                        reason,
+                    )
+                    material = self._failed_material(reason)
+                if not future.done():
+                    future.set_result(material)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - A failed new mode never falls back.
@@ -350,31 +432,10 @@ class ArdyDialogue:
         turn_id: str,
         result_id: str,
         tendency: Mapping[str, Any],
+        body_features: Any | None,
+        body_error: str,
     ) -> _DialogueMaterial:
-        body_features = None
-        body_error = plan.body_error[:512] if plan.body_error else ""
-        if body_error or plan.body_prompt is None:
-            pass
-        elif self._settings_error:
-            body_error = self._settings_error[:512]
-        elif self._settings is None or not self._settings.enabled:
-            body_error = "ardy_motion_disabled"
-        else:
-            try:
-                client = getattr(self._adapter, "ardy_service", None)
-                if client is None:
-                    raise ArdyMotionError("ardy_service_client_unavailable")
-                chunk = await client.generate_one(
-                    plan.body_prompt,
-                    self._settings,
-                    request_id=uuid4().hex,
-                    isolated=True,
-                )
-                body_features = normalize_ardy_chunk(chunk)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - Face may still be delivered.
-                body_error = _reason(exc)[:512]
+        normalized_body_error = str(body_error or plan.body_error or "")[:512]
 
         face_error = plan.face_error[:512] if plan.face_error else ""
         intent = None
@@ -397,21 +458,27 @@ class ArdyDialogue:
                 )
             except (TypeError, ValueError, KeyError) as exc:
                 failure_reason = f"ardy_motion_intent_invalid:{type(exc).__name__}"
-        elif body_error or face_error:
-            failure_reason = body_error or face_error
+        elif normalized_body_error or face_error:
+            failure_reason = normalized_body_error or face_error
 
-        if body_error or face_error or failure_reason:
+        if normalized_body_error or face_error or failure_reason:
             logger.warning(
                 "ARDY segment material settled turn_id=%s persona_result_id=%s "
                 "segment_index=%s body_reason=%s face_reason=%s intent_reason=%s",
                 turn_id,
                 result_id,
                 index,
-                body_error,
+                normalized_body_error,
                 face_error,
                 failure_reason,
             )
-        return _DialogueMaterial(intent=intent, failure_reason=failure_reason or (body_error if intent is None else ""))
+        return _DialogueMaterial(
+            intent=intent,
+            failure_reason=(
+                failure_reason
+                or (normalized_body_error if intent is None else "")
+            ),
+        )
 
     def _future(
         self,

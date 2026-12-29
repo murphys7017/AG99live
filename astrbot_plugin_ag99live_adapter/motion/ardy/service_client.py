@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NewType
 from urllib.parse import urlsplit
@@ -252,6 +252,7 @@ class ArdyMotionServiceClient:
         self._session: tuple[str, str] | None = None
         self._next_start_frame = 0
         self._active_request: _QueuedArdyRequest | None = None
+        self._sequence_lock = asyncio.Lock()
         self._closed = False
 
     async def generate_one(
@@ -266,9 +267,69 @@ class ArdyMotionServiceClient:
         if not settings.enabled:
             raise ArdyMotionError("ardy_motion_disabled")
         normalize_ardy_service_url(settings.service_url)
+        async with self._sequence_lock:
+            return await self._generate_one_locked(
+                normalized_prompt,
+                settings,
+                request_id=request_id,
+                isolated=isolated,
+            )
+
+    async def generate_sequence(
+        self,
+        requests: Sequence[tuple[str, str]],
+        settings: ArdyMotionSettings,
+    ) -> tuple[ValidatedArdyChunk | Exception, ...]:
+        """Generate one ordered ARDY session without interleaving other turns.
+
+        The first accepted body request starts an isolated CLI session. Later
+        requests in this sequence use the same continuous ARDY session so the
+        service can preserve the motion history between Persona segments.
+        """
+        if not settings.enabled:
+            raise ArdyMotionError("ardy_motion_disabled")
+        normalize_ardy_service_url(settings.service_url)
+        normalized_requests = tuple(
+            (normalize_ardy_prompt(prompt), str(request_id))
+            for prompt, request_id in requests
+        )
+        if not normalized_requests:
+            return ()
+
+        results: list[ValidatedArdyChunk | Exception] = []
+        async with self._sequence_lock:
+            isolated = True
+            for prompt, request_id in normalized_requests:
+                try:
+                    results.append(
+                        await self._generate_one_locked(
+                            prompt,
+                            settings,
+                            request_id=request_id,
+                            isolated=isolated,
+                        )
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - Preserve per-segment failure.
+                    results.append(exc)
+                    # The failed request closes the connection. The next body
+                    # request must explicitly start a fresh CLI session.
+                    isolated = True
+                else:
+                    isolated = False
+        return tuple(results)
+
+    async def _generate_one_locked(
+        self,
+        normalized_prompt: str,
+        settings: ArdyMotionSettings,
+        *,
+        request_id: str,
+        isolated: bool,
+    ) -> ValidatedArdyChunk:
         if self._closed:
             raise ArdyMotionError("ardy_service_client_closed")
-
         loop = asyncio.get_running_loop()
         queue = self._ensure_worker()
         future: asyncio.Future[ValidatedArdyChunk] = loop.create_future()
