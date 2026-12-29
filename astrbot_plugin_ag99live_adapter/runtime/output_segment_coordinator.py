@@ -11,11 +11,14 @@ from uuid import uuid4
 
 from astrbot.api import logger
 
+from ..motion.ardy.semantic_intent import (
+    MAX_ARDY_MOTION_STEPS,
+    estimate_ardy_text_duration_ms,
+)
 from ..motion.compiler import MotionPlanService
-from ..motion.ardy.semantic_intent import estimate_ardy_text_duration_ms
 from ..motion.material_composer import MaterialMotionComposer
 from ..motion.material_recipe import select_material_recipe
-from ..motion.motion_intent import normalize_motion_intent_payload
+from ..motion.motion_intent import MAX_MOTION_STEPS, normalize_motion_intent_payload
 from ..motion.output_sanitizer import (
     sanitize_assistant_output_segment_text,
     sanitize_assistant_output_text,
@@ -61,6 +64,7 @@ from .message_utils import (
 )
 from .motion_observation_recorder import MotionObservationRecorder
 from .output_segment import (
+    ARDY_MOTION_SOURCE,
     PendingOutputSegment,
 )
 from .persona_lifecycle import PersonaSegmentIdentity, PersonaTurnIdentity
@@ -1392,7 +1396,10 @@ class OutputSegmentCoordinator:
         payload = segment.motion_payload
         expression_intensity = payload.get("expression_intensity")
         if resolve_motion_payload_schema_version(payload) == MOTION_INTENT_V4_SCHEMA_VERSION:
-            payload = normalize_motion_intent_payload(payload)
+            payload = normalize_motion_intent_payload(
+                payload,
+                max_steps=_motion_step_limit(segment.motion_source),
+            )
             if isinstance(expression_intensity, dict):
                 payload["expression_intensity"] = dict(expression_intensity)
         message_type = resolve_engine_motion_message_type(payload)
@@ -1455,6 +1462,7 @@ class OutputSegmentCoordinator:
                 payload,
                 source=str(slot.get("source") or "provider"),
                 motion_source=segment.motion_source,
+                max_motion_steps=_motion_step_limit(segment.motion_source),
                 assistant_text=segment.semantic_text or segment.text,
                 target_duration_ms=target_duration_ms,
                 speech_active=audio_slot.get("state") == "present",
@@ -1636,6 +1644,14 @@ class OutputSegmentCoordinator:
                 self._cached_audio_duration_waiters[key] = waiter
             await waiter.wait()
         return self._cached_audio_duration_ms.get(key)
+
+
+def _motion_step_limit(motion_source: str | None) -> int:
+    return (
+        MAX_ARDY_MOTION_STEPS
+        if motion_source == ARDY_MOTION_SOURCE
+        else MAX_MOTION_STEPS
+    )
 
 
 def _require_segment_sequence(value: Any) -> int:

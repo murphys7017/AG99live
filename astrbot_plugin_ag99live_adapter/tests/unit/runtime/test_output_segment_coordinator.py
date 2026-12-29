@@ -529,3 +529,61 @@ def test_motion_slot_serializes_compiled_plan_identity_and_performance_warning(
     assert slot["payload"]["diagnostics"]["warnings"] == [
         "performance_budget_axes_truncated:1"
     ]
+
+
+def test_ardy_motion_slot_accepts_more_steps_than_generic_provider(
+    install_fake_astrbot,
+    monkeypatch,
+) -> None:
+    install_fake_astrbot()
+    _install_message_component_stubs(monkeypatch)
+    importlib.reload(importlib.import_module(
+        "astrbot_plugin_ag99live_adapter.runtime.message_utils"
+    ))
+    from astrbot_plugin_ag99live_adapter.runtime.output_segment import (
+        PendingOutputSegment,
+    )
+    module = importlib.import_module(
+        "astrbot_plugin_ag99live_adapter.runtime.output_segment_coordinator"
+    )
+    module = importlib.reload(module)
+    OutputSegmentCoordinator = module.OutputSegmentCoordinator
+
+    coordinator = object.__new__(OutputSegmentCoordinator)
+    coordinator.motion_plan_service = _motion_plan_service()
+    payload = {
+        "schema_version": "engine.motion_intent.v4",
+        "model_id": "model-1",
+        "profile_id": "profile-1",
+        "profile_revision": 1,
+        "mode": "expressive",
+        "intent_tags": ["ardy_body_motion"],
+        "motion_steps": [
+            {"axis_values": {"head_yaw": index * 5}, "ms": 100}
+            for index in range(10)
+        ],
+    }
+    ardy_segment = PendingOutputSegment(
+        turn_id="turn-ardy",
+        message_id="message-ardy",
+        semantic_text="A longer reply.",
+    )
+    ardy_segment.merge_ardy_dialogue({"intent": payload})
+    source_slot = coordinator.build_motion_slot(ardy_segment)
+    compiled_slot = coordinator.compile_motion_slot(
+        ardy_segment,
+        source_slot,
+        {"state": "absent"},
+    )
+
+    assert source_slot["state"] == "present"
+    assert compiled_slot["state"] == "present"
+    assert compiled_slot["message_type"] == "engine.parameter_plan"
+
+    provider_segment = PendingOutputSegment(
+        turn_id="turn-provider",
+        message_id="message-provider",
+    )
+    provider_segment.merge_motion(payload=payload, mode="expressive", source="provider")
+    with pytest.raises(ValueError, match="motion_steps_count_invalid"):
+        coordinator.build_motion_slot(provider_segment)

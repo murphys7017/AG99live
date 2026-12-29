@@ -8,6 +8,7 @@ from typing import Any
 from ...prompts.expression_intensity import build_expression_intensity
 from ...protocol.schema_versions import MOTION_INTENT_V4_SCHEMA_VERSION
 from ..ardy.normalizer import BODY_FEATURE_ROTATIONS
+from ..ardy.semantic_intent import MAX_ARDY_FACE_STEPS
 from ..payload_validation import find_out_of_range_axis_values
 from ..provider_contract import expression_record
 from .contracts import MotionCompileResult
@@ -57,7 +58,7 @@ def ardy_face_record(
     axes: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Validate nonempty sparse steps at both the provider and compiler boundaries."""
-    record = expression_record(face_steps)
+    record = expression_record(face_steps, max_steps=MAX_ARDY_FACE_STEPS)
     steps = record["motion_steps"]
     used = {axis_id for step in steps for axis_id in step["axis_values"]}
     if not used:
@@ -129,6 +130,7 @@ def compile_ardy_face(
             },
             source="ardy_face",
             motion_source="independent_provider",
+            max_motion_steps=MAX_ARDY_FACE_STEPS,
             assistant_text=assistant_text,
             target_duration_ms=target_duration_ms,
             speech_active=False,

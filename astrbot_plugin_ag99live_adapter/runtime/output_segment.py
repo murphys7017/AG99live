@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 PASSIVE_BEHAVIOR_MOTION_SOURCE = "neurobrain_passive_stream"
+ARDY_MOTION_SOURCE = "ardy_semantic_intent"
 
 
 class OutputSegmentConflictError(ValueError):
@@ -185,7 +186,7 @@ class PendingOutputSegment:
             self.merge_motion(
                 payload=deepcopy(intent),
                 mode=str(intent.get("mode") or "expressive"),
-                source="ardy_semantic_intent",
+                source=ARDY_MOTION_SOURCE,
             )
         elif failure_reason:
             self.merge_motion_failure(failure_reason)

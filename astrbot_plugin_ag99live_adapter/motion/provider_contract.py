@@ -12,7 +12,11 @@ from .motion_intent import (
 )
 
 
-def expression_record(value: Any) -> dict[str, Any]:
+def expression_record(
+    value: Any,
+    *,
+    max_steps: int = MAX_MOTION_STEPS,
+) -> dict[str, Any]:
     """Expand the model's sparse timed poses into the runtime envelope."""
     if not isinstance(value, list):
         raise ValueError("expression_array_required")
@@ -23,7 +27,7 @@ def expression_record(value: Any) -> dict[str, Any]:
         steps.append({"ms": point["ms"], "axis_values": {
             axis: target for axis, target in point.items() if axis != "ms"
         }})
-    normalized, reason = normalize_motion_steps(steps)
+    normalized, reason = normalize_motion_steps(steps, max_steps=max_steps)
     if normalized is None:
         raise ValueError(reason)
     return {"motion_steps": normalized, "intent_tags": ["动作"]}

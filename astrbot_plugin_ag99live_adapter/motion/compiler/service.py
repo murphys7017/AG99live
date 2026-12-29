@@ -18,7 +18,7 @@ from .performance_governor import govern_semantic_motion
 from .sequence_tracks import compile_sequence_tracks
 from .speech_pose import compile_speech_pose_tracks
 from .timing import resolve_motion_timing
-from ..motion_intent import normalize_motion_intent_payload
+from ..motion_intent import MAX_MOTION_STEPS, normalize_motion_intent_payload
 from ...protocol.motion_runtime_context import validate_motion_runtime_context
 from ...protocol.schema_versions import (
     MOTION_INTENT_V4_SCHEMA_VERSION,
@@ -242,6 +242,7 @@ class MotionPlanService:
         *,
         source: str,
         motion_source: str | None,
+        max_motion_steps: int = MAX_MOTION_STEPS,
         assistant_text: str,
         speech_cues: tuple[Mapping[str, Any], ...] = (),
         target_duration_ms: int | None = None,
@@ -252,7 +253,10 @@ class MotionPlanService:
     ) -> MotionCompileResult:
         """Compile a normalized motion_steps intent into a parameter plan."""
         try:
-            intent = normalize_motion_intent_payload(payload)
+            intent = normalize_motion_intent_payload(
+                payload,
+                max_steps=max_motion_steps,
+            )
         except ValueError as exc:
             return _failure(
                 f"motion_intent_invalid:{exc}",

@@ -99,17 +99,25 @@ def resolve_selected_voice_following_profile(
     return None
 
 
-def normalize_motion_intent_payload(intent: Any) -> dict[str, Any]:
+def normalize_motion_intent_payload(
+    intent: Any,
+    *,
+    max_steps: int = MAX_MOTION_STEPS,
+) -> dict[str, Any]:
     if not isinstance(intent, dict):
         raise ValueError("intent_not_object")
 
     schema_version = str(intent.get("schema_version") or "").strip()
     if schema_version == MOTION_INTENT_V4_SCHEMA_VERSION:
-        return normalize_motion_intent_v4_payload(intent)
+        return normalize_motion_intent_v4_payload(intent, max_steps=max_steps)
     raise ValueError("invalid_schema_version")
 
 
-def normalize_motion_intent_v4_payload(intent: Any) -> dict[str, Any]:
+def normalize_motion_intent_v4_payload(
+    intent: Any,
+    *,
+    max_steps: int = MAX_MOTION_STEPS,
+) -> dict[str, Any]:
     if not isinstance(intent, dict):
         raise ValueError("intent_not_object")
     if str(intent.get("schema_version") or "").strip() != MOTION_INTENT_V4_SCHEMA_VERSION:
@@ -144,7 +152,7 @@ def normalize_motion_intent_v4_payload(intent: Any) -> dict[str, Any]:
     if execution_shape_count > 1:
         raise ValueError("motion_execution_shape_conflict")
     normalized_steps = (
-        _normalize_motion_steps(intent.get("motion_steps"))
+        _normalize_motion_steps(intent.get("motion_steps"), max_steps=max_steps)
         if has_motion_steps
         else None
     )
@@ -257,8 +265,12 @@ def normalize_motion_axis_values(
     return normalized_values, rejected_values
 
 
-def _normalize_motion_steps(value: Any) -> list[dict[str, Any]]:
-    normalized_steps, error = normalize_motion_steps(value)
+def _normalize_motion_steps(
+    value: Any,
+    *,
+    max_steps: int = MAX_MOTION_STEPS,
+) -> list[dict[str, Any]]:
+    normalized_steps, error = normalize_motion_steps(value, max_steps=max_steps)
     if error:
         raise ValueError(error)
     if normalized_steps is None:
@@ -268,11 +280,18 @@ def _normalize_motion_steps(value: Any) -> list[dict[str, Any]]:
 
 def normalize_motion_steps(
     value: Any,
+    *,
+    max_steps: int = MAX_MOTION_STEPS,
 ) -> tuple[list[dict[str, Any]] | None, str]:
-    if not isinstance(value, list) or len(value) < MIN_MOTION_STEPS:
+    if (
+        type(max_steps) is not int
+        or max_steps < MIN_MOTION_STEPS
+        or not isinstance(value, list)
+        or len(value) < MIN_MOTION_STEPS
+    ):
         return None, "motion_steps_count_invalid"
     normalized_steps: list[dict[str, Any]] = []
-    if len(value) > MAX_MOTION_STEPS:
+    if len(value) > max_steps:
         return None, "motion_steps_count_invalid"
     elapsed_ms = 0
     for index, step in enumerate(value):
@@ -349,9 +368,13 @@ def _coerce_finite_number(value: Any) -> float | None:
     return number
 
 
-def validate_motion_intent_payload(intent: Any) -> tuple[bool, str]:
+def validate_motion_intent_payload(
+    intent: Any,
+    *,
+    max_steps: int = MAX_MOTION_STEPS,
+) -> tuple[bool, str]:
     try:
-        normalize_motion_intent_payload(intent)
+        normalize_motion_intent_payload(intent, max_steps=max_steps)
     except ValueError as exc:
         return False, str(exc)
     return True, ""

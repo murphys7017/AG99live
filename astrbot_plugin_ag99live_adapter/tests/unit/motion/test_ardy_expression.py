@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import math
 from types import SimpleNamespace
 
 
@@ -38,7 +40,7 @@ def _body_axis() -> dict:
     }
 
 
-def _body_features():
+def _body_features(yaw_values=None):
     from astrbot_plugin_ag99live_adapter.motion.ardy.normalizer import (
         BODY_MOTION_FEATURE_SCHEMA,
         BodyMotionFeatureTrack,
@@ -49,7 +51,8 @@ def _body_features():
         ARDY_FRAME_COUNT,
     )
 
-    yaw_values = (0.0,) * (ARDY_FRAME_COUNT - 1) + (45.0,)
+    if yaw_values is None:
+        yaw_values = (0.0,) * (ARDY_FRAME_COUNT - 1) + (45.0,)
     return BodyMotionFeatureTrack(
         schema_version=BODY_MOTION_FEATURE_SCHEMA,
         source_schema=ARDY_CHUNK_SCHEMA,
@@ -114,3 +117,98 @@ def test_ardy_expression_converts_flat_timed_axes_to_runtime_motion_steps(
         "gaze_x": 65.0,
         "head_yaw": 80.0,
     }
+
+
+def test_ardy_body_track_uses_adaptive_nonuniform_keyframes(
+    install_fake_astrbot,
+) -> None:
+    install_fake_astrbot()
+    from astrbot_plugin_ag99live_adapter.motion.ardy.semantic_intent import (
+        build_ardy_motion_intent,
+    )
+    from astrbot_plugin_ag99live_adapter.motion.ardy.service_client import (
+        ARDY_FRAME_COUNT,
+    )
+
+    profile = _profile()
+    profile["axes"].append(_body_axis())
+    yaw_values = tuple(
+        45.0 * math.sin(6.0 * math.pi * index / (ARDY_FRAME_COUNT - 1))
+        for index in range(ARDY_FRAME_COUNT)
+    )
+    intent = build_ardy_motion_intent(
+        profile=profile,
+        body_features=_body_features(yaw_values),
+        face_steps=[
+            {"ms": 300, "gaze_x": 65},
+            {"ms": 700},
+        ],
+    )
+
+    steps = intent["motion_steps"]
+    durations = [step["ms"] for step in steps]
+    end_times = []
+    elapsed = 0
+    for duration in durations:
+        elapsed += duration
+        end_times.append(elapsed)
+
+    assert len(steps) > 8
+    assert len(set(durations)) > 1
+    assert sum(durations) == 2000
+    assert 600 in end_times
+    assert max(step["axis_values"].get("head_yaw", 50) for step in steps) > 79
+    assert min(step["axis_values"].get("head_yaw", 50) for step in steps) < 21
+
+
+def test_ardy_face_plan_accepts_more_than_eight_sparse_steps(
+    install_fake_astrbot,
+    monkeypatch,
+) -> None:
+    install_fake_astrbot()
+    from astrbot_plugin_ag99live_adapter.middleware.interaction_motion import (
+        ardy_expression,
+    )
+    from astrbot_plugin_ag99live_adapter.motion.ardy.semantic_intent import (
+        MAX_ARDY_FACE_STEPS,
+        build_ardy_motion_intent,
+    )
+
+    face_steps = [
+        {"ms": 100, "gaze_x": 40 + index * 2}
+        for index in range(12)
+    ]
+
+    async def read_model_output(*_args, **_kwargs) -> str:
+        return json.dumps({
+            "body_prompt": None,
+            "face_steps": face_steps,
+        })
+
+    monkeypatch.setattr(ardy_expression, "read_text_chat_stream", read_model_output)
+    result = asyncio.run(
+        ardy_expression.plan_ardy_expression(
+            provider=object(),
+            prepared_context=SimpleNamespace(
+                current_user_text="看向左边。",
+                persona_guidance={},
+                contexts=(),
+            ),
+            profile=_profile(),
+            assistant_text="我看一下。",
+            segment_intent={"actions": [], "tendency": {}},
+            timeout_seconds=1,
+        )
+    )
+
+    assert MAX_ARDY_FACE_STEPS == 40
+    assert result.face_error == ""
+    assert len(result.face_steps) == 12
+    assert f"最多 {MAX_ARDY_FACE_STEPS} 步" in ardy_expression.ARDY_EXPRESSION_SYSTEM_PROMPT
+
+    intent = build_ardy_motion_intent(
+        profile=_profile(),
+        body_features=None,
+        face_steps=result.face_steps,
+    )
+    assert len(intent["motion_steps"]) == 12
