@@ -7,7 +7,7 @@
 方向更新：C++ Native Runtime 已归类为旧版实现；本文中的 TS/C++ 对照和移植任务不再是当前路线。当前功能开发与表现验收以 TypeScript/Electron 和 Python Adapter 为准，未来 C++ 重建另行立项。
 历史记录性质：本文曾记录 D3D11/Cubism、参数混音、语音随动、交互贡献和参数计划执行进入旧版 C++ 的情况；这些实现状态不代表当前产品能力。
 
-当前 Adapter 的 `output.segment.payload.speech` slot 固定为 `absent`；本文对 Native speech cues 的解析与渲染讨论属于旧版协议/Native 设计记录，不表示当前 AG99 Persona `segments[].speech` 会作为该 slot 发送。Persona 分段与逐段动作/TTS 关联见[动作生成与 Persona 分段关联](../01-架构与结构/07-动作生成与Persona分段关联.md)。
+当前 Adapter 的 `output.segment.payload.speech` slot 固定为 `absent`；本文对 Native speech cues 的解析与渲染讨论属于独立设计记录，不表示当前 AG99 Persona `segments[].speech` 会作为该 slot 发送。Persona 分段与逐段动作/TTS 关联见[动作生成与 Persona 分段关联](../01-架构与结构/07-动作生成与Persona分段关联.md)。
 
 ---
 
@@ -400,7 +400,7 @@ runtime-core 的 Native 头文件已经由 CMake 从 manifest 生成，`check_pr
   含 speech cues 与无 speech 两条路径),连同**由现役 TS 实现产出的**期望
   `engine.parameter_plan.v3`。
 - **V-2** 断言:同一输入下 C++ 产出与期望**逐字段相同**(含 diagnostics.warnings 顺序)。
-- **V-3** 负例语料:旧协议字段、重复 `parameter_id`、keyframe 越界、
+- **V-3** 负例语料:不支持的动作字段、重复 `parameter_id`、keyframe 越界、
   spring 参数越界、expression 与参数冲突 —— 断言**拒绝行为与 reason 字符串**两侧一致。
 
 ### 9.2 运行期轨迹比对

@@ -52,7 +52,7 @@ def test_recording_store_persists_inspects_and_deletes_a_take(tmp_path) -> None:
             vts_version="1.0",
             model_id=discovery.model_id,
             model_name=discovery.model_name,
-            target_contract={"axis_levels": {"allowed_axes": []}},
+            target_contract={"protocol": "ag99live.timed_ms.v1"},
         )
         store.save_parameter_catalog(session_id, discovery)
         take_id = store.create_take(
@@ -99,7 +99,11 @@ def test_recording_store_persists_inspects_and_deletes_a_take(tmp_path) -> None:
             take_id,
             review_status="accepted",
             context={"prompt": "摇头后恢复", "action_kind": "motion_steps"},
-            target={"motion_steps": [{"axis": "head_yaw", "level": 0.5}]},
+            target={
+                "motion_steps": [
+                    {"axis_values": {"head_yaw": 65.0}, "ms": 400},
+                ]
+            },
             reviewer_note="可用于序列动作训练",
         )
         store.save_audio_source(

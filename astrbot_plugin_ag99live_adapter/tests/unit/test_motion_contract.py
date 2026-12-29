@@ -402,7 +402,7 @@ def test_axis_values_accept_continuous_numbers() -> None:
         "axis_values": {"head_yaw": 18.4, "body_yaw": 6.25, "gaze_x": 0.31},
         "ms": 400,
     }]
-    assert "axis_levels" not in normalized
+    assert "motion_steps" in normalized
 
 
 def test_axis_values_reject_non_finite_and_non_number_values() -> None:
@@ -420,7 +420,7 @@ def test_axis_values_reject_non_finite_and_non_number_values() -> None:
             sanitize_reason_fragment=lambda value: str(value),
         )
         assert normalized is None, f"{bad!r} should be rejected"
-        assert "axis_values" in reason
+        assert "motion_step" in reason
 
 
 def test_axis_values_outside_value_range_are_rejected() -> None:
@@ -454,17 +454,17 @@ def test_axis_values_outside_value_range_are_rejected() -> None:
     assert normalized_ok is not None, reason_ok
 
 
-def test_root_axis_values_and_axis_levels_are_rejected() -> None:
+def test_unsupported_motion_shape_is_rejected() -> None:
     model = _build_model()
     payload = _identity_payload(
         model,
-        axis_levels={"head_yaw": 2},
+        unexpected_field={"head_yaw": 2},
     )
 
     with pytest.raises(ValueError) as excinfo:
         normalize_motion_intent_v4_payload(payload)
 
-    assert "axis_levels_removed" in str(excinfo.value)
+    assert "unsupported_fields" in str(excinfo.value)
 
 
 def test_capability_prompt_declares_axis_values_format() -> None:
@@ -517,7 +517,7 @@ def test_reference_projection_keeps_axis_values_within_axis_range() -> None:
                 "intent_tags": ["侧看"],
                 "motion_steps": [{
                     "axis_values": {"head_yaw": 30.0},
-                    "ms": 400,
+                    "ms": 1000,
                 }],
             },
         }

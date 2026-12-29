@@ -36,7 +36,9 @@ def test_motion_lab_raw_event_store_creates_sqlite_and_inserts_events(
                     "motion_payload": {
                         "schema_version": "engine.motion_intent.v4",
                         "intent_tags": ["hello"],
-                        "axis_levels": {"head_yaw": 1},
+                        "motion_steps": [
+                            {"axis_values": {"head_yaw": 60.0}, "ms": 400},
+                        ],
                     },
                 },
             }
@@ -187,9 +189,9 @@ def test_motion_lab_store_projects_transform_trace_and_timeline_outcome(
                         "raw": {
                             "runId": "run-1",
                             "transform_trace": {
-                                "transformVersion": "semantic_motion_transform.v1",
+                                "transformVersion": "semantic_motion_transform.v7",
                                 "profileHash": "sha256:test",
-                                "rawAxisLevels": {"head_yaw": 2},
+                                "rawAxisValues": {"head_yaw": 60},
                                 "resolvedAxes": {"head_yaw": 64},
                             },
                             "timeline_outcome": {"motion": "completed"},
@@ -216,10 +218,10 @@ def test_motion_lab_store_projects_transform_trace_and_timeline_outcome(
     assert row is not None
     assert row[:3] == (
         "sha256:test",
-        "semantic_motion_transform.v1",
+        "semantic_motion_transform.v7",
         "run-1",
     )
-    assert json.loads(row[3])["rawAxisLevels"] == {"head_yaw": 2}
+    assert json.loads(row[3])["rawAxisValues"] == {"head_yaw": 60}
     assert json.loads(row[4]) == {"motion": "completed"}
     assert schema_version == ("3",)
 

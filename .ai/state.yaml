@@ -49,10 +49,10 @@ proactive_output_followup_20261118:
 
 state_meta:
   schema_version: 3
-  updated_at: '2026-12-22'
+  updated_at: '2026-12-29'
   purpose: 当前架构计划、所有权边界、不变量和验收缺口。历史里程碑保留在 Git 历史，不在此重复。
   baseline: AG99live 1.0.0
-  code_checkpoint: 337aa0b5
+  code_checkpoint: fb0efe1e
   followup_checkpoint: 400e8ad3
 
 architecture:
@@ -62,9 +62,9 @@ architecture:
     adapter: 唯一持久化配置源和单桌面 WebSocket 对端
     runtime_selection: 当前开发与验收聚焦 TS/Electron；旧 Native 源码不构成并行一致性要求
   legacy_native_scope: >-
-    Following native_runtime ownership, status, local-validation and acceptance entries
-    describe retained legacy C++ source only; they are not current TS/Adapter tasks
-    or release gates.
+    The entries prefixed with legacy_native_ and the live_acceptance block describe
+    retained C++ source only. They are historical inventory, not current TS/Adapter
+    tasks, protocol requirements, compatibility targets or release gates.
   planned_model_runtime_switching:
     status: 已记录计划，未进入实现排期
     direction: 在 AG99live TypeScript 桌面端保留 2D/Cubism 并新增可切换的 3D 模型运行时
@@ -98,52 +98,52 @@ architecture:
         - wire schema validation
         - RuntimeProtocolSession
         - typed protocol events and builders
-    native_runtime:
+    legacy_native_runtime:
       owns:
         - turn/segment/playback ledger
         - connection generation
         - terminal and playback_finished coordination
         - settings application result
         - Adapter handshake and idempotent start_mic control
-    native_transport:
+    legacy_native_transport:
       owns:
         - Native Adapter WebSocket lifetime
         - text/binary receive and send callbacks
         - reconnect URL
-    native_input:
+    legacy_native_input:
       owns:
         - WinMM microphone device and stream lifecycle
         - PCM uplink and input stream terminal state
-    native_playback:
+    legacy_native_playback:
       owns:
         - audio worker
         - complete WAV and OLV PCM admission
         - playback clock, RMS, audio credit and drain
-    native_motion:
+    legacy_native_motion:
       owns:
         - motion intent subset compilation
         - parameter plan parsing
         - bounded/spring scheduling and terminal state
-    native_model:
+    legacy_native_model:
       owns:
         - Cubism model/resources
         - Physics/Pose/Expression
         - parameter contribution and single write path
         - model view, ambient motion and cursor gaze
-    native_host:
+    legacy_native_host:
       owns:
         - HWND, tray, input window and drag/click-through
         - D3D11 composition surface and frame loop
         - Native reconnect command
         - bounded desktop screenshot capture for AG99 observation requests
         - bounded desktop presence sampling for AG99 presence requests
-    spout:
+    legacy_native_spout:
       owns:
         - optional D3D11 backbuffer readback
         - bounded RGBA sender worker
         - AG99liveSpoutSender process lifecycle
 
-  data_flow:
+  legacy_native_data_flow:
     downlink: Adapter -> runtime-core -> NativeTransport -> NativeRuntimeCoordinator
     render: NativeRuntimeCoordinator -> MotionScheduler/NativeModel -> Cubism render thread
     audio: NativeRuntimeCoordinator -> NativePlaybackRuntime/AudioRuntime -> waveOut
@@ -152,13 +152,13 @@ architecture:
 
   config:
     source_of_truth: Adapter desktop_runtime_settings
-    native_ui: none; all supported runtime settings are configured through the Adapter Web page
-    native_behavior:
+    legacy_native_ui: none; all supported runtime settings are configured through the Adapter Web page
+    legacy_native_behavior:
       - receive canonical values during connection replay
       - keep effective values in memory
       - return explicit applied/rejected/unsupported results
       - never create a second persistence store
-    native_supported:
+    legacy_native_supported:
       - live2d_physics_response_scale
       - live2d_ambient_motion_enabled
       - model_view_scale
@@ -191,41 +191,41 @@ architecture:
 
   invariants:
     - one Adapter WebSocket client per Adapter instance
-    - one Native transport owner
+    - one desktop transport owner
     - one playback ledger and one playback_finished authority
     - one audio clock shared by complete and OLV playback
     - render thread is the only Cubism state writer
     - audio/input workers never call Cubism
     - late events modify ledger state and never reopen devices directly
-    - TS and Native do not write the same model concurrently
+    - the TS desktop runtime has one model write owner
     - unsupported settings remain canonical and are not silently accepted
 
   code_status:
     architecture: Phase 1-4 source migration complete; ambient action mixing and mixer-owned parameter frame follow-ups are implemented, with TypeScript live acceptance pending
-    native_runtime: coordinator, transport, input, playback and model boundaries present
+    legacy_native_runtime: retained coordinator, transport, input, playback and model boundaries
     typescript_runtime: foundation, desktop host port and SessionStore port present; AmbientActionDirector/Scheduler, multi-source idle plans, bounded release overlap and foreground/thinking parameter mixing present; ActiveParameterMixer owns the parameter-frame buffer and sole Core commit
-    motion_compiler: Native semantic-axis budget, repeated-direction attenuation and parameter-plan execution present
-    pre_action: output.pre_action protocol and isolated Native reaction slot present
+    motion_compiler: Python MotionPlanService validates semantic axes and compiles engine.parameter_plan.v3
+    pre_action: output.pre_action protocol and isolated TypeScript reaction slot present
     idle_motion: output.idle_motion protocol, expiry enforcement and multi-source TypeScript idle parameter plans with gradual release present
     ambient_recipe_selection: AstrBot passive Provider emits a whitelisted recipe via output.ambient_recipe; TypeScript composes and compiles it through AmbientActionDirector. Source wiring present; real Provider and Mk6 acceptance pending.
     handshake: server_info and desktop_settings_sync_complete validation present
-    desktop_presence: Native input-idle presence snapshot and return confirmation path present
-    bilibili: Native public-room danmaku bridge and shared settings path present; live acceptance pending
-    window_management: Native resize updates D3D11 surface and model projection; device-loss recovery pending
-    desktop_capture: Native screenshot request/result protocol and bounded JPEG capture present; live acceptance pending
-    spout: source and Release resource copy present; receiver acceptance pending
+    legacy_native_presence: retained input-idle presence snapshot and return confirmation path
+    legacy_native_bilibili: retained public-room danmaku bridge and shared settings path
+    legacy_native_window_management: retained resize and D3D11 surface path; device-loss recovery pending
+    legacy_native_capture: retained screenshot request/result protocol and bounded JPEG capture
+    legacy_native_spout: retained source and Release resource copy
     local_validation:
-      - render-core Release build
-      - 3/3 CTest smoke targets
+      - legacy Native Release build (historical only)
+      - legacy Native CTest smoke targets (historical only)
       - frontend renderer/WebSDK/Node typecheck
       - TypeScript mixer-owned parameter frame and Physics private-copy source review
       - TypeScript ambient multi-source mixing source review
       - product version consistency check across Desktop, Adapter and CMake
       - YAML parse and git diff check
-      - Native host process/window startup observation
+      - legacy Native host process/window startup observation (historical only)
 
   explicit_boundaries:
-    - C++/Native 与 TypeScript 的行为等价、黄金样本和旧协议兼容都不是当前 TS/Adapter 开发或验收门槛
+    - C++/Native 与 TypeScript 的行为等价、黄金样本和跨实现兼容都不是当前 TS/Adapter 开发或验收门槛
     - Native microphone VAD and FFT speech emphasis remain outside the current stable slice
     - D3D device-loss recovery is not implemented
     - desktop screenshot and Presence capture remain AG99live capabilities; desktop-change comparison, returned-event admission, Observation submission and Personal Policy remain AG99 plugin/Core responsibilities
@@ -250,8 +250,8 @@ live_acceptance:
   rule: local smoke/build evidence must not be reported as TS/Native behavioral equivalence
 
 test_commands:
-  native_build: cmake --build render-core/build --config Release --parallel 4
-  native_tests: ctest --test-dir render-core/build -C Release --output-on-failure
+  legacy_native_build: cmake --build render-core/build --config Release --parallel 4
+  legacy_native_tests: ctest --test-dir render-core/build -C Release --output-on-failure
   frontend_types: npm run typecheck
   version_check: python scripts/check_version_consistency.py
   state_parse: python -c "import yaml; yaml.safe_load(open('.ai/state.yaml', encoding='utf-8'))"

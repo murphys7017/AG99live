@@ -36,8 +36,7 @@ Core 的 canonical 输出以 `PersonaExpressionResult` 聚合表达通道与 eff
 
 AG99live 将动作结果归一化为 `engine.motion_intent.v4`。当前新模型训练目标是 1–8 步的 timed-ms 数组，每步使用 `ms` 和变化的语义轴：
 `[{"ms":420,"head_yaw":62.0}]`。适配器保留毫秒时长并将轴归入 `axis_values`。
-旧的 weighted、level、hint 和根级动作字段不属于当前训练目标，当前导出链路不再自动转换它们。完整动作资源仍使用
-`motion_resource_id`。运行时不再接受 `axis_levels`、根级 `axis_values` 或 `duration_hint_ms`。当前 Adapter
+完整动作资源仍使用 `motion_resource_id`。当前 Adapter
 规范化时从 `intent_tags` 派生 `emotion_label`；因此 `emotion_label` 是派生字段，不能当作
 独立于意图标签的原始监督标签。`tendency` 则是 Core 提供的八维状态，不能被
 `emotion_label` 替代。

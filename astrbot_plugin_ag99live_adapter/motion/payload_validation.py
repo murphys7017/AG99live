@@ -51,20 +51,19 @@ def normalize_motion_arguments_payload(
             base_reason,
             "forbidden_fields:" + ",".join(forbidden_fields),
         )
-    if "axes" in motion_hint:
+    unsupported_fields = sorted(
+        set(motion_hint) - {
+            "intent_tags",
+            "expression_resource_id",
+            "motion_resource_id",
+            "motion_steps",
+        }
+    )
+    if unsupported_fields:
         return None, append_resolution_reason(
             base_reason,
-            "axes_forbidden_use_motion_steps_axis_values",
+            "unsupported_fields:" + ",".join(unsupported_fields),
         )
-    forbidden_shape_fields = [
-        key for key in ("axis_levels", "axis_values") if key in motion_hint
-    ]
-    if forbidden_shape_fields:
-        return None, append_resolution_reason(
-            base_reason,
-            "forbidden_shape_fields:" + ",".join(forbidden_shape_fields),
-        )
-
     is_motion_resource_only = (
         "motion_resource_id" in motion_hint
         and "motion_steps" not in motion_hint

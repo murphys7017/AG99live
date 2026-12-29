@@ -49,6 +49,7 @@ def install_fake_astrbot(monkeypatch):
             pass
 
         astrbot_api_module.logger = _NoopLogger()
+        astrbot_module.logger = astrbot_api_module.logger
         provider_module.Provider = Provider
         provider_module.STTProvider = STTProvider
         astrbot_module.api = astrbot_api_module

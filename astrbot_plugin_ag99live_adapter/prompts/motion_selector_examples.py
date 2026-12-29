@@ -37,7 +37,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
         {
             "category": "neutral",
             "input": (
-                "场景：用户确认收到信息，助手只做短确认。参考旧动作：默认待机/平和。"
+                "场景：用户确认收到信息，助手只做短确认。参考动作：默认待机/平和。"
                 "抽象方式：剔除呼吸、物理、头发和附件曲线，只保留接近中性的轻微侧倾与嘴角友好；"
                 "不要把 idle 误做成完全静止。"
             ),
@@ -53,7 +53,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
         {
             "category": "explain",
             "input": (
-                "场景：助手先肯定一个观点，随后补充相反条件，句尾保留明确立场。参考旧动作：认真说明/温和摇晃。"
+                "场景：助手先肯定一个观点，随后补充相反条件，句尾保留明确立场。参考动作：认真说明/温和摇晃。"
                 "这是普通解释中的自然重心切换，不是用户下达动作命令；每一步只表示一个姿态事件，"
                 "不跟随逐词节奏，也不包含头发、物理或口型运行时曲线。"
             ),
@@ -91,7 +91,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
         {
             "category": "soothe",
             "input": (
-                "场景：助手安抚用户或表示理解。参考旧动作：温和点头/感到舒适/温和摇晃。"
+                "场景：助手安抚用户或表示理解。参考动作：温和点头/感到舒适/温和摇晃。"
                 "抽象方式：保留柔和侧倾和身体跟随，嘴角只作为温和细节；"
                 "不要混入强开心、惊讶后缩或生气前倾这类互斥动作。"
             ),
@@ -109,7 +109,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
         {
             "category": "confused",
             "input": (
-                "场景：助手没听懂、怀疑前提或追问。参考旧动作：困惑歪头/左右晃动/怀疑眯眼。"
+                "场景：助手没听懂、怀疑前提或追问。参考动作：困惑歪头/左右晃动/怀疑眯眼。"
                 "抽象方式：保留歪头、躯体侧倾、侧向视线和眉眼审视；"
                 "不要把疑惑简化成单个 brow 数值，也不要复用开心轻晃的节奏。"
             ),
@@ -126,7 +126,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
         {
             "category": "happy",
             "input": (
-                "场景：助手给出正向反馈、满意或轻松调侃。参考旧动作：微笑/开心轻晃/微笑左偏头/歪头坏笑。"
+                "场景：助手给出正向反馈、满意或轻松调侃。参考动作：微笑/开心轻晃/微笑左偏头/歪头坏笑。"
                 "抽象方式：保留身体轻晃或偏头、笑眼和嘴角；调侃时可加一点非对称头身倾斜。"
                 "开心不是只提高 mouth_smile，头身也要承担动作骨架。"
             ),
@@ -145,7 +145,7 @@ def create_default_motion_reference_examples(axis_names: list[str]) -> list[dict
         {
             "category": "surprised",
             "input": (
-                "场景：助手被意外消息打断、突然反应或强调结果很出乎意料。参考旧动作：惊讶/惊讶后缩。"
+                "场景：助手被意外消息打断、突然反应或强调结果很出乎意料。参考动作：惊讶/惊讶后缩。"
                 "用快速后缩、短暂停留、部分回收三个姿态事件表达反应；回收后仍保持警觉，"
                 "不要混入温和点头或舒适放松，也不要按惊叹词逐个拆步。"
             ),

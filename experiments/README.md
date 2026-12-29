@@ -9,9 +9,9 @@ $motionDb = 'D:\GitHub\AstrBot\data\plugin_data\astrbot_plugin_ag99live_adapter\
 uv run --no-project --python 3.12 python .\export_timed_dataset.py --motion-db $motionDb --vts-db "$env:LOCALAPPDATA\AG99live\vts-data-recorder\recordings.sqlite3"
 ```
 
-`candidates.jsonl` 每行是一段台词的 OpenAI messages，assistant 输出形如 `[{"ms":240,"gaze_x":54},{"ms":380,"head_yaw":52}]`。这是当前训练目标形态；不得输出 `duration_weight`、`duration_hint_ms`、`axis_levels` 或旧的根级动作字段。Motion Lab 的 `manifest.jsonl` 同时保留结构化原始目标和原始 `provider_text`，便于逐条复核；`quarantine.jsonl` 保存不符合当前协议的样本及具体原因。所有记录默认待人工审核，不会自动生成训练/验证切分。
+`candidates.jsonl` 每行是一段台词的 OpenAI messages，assistant 输出形如 `[{"ms":240,"gaze_x":54},{"ms":380,"head_yaw":52}]`。这是当前训练目标形态：根值为数组，每一步以 `ms` 和连续语义轴值表达时间与姿态。Motion Lab 的 `manifest.jsonl` 同时保留结构化原始目标和原始 `provider_text`，便于逐条复核；`quarantine.jsonl` 保存不符合当前协议的样本及具体原因。所有记录默认待人工审核，不会自动生成训练/验证切分。
 
-生成记录默认纳入所有 Provider；使用重复的 `--provider-id` 参数可以主动筛选。Adapter 接受的当前 timed-ms 结果是最终动作目标的依据；缺少明确 `ms` 的旧结果不会被猜测或补齐。VTube Studio 使用原始参数帧和转写时间计算目标毫秒数。可安全裁剪的轴映射越界样本会保留并标为 `mapping_warning`；帧覆盖不足、无法形成有效轨迹等情况会进入隔离清单。
+生成记录默认纳入所有 Provider；使用重复的 `--provider-id` 参数可以主动筛选。Adapter 接受的当前 timed-ms 结果是最终动作目标的依据；不带明确 `ms` 的记录不进入导出。VTube Studio 使用原始参数帧和转写时间计算目标毫秒数。可安全裁剪的轴映射越界样本会保留并标为 `mapping_warning`；帧覆盖不足、无法形成有效轨迹等情况会进入隔离清单。
 
 默认匹配 VTS 模型 Mk6 和 Mk6_1.0 的语义轴配置。更换模型时同时指定 `--vts-model-name` 与 `--profile`。历史录制一直标记为 recording 时，可传 `--include-open-takes` 从当前快照取回有连续帧的片段，后续转写仍可能修订。
 

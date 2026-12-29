@@ -16,13 +16,6 @@ FACE_FAMILIES = {
     "mouth": ("mouth_",),
     "brow": ("brow_",),
 }
-STRUCTURAL_FIELDS = {
-    "duration_weight",
-    "axis_values",
-    "axis_levels",
-    "motion_steps",
-    "duration_hint_ms",
-}
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -167,8 +160,6 @@ def audit_record(
                 errors.append(f"point_{point_index}_invalid_axis_id")
                 continue
             target_axes.add(axis)
-            if axis in STRUCTURAL_FIELDS:
-                errors.append(f"point_{point_index}_legacy_field")
             if (
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
@@ -346,7 +337,9 @@ def markdown_report(report: dict[str, Any]) -> str:
         ("test", "Test"),
     ):
         item = report["face_coverage"][population]
-        pct = lambda key: f"{item[key]} ({item[key + '_pct']}%)"
+        def pct(key: str) -> str:
+            return f"{item[key]} ({item[key + '_pct']}%)"
+
         lines.append(
             f"| {name} | {item['records']} | {pct('with_eye_axis')} | "
             f"{pct('with_gaze_axis')} | {pct('with_mouth_or_brow_axis')} | "

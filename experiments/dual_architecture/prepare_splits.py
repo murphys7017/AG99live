@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import hashlib
 import json
 import math
-from pathlib import Path
 import sys
+from collections import Counter
+from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from timed_protocol import TRAINING_PROTOCOL, normalize_training_record
-
 
 FORBIDDEN_INPUT_FIELDS = ("motion_guidance", "neurobrain_state")
 ALLOWED_ROLES = {"system", "user", "assistant"}
@@ -159,7 +158,7 @@ def _split_groups(
         eligible,
         key=lambda group_key: (
             -group_sizes[group_key],
-            hashlib.sha256(f"{seed}:{group_key}".encode("utf-8")).hexdigest(),
+            hashlib.sha256(f"{seed}:{group_key}".encode()).hexdigest(),
         ),
     )
     for group_key in ordered_groups:
@@ -183,7 +182,7 @@ def main() -> int:
         "--input",
         type=Path,
         required=True,
-        help="Candidate JSONL; historical motion targets are normalized to timed-ms",
+        help="Candidate JSONL containing current timed-ms motion targets",
     )
     parser.add_argument("--manifest", type=Path, help="Optional line-aligned manifest JSONL")
     parser.add_argument("--output-dir", type=Path, required=True)

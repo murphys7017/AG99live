@@ -4,7 +4,7 @@
 
 将 ARDY 从独立的 Live2D 参数轨迹播放器迁移为动作素材来源。ARDY 继续生成并交付 Core27 骨骼窗口；Adapter 将其整理为当前 `engine.motion_intent.v4` 语义动作步骤；随后统一交给 `MotionPlanService`、当前 Semantic Axis Profile、`engine.parameter_plan.v3` 和现有桌面参数播放器。
 
-本次不修改 Mk6 Profile、参数绑定或旧动作编译器的语义。旧 `legacy` 模式继续使用现有输入与编译路径。ARDY 模式只替换动作来源，不拥有另一套 Live2D 参数播放路径。
+本次不修改 Mk6 Profile、参数绑定或现有动作编译器的语义。`legacy` 模式继续使用现有输入与编译路径。ARDY 模式只替换动作来源，不拥有另一套 Live2D 参数播放路径。
 
 ## 迁移前现状
 

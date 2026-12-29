@@ -100,6 +100,29 @@ function parseSemanticMotionIntent(value: unknown): ParseResult<SemanticMotionIn
   if (schemaVersion !== SCHEMA_MOTION_INTENT_V4) {
     return { ok: false, reason: "motion_intent.invalid_schema_version" };
   }
+  const supportedFields = new Set([
+    "schema_version",
+    "profile_id",
+    "profile_revision",
+    "model_id",
+    "mode",
+    "intent_tags",
+    "emotion_label",
+    "summary",
+    "expression_intensity",
+    "expression_resource_id",
+    "motion_resource_id",
+    "motion_steps",
+  ]);
+  const unsupportedFields = Object.keys(value)
+    .filter((key) => !supportedFields.has(key))
+    .sort();
+  if (unsupportedFields.length > 0) {
+    return {
+      ok: false,
+      reason: `motion_intent_v4.unsupported_fields:${unsupportedFields.join(",")}`,
+    };
+  }
 
   const profileId = normalizeText(value.profile_id);
   const modelId = normalizeText(value.model_id);
@@ -131,13 +154,6 @@ function parseSemanticMotionIntent(value: unknown): ParseResult<SemanticMotionIn
   if (hasMotionSteps && !motionSteps) {
     return { ok: false, reason: "motion_intent_v4.invalid_motion_steps" };
   }
-  if (Object.prototype.hasOwnProperty.call(value, "axis_levels")
-    || Object.prototype.hasOwnProperty.call(value, "axis_values")) {
-    return { ok: false, reason: "motion_intent_v4.motion_steps_required" };
-  }
-  if (Object.prototype.hasOwnProperty.call(value, "axes")) {
-    return { ok: false, reason: "motion_intent_v4.invalid_axis_levels" };
-  }
   if (hasMotionResource && !motionResourceId) {
     return { ok: false, reason: "motion_intent_v4.motion_resource_id_empty" };
   }
@@ -165,12 +181,6 @@ function parseSemanticMotionIntent(value: unknown): ParseResult<SemanticMotionIn
     emotion_label: emotionLabel,
     summary: normalizeMotionVisibilitySummary(value.summary),
   };
-  if (Object.prototype.hasOwnProperty.call(value, "resource_id")) {
-      return {
-        ok: false,
-        reason: "motion_intent_v4.resource_id_forbidden_use_typed_resource_fields",
-      };
-  }
   const expressionResourceId = normalizeText(value.expression_resource_id) || undefined;
   if (expressionResourceId && motionResourceId) {
     return { ok: false, reason: "motion_intent_v4.multiple_resource_layers_forbidden" };

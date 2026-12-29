@@ -73,7 +73,9 @@ def test_relevant_user_references_remain_prioritized() -> None:
         "assistant_text": "先看烘焙度。",
         "output": {
             "intent_tags": ["解释"],
-            "axis_levels": {"head_roll": 2},
+            "motion_steps": [
+                {"axis_values": {"head_roll": 65.0}, "ms": 400},
+            ],
         },
     }
     resolution = resolve_motion_reference_examples(
@@ -97,8 +99,8 @@ def test_ordinary_request_excludes_relevant_user_sequence_reference() -> None:
         "output": {
             "intent_tags": ["解释", "转折"],
             "motion_steps": [
-                {"axis_levels": {"head_roll": 2}, "ms": 400},
-                {"axis_levels": {"head_roll": 0}, "ms": 400},
+                {"axis_values": {"head_roll": 65.0}, "ms": 400},
+                {"axis_values": {"head_roll": 50.0}, "ms": 400},
             ],
         },
     }

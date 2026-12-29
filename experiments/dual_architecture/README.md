@@ -136,7 +136,7 @@ MODEL_SET=qwen2 bash bootstrap_instance.sh
 
 Qwen2B BF16 配置使用全参数更新、梯度检查点和 AdamW。另有 NF4 4-bit QLoRA 配置用于独立实验。
 训练入口会在加载模型前检查
-`dataset_info.json` 和每条 timed-ms 目标，旧协议数据会直接失败。
+`dataset_info.json` 和每条 timed-ms 目标都会在训练前完成结构校验。
 
 RWKV7 的全参数脚本是实验路径：它使用模型随附的 PyTorch runtime，不是官方推荐的高效微调入口。
 脚本会传递 `attention_mask`、对支持的 runtime 启用 gradient checkpointing，并默认只对二维及以上

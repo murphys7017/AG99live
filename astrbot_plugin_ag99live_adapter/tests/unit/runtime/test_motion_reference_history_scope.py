@@ -94,13 +94,14 @@ def test_motion_tuning_examples_reject_stale_transform_and_profile(
         profile_hash: str = "hash-a",
         model_name: str = "model-a",
         trace_profile_hash: str = "hash-a",
+        profile_revision: int = 3,
     ) -> dict[str, Any]:
         return {
             "id": sample_id,
             "created_at": sample_id,
             "model_name": model_name,
             "profile_id": "profile-a",
-            "profile_revision": 3,
+            "profile_revision": profile_revision,
             "profile_hash": profile_hash,
             "transform_version": transform_version,
             "enabled_for_llm_reference": True,
@@ -114,7 +115,7 @@ def test_motion_tuning_examples_reject_stale_transform_and_profile(
                     "transformTrace": {
                         "transformVersion": transform_version,
                         "profileHash": trace_profile_hash,
-                        "profileRevision": 3,
+                        "profileRevision": profile_revision,
                     }
                 },
             },
@@ -122,7 +123,7 @@ def test_motion_tuning_examples_reject_stale_transform_and_profile(
 
     store.samples = [
         sample("current"),
-        sample("old-transform", transform_version="semantic_motion_transform.v6"),
+        sample("wrong-profile-revision", profile_revision=4),
         sample("old-profile", profile_hash="old-hash"),
         sample("stale-trace-profile", trace_profile_hash="old-hash"),
         sample("other-model", model_name="model-b"),

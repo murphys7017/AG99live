@@ -530,14 +530,12 @@ interface NormalizedSemanticMotionIntentV4Base
 export type NormalizedSemanticMotionIntentV4 =
   NormalizedSemanticMotionIntentV4Base & (
     | {
-      axis_levels?: never;
       axis_values?: never;
       motion_steps: MotionAxisValueStep[];
       motion_resource_id?: never;
       expression_resource_id?: string;
     }
     | {
-      axis_levels?: never;
       axis_values?: never;
       motion_steps?: never;
       expression_resource_id?: never;

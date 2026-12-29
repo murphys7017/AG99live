@@ -368,7 +368,7 @@ git diff --check
 - 不先大改 AG99 Core，再猜测插件需求。
 - 不复制 AstrBot 的插件发现/安装/Provider/Conversation 管理。允许建立由源码静态注册、只负责 Adapter 桌面陪伴模块生命周期与命令的轻量 Feature Runtime；不做动态模块发现。
 - 不改变协议版本、输出终态或桌面播放时钟 owner。
-- 不以“兼容”为由保留无明确外部需求的旧实现路径、宽泛 fallback 或静默吞错。
+- 不保留无明确外部需求的实现路径、宽泛 fallback 或静默吞错。
 - 不编辑生成的 `data/plugins/astrbot_plugin_ag99live_adapter` 部署目录。
 
 ## 下一步

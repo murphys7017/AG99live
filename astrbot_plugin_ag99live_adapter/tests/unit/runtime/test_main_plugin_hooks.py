@@ -262,7 +262,7 @@ def test_main_plugin_registers_interaction_contributors_during_init(
     plugin_runtime.get_plugin_context = lambda: None
     plugin_runtime.reconcile_control_platforms = lambda _context: []
     plugin_runtime.prune_retired_plugin_config_fields = lambda _config: []
-    plugin_runtime.set_plugin_config = lambda _config: None
+    plugin_runtime.set_plugin_config = lambda _config, **_kwargs: None
     plugin_runtime.set_plugin_context = lambda _context: None
     monkeypatch.setitem(
         sys.modules,
@@ -294,6 +294,24 @@ def test_main_plugin_registers_interaction_contributors_during_init(
         "astrbot_plugin_ag99live_adapter.platform_adapter",
         platform_adapter_module,
     )
+    feature_prompt_module = types.ModuleType(
+        "astrbot_plugin_ag99live_adapter.adapters.astrbot.feature_prompt_messages"
+    )
+    feature_prompt_module.FeaturePromptMessagesCollector = type(
+        "FeaturePromptMessagesCollector",
+        (),
+        {},
+    )
+    feature_prompt_module.ReadingViewerContext = type(
+        "ReadingViewerContext",
+        (),
+        {},
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "astrbot_plugin_ag99live_adapter.adapters.astrbot.feature_prompt_messages",
+        feature_prompt_module,
+    )
 
     sys.modules.pop("astrbot_plugin_ag99live_adapter.main", None)
     module = importlib.import_module("astrbot_plugin_ag99live_adapter.main")
@@ -320,7 +338,7 @@ def test_persona_segment_ready_starts_motion_future_for_that_index(
     plugin_runtime.get_plugin_context = lambda: None
     plugin_runtime.reconcile_control_platforms = lambda _context: []
     plugin_runtime.prune_retired_plugin_config_fields = lambda _config: []
-    plugin_runtime.set_plugin_config = lambda _config: None
+    plugin_runtime.set_plugin_config = lambda _config, **_kwargs: None
     plugin_runtime.set_plugin_context = lambda _context: None
     monkeypatch.setitem(
         sys.modules,
@@ -350,7 +368,11 @@ def test_persona_segment_ready_starts_motion_future_for_that_index(
 
     result = types.SimpleNamespace(
         assistant_text="hello",
-        motion_payload={"axis_levels": {"Joy": 0.8}},
+        motion_payload={
+            "motion_steps": [
+                {"axis_values": {"Joy": 80.0}, "ms": 400},
+            ],
+        },
         reason="independent_provider",
         image_count=0,
     )

@@ -14,6 +14,22 @@ from .resource_catalog import ModelInfoRuntimeContext
 MAX_MOTION_DURATION_MS = 15000
 MIN_MOTION_STEPS = 1
 MAX_MOTION_STEPS = 8
+SUPPORTED_MOTION_INTENT_FIELDS = frozenset(
+    {
+        "schema_version",
+        "profile_id",
+        "profile_revision",
+        "model_id",
+        "mode",
+        "intent_tags",
+        "emotion_label",
+        "summary",
+        "expression_intensity",
+        "expression_resource_id",
+        "motion_resource_id",
+        "motion_steps",
+    }
+)
 
 
 def resolve_selected_semantic_axis_profile(
@@ -100,6 +116,9 @@ def normalize_motion_intent_v4_payload(intent: Any) -> dict[str, Any]:
         raise ValueError("invalid_schema_version")
 
     intent = _apply_execution_shape_priority(intent)
+    unsupported_fields = sorted(set(intent) - SUPPORTED_MOTION_INTENT_FIELDS)
+    if unsupported_fields:
+        raise ValueError("unsupported_fields:" + ",".join(unsupported_fields))
 
     profile_id = str(intent.get("profile_id") or "").strip()
     model_id = str(intent.get("model_id") or "").strip()
@@ -117,14 +136,8 @@ def normalize_motion_intent_v4_payload(intent: Any) -> dict[str, Any]:
     intent_tags = normalize_motion_intent_tags(intent.get("intent_tags"))
     if not intent_tags:
         raise ValueError("intent_tags_empty")
-    has_axis_levels = "axis_levels" in intent
-    has_axis_values = "axis_values" in intent
     has_motion_steps = "motion_steps" in intent
     has_motion_resource = "motion_resource_id" in intent
-    if has_axis_levels:
-        raise ValueError("axis_levels_removed_use_motion_steps_axis_values")
-    if has_axis_values:
-        raise ValueError("axis_values_root_removed_use_motion_steps")
     execution_shape_count = sum((has_motion_steps, has_motion_resource))
     if execution_shape_count == 0:
         raise ValueError("motion_execution_shape_missing")
@@ -135,11 +148,6 @@ def normalize_motion_intent_v4_payload(intent: Any) -> dict[str, Any]:
         if has_motion_steps
         else None
     )
-    if "axes" in intent:
-        raise ValueError("axes_motion_steps_mutually_exclusive")
-    if "resource_id" in intent:
-        raise ValueError("resource_id_forbidden_use_typed_resource_fields")
-
     expression_resource_id = normalize_motion_resource_id(
         intent.get("expression_resource_id")
     )

@@ -6,7 +6,6 @@ import json
 import math
 from typing import Any, Mapping
 
-
 TRAINING_PROTOCOL = "ag99live.timed_ms.v1"
 MAX_MOTION_STEPS = 8
 MAX_DURATION_MS = 15_000

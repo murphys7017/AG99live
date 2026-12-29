@@ -238,7 +238,11 @@ def test_streaming_output_joins_motion_future_by_segment_identity(
         future = asyncio.get_running_loop().create_future()
         future.set_result(
             types.SimpleNamespace(
-                motion_payload={"axis_levels": {"Joy": 0.8}},
+                motion_payload={
+                    "motion_steps": [
+                        {"axis_values": {"Joy": 80.0}, "ms": 400},
+                    ],
+                },
                 reason="independent_provider",
             )
         )
@@ -271,7 +275,11 @@ def test_streaming_output_joins_motion_future_by_segment_identity(
     assert extras["client_objects"] == [
         {
             "type": "ag99live.motion_payload",
-            "motion_payload": {"axis_levels": {"Joy": 0.8}},
+            "motion_payload": {
+                "motion_steps": [
+                    {"axis_values": {"Joy": 80.0}, "ms": 400},
+                ],
+            },
             "mode": "preview",
             "source": "independent_provider",
             "persona_segment_index": 0,
