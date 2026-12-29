@@ -97,19 +97,6 @@ export class PmxAvatarRuntime {
     return this._model;
   }
 
-  /**
-   * Release the currently loaded model while keeping the preview/runtime
-   * canvas usable for another load. Production model switching will use the
-   * same lifecycle internally; this explicit method is only exposed for the
-   * isolated PMX preview surface.
-   */
-  releaseLoadedModelForPreview(): void {
-    this.assertUsable();
-    this.releaseLoadedModel();
-    this._status = "idle";
-    this._lastError = "";
-  }
-
   async load(model: ResolvedPmxRuntimeModel): Promise<PmxRuntimeLoadResult> {
     this.assertUsable();
     this._validateModelDescriptor(model);

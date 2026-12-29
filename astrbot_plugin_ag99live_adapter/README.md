@@ -243,7 +243,20 @@ pmx_models/姬辰星-云篆/ag99/3d_profile.json
 python tools/build_pmx_profile.py pmx_models/姬辰星-云篆 --require-resolved
 ```
 
-当前阶段只完成了独立静态资源入口和 PMX 预览加载边界，尚未把 PMX 加入正式模型选择或 2D/3D 切换。服务器部署后需要重启或重载 Adapter，使新的静态路由生效。
+Electron 中可以在“系统设置”→“模型选择与表现”→“当前模型类型”切换：
+
+- `Live2D`：继续使用 Adapter 当前同步的 Live2D 模型和原有动作链路；
+- `PMX 3D`：桌宠主窗口释放 Live2D 渲染器，改用 PMX 渲染器加载服务器模型。
+
+选择 `PMX 3D` 后，模型路径默认是：
+
+```text
+/pmx_models/姬辰星-云篆/姬辰星-云篆.pmx
+```
+
+它会自动拼接 Adapter 握手时下发的 `http_base_url`。设置窗口和桌宠窗口通过本地持久化选择同步，不需要把 PMX 文件复制到 Electron 本机，也不需要重启 Electron。切回 `Live2D` 时，PMX 运行时释放；再次切回 `PMX 3D` 会重新加载模型。
+
+如果出现 404 或纹理缺失，先确认 Adapter 服务器上的 `pmx_models/姬辰星-云篆/` 目录包含 PMX、`Tex/` 和 `ag99/`，并在部署新代码后重载 Adapter，使静态路由生效。
 
 
 ## 返回电脑后的主动互动

@@ -4,7 +4,7 @@ import DesktopWindowPanel from "../components/DesktopWindowPanel.vue";
 import { useSettingsWindow } from "../settings/useSettingsWindow";
 import Esp32DisplaySettingsCard from "../esp32-display/Esp32DisplaySettingsCard.vue";
 import SpoutSettingsCard from "../spout/SpoutSettingsCard.vue";
-import PmxPreviewPanel from "../components/PmxPreviewPanel.vue";
+import { useAvatarSelection } from "../avatar3d/selection";
 
 const {
   bridgeState,
@@ -64,6 +64,11 @@ const {
   requestModelProjectionSync,
   formatScale,
 } = useSettingsWindow();
+const {
+  kind: avatarKind,
+  pmxModelPath,
+  save: saveAvatarSelection,
+} = useAvatarSelection();
 
 onMounted(() => {
   requestModelProjectionSync();
@@ -201,13 +206,51 @@ onMounted(() => {
 
       <section class="settings-section">
         <header class="settings-section__header">
-          <p>02 / LIVE2D</p>
+          <p>02 / AVATAR</p>
           <div>
-            <h2>模型表现</h2>
-            <span>调整渲染清晰度、物理响应和动作表现。</span>
+            <h2>模型选择与表现</h2>
+            <span>选择桌宠使用 Live2D 或服务器上的 PMX 3D 模型。</span>
           </div>
         </header>
         <div class="settings-grid">
+      <article class="settings-card settings-card--wide">
+        <div class="settings-card__header">
+          <div>
+            <p class="settings-card__eyebrow">渲染链路</p>
+            <h2>当前模型类型</h2>
+          </div>
+          <span class="settings-card__badge">
+            {{ avatarKind === "pmx" ? "PMX 3D" : "Live2D" }}
+          </span>
+        </div>
+
+        <select
+          v-model="avatarKind"
+          class="settings-card__input action-preview__select"
+          aria-label="模型类型"
+          @change="saveAvatarSelection"
+        >
+          <option value="live2d">Live2D（使用适配器当前模型）</option>
+          <option value="pmx">PMX 3D（使用服务器模型）</option>
+        </select>
+
+        <label v-if="avatarKind === 'pmx'" class="settings-card__field">
+          <span>PMX 模型路径</span>
+          <input
+            v-model="pmxModelPath"
+            class="settings-card__input"
+            type="text"
+            spellcheck="false"
+            placeholder="/pmx_models/姬辰星-云篆/姬辰星-云篆.pmx"
+            @change="saveAvatarSelection"
+          />
+        </label>
+
+        <p class="settings-card__hint">
+          PMX 路径可以填写服务器 HTTP URL，也可以填写相对于适配器静态资源地址的路径。
+          切换后桌宠窗口会自动释放当前渲染器并加载新的模型。
+        </p>
+      </article>
       <article class="settings-card settings-card--wide">
         <div class="settings-card__header">
           <div>
@@ -619,7 +662,6 @@ onMounted(() => {
         </div>
       </section>
 
-      <PmxPreviewPanel />
     </div>
   </DesktopWindowPanel>
 </template>

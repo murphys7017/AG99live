@@ -70,6 +70,7 @@ import {
   type PresenceRendererStatus,
 } from "../presence/presenceStateStore";
 import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";
+import { useAvatarSelection } from "../avatar3d/selection";
 
 export interface PetDesktopRuntime {
   sessionStore: TurnPlaybackSessionPort;
@@ -103,6 +104,11 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     conversationPlayback,
   } = foundation;
   const { state, selectedModel, selectedSemanticAxisProfile } = modelSync;
+  const { kind: avatarKind, pmxModelPath } = useAvatarSelection();
+  const isLive2dActive = computed(() => avatarKind.value === "live2d");
+  const activeLive2dModel = computed(() =>
+    isLive2dActive.value ? selectedModel.value : null,
+  );
   const presenceStateStore = createPresenceStateStore({
     onSnapshot: (snapshot) => {
       console.info("[PresenceState] transition.", {
@@ -147,7 +153,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   }
   const { adapter, playbackTimeline } = conversationPlayback;
   const listening = computed(() => adapter.state.micCapturing && (adapter.state.pttModeEnabled || adapter.state.vadSpeechActive));
-  useCursorGaze(selectedModel, live2dRuntime, (active) => {
+  useCursorGaze(activeLive2dModel, live2dRuntime, (active) => {
     presenceStateStore.dispatch({
       source: "cursor_gaze",
       type: "attention.changed",
@@ -190,16 +196,32 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   );
   let modelSelectionRevision = 0;
   watch(
-    () => selectedModel.value?.model_url ?? null,
-    (modelKey, previousModelKey) => {
-      if (modelKey === previousModelKey || (previousModelKey === undefined && modelKey === null)) {
+    () => {
+      const pmxPath = pmxModelPath.value.trim();
+      return {
+        key: avatarKind.value === "pmx"
+          ? `pmx:${pmxPath}`
+          : `live2d:${selectedModel.value?.model_url ?? ""}`,
+        selected: avatarKind.value === "pmx"
+          ? Boolean(pmxPath)
+          : selectedModel.value !== null,
+      };
+    },
+    (nextSelection, previousSelection) => {
+      if (
+        nextSelection.key === previousSelection?.key
+        || (
+          previousSelection === undefined
+          && !nextSelection.selected
+        )
+      ) {
         return;
       }
       modelSelectionRevision += 1;
       presenceStateStore.dispatch({
         source: "model_sync",
         type: "model.selection.changed",
-        selected: modelKey !== null,
+        selected: nextSelection.selected,
         selectionRevision: modelSelectionRevision,
       });
     },
@@ -501,16 +523,18 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   }
   const modelEngine = useModelEngine({
     startIdlePlan: (plan, actionId, source, onTerminal, playbackClockReader) =>
-      live2dRuntime.startIdleParameterPlan(
-        plan,
-        actionId,
-        source,
-        onTerminal,
-        playbackClockReader,
-      ),
+      isLive2dActive.value
+        ? live2dRuntime.startIdleParameterPlan(
+            plan,
+            actionId,
+            source,
+            onTerminal,
+            playbackClockReader,
+          )
+        : false,
     releaseIdlePlan: (actionId, reason) =>
       live2dRuntime.releaseIdleParameterPlan(actionId, reason),
-    getSelectedModel: () => selectedModel.value,
+    getSelectedModel: () => activeLive2dModel.value,
     getSettings: () => cloneModelEngineSettings(motionEngineSettings),
     onInteractionMaterialLifecycle: (event) => {
       const eventType = event.phase === "started"
@@ -574,7 +598,8 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     }),
     stopPlan: (reason) => motionPlayer.stopPlan(reason),
     releasePlan: () => motionPlayer.releasePlan(),
-    startInteractionSway: (input) => live2dRuntime.startInteractionSway(input),
+    startInteractionSway: (input) =>
+      isLive2dActive.value ? live2dRuntime.startInteractionSway(input) : false,
     stopInteractionSway: () => live2dRuntime.stopInteractionSway(),
     onMotionRejected: ({ turnId, messageId, reason }) =>
       playbackTimeline.rejectMotionBeforeStart(turnId, messageId, reason),
@@ -677,7 +702,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
         && presence.connectionStatus === "connected",
       modelReady: presence.model.selection === "selected"
         && presence.model.rendererStatus === "ready"
-        && selectedModel.value !== null,
+        && activeLive2dModel.value !== null,
       ambientMotionEnabled: live2dPresentationSettings.ambientMotionEnabled,
       audioPlaying: s.isPlayingAudio,
       speechInputActive: listening.value,
@@ -741,6 +766,29 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       }, null);
     },
   });
+  const stopAvatarMotion = (reason: string): void => {
+    ambientActionDirector.releaseAll(reason);
+    modelEngine.stop(reason);
+    live2dRuntime.releaseBodyMotionTrack();
+    live2dRuntime.stopInteractionSway();
+    clearPresencePreparation();
+  };
+  const stopAvatarSelectionWatch = watch(
+    () => avatarKind.value,
+    (kind, previousKind) => {
+      if (kind === previousKind) {
+        return;
+      }
+      if (kind === "pmx") {
+        stopAvatarMotion("avatar_switch_to_pmx");
+        publishMotionRuntimeContext(null);
+      } else {
+        publishMotionRuntimeContext(selectedModel.value?.semantic_axis_profile ?? null);
+      }
+      reconcileAmbientAction();
+    },
+    { flush: "sync" },
+  );
   let lastAmbientContext = "";
   reconcileAmbientAction = () => {
     ambientActionDirector.reconcile();
@@ -875,6 +923,9 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     if (adapter.state.lastError.trim()) {
       return adapter.state.lastError.trim();
     }
+    if (avatarKind.value === "pmx") {
+      return "PMX 3D 模型已进入桌宠待命状态。";
+    }
     if (selectedModel.value) {
       return `${selectedModel.value.name} 已进入桌宠待命状态。`;
     }
@@ -921,6 +972,9 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
         phase: "thinking",
       });
       clearPresencePreparation(event.turnId);
+      if (!isLive2dActive.value) {
+        return;
+      }
       modelEngine.cancelManualPreview();
       live2dRuntime.releaseBodyMotionTrack();
       modelEngine.handoffPreAction(event.turnId);
@@ -938,6 +992,10 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     modelEngine.cancelPreAction(event.turnId);
   });
   adapter.setPreActionObserver((event) => {
+    if (!isLive2dActive.value) {
+      clearPresencePreparation(event.turnId);
+      return;
+    }
     if (event.action === "ready") {
       const started = modelEngine.startPreAction(
         event.motion,
@@ -1016,6 +1074,9 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     { immediate: true },
   );
   adapter.setAmbientActionObserver((event) => {
+    if (!isLive2dActive.value) {
+      return;
+    }
     if (event.turnId === null) {
       ambientActionDirector.admit(event.candidate);
       return;
@@ -1044,6 +1105,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       selectedModel.value?.semantic_axis_profile?.profile_id ?? "",
       selectedModel.value?.semantic_axis_profile?.revision ?? 0,
       selectedModel.value?.motion_material_catalog?.source_hash ?? "",
+      avatarKind.value,
       sessionStore.getSessions()
         .map((session) => `${session.id}:${session.phase}:${session.interrupted}`)
         .join("|"),
@@ -1068,7 +1130,9 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     modelEngine.cancelPreAction();
     clearPresencePreparation();
     publishMotionRuntimeContext(
-      selectedModel.value?.semantic_axis_profile ?? null,
+      isLive2dActive.value
+        ? selectedModel.value?.semantic_axis_profile ?? null
+        : null,
     );
   });
   const stopMotionRuntimeContextConnectionWatch = watch(() => [
@@ -1157,6 +1221,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     const cleanupErrors: unknown[] = [];
     const cleanupSteps: Array<readonly [string, () => void]> = [
       ["Motion runtime context connection watch stop", stopMotionRuntimeContextConnectionWatch],
+      ["Avatar selection watch stop", stopAvatarSelectionWatch],
       ["Thinking sway release", () => {
         adapter.setTurnLifecycleObserver(null);
         modelEngine.releaseThinkingSway();
