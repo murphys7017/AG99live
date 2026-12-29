@@ -188,8 +188,17 @@ export class LAppAdapter implements BodyMotionPlayer {
     return this.getModel()?.canStartBodyMotionTrack(track) ?? false;
   }
 
+  public cancelBodyMotionTrack(trackId?: string): void {
+    this.getModel()?.cancelBodyMotionTrack(trackId);
+  }
+
   public releaseBodyMotionTrack(trackId?: string): void {
     this.getModel()?.releaseBodyMotionTrack(trackId);
+  }
+
+  public getBodyMotionTrackError(): string {
+    return this.getModel()?.getBodyMotionTrackError?.()
+      || "live2d_model_unavailable";
   }
 
   public stopInteractionSway(): void {

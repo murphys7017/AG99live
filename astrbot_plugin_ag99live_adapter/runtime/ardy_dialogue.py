@@ -385,6 +385,11 @@ class ArdyDialogue:
                     profile=self._profile or {},
                     body_features=body_features,
                     face_steps=plan.face_steps if not face_error else (),
+                    angle_mapping_scale=(
+                        self._settings.angle_mapping_scale
+                        if self._settings is not None
+                        else 1.0
+                    ),
                     tendency=tendency,
                     expression_intensity_settings=getattr(
                         self._runtime_state, "expression_intensity_settings", None,

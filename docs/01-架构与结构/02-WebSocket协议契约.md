@@ -41,7 +41,7 @@ Adapter 完成连接初始化期间的 canonical settings 回放后发送一次 
 
 ## 原子输出段
 
-`output.segment` 是完整回复的主交付单元，其 Payload Schema 为 `output.segment.v8`。它携带段归属和顺序，以及文本、音频状态、动作、speech cues 和需要的展示资料。Adapter 只在逻辑消息已满足可发送条件后提交该段；前端先严格解析全部 slot，再写入 SessionStore 并启动段任务。`motion.state=pending` 表示普通链路的音频/文本可先播放，Adapter 后续可用同一 `turn_id` 和 `message_id` 发送一次 `output.segment_motion`，补交动作终态。ARDY 对话模式则把已结算的 `ardy_body` slot 与文本、音频和面部计划一并提交，桌面预检通过后才释放该段；身体轨迹跟随同一音频时钟。两条路径不互相转换。
+`output.segment` 是完整回复的主交付单元，其 Payload Schema 为 `output.segment.v8`。它携带段归属和顺序，以及文本、音频状态、动作、speech cues 和需要的展示资料。Adapter 只在逻辑消息已满足可发送条件后提交该段；前端先严格解析全部 slot，再写入 SessionStore 并启动段任务。`motion.state=pending` 表示普通链路的音频/文本可先播放，Adapter 后续可用同一 `turn_id` 和 `message_id` 发送一次 `output.segment_motion`，补交动作终态。ARDY 对话模式只把已结算的 `engine.motion_intent.v4` 放入既有 `motion` slot，随后和普通动作一样由 Adapter 编译为 `engine.parameter_plan.v3`；桌面预检通过后才释放该段。ARDY 不拥有独立的 Live2D 播放路径。
 
 协议的可选 `speech` slot 表示前端表演用的 speech cues；当前 Adapter 构造 `output.segment` 时将其设为 `absent`。AstrBot Persona 的 `segments[].speech` 是上游文本/TTS 分段输入，由 Adapter 在后端用于逐段动作绑定，不会因此变成协议 speech cues。两者名称相近但契约和生命周期不同。
 

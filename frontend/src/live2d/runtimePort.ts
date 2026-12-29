@@ -102,8 +102,14 @@ export function createWindowLive2dRuntimePort(
     canStartBodyMotionTrack(track) {
       return getAdapter()?.canStartBodyMotionTrack(track) ?? false;
     },
+    cancelBodyMotionTrack(trackId) {
+      getAdapter()?.cancelBodyMotionTrack(trackId);
+    },
     releaseBodyMotionTrack(trackId) {
       getAdapter()?.releaseBodyMotionTrack(trackId);
+    },
+    getBodyMotionTrackError() {
+      return getAdapter()?.getBodyMotionTrackError?.().trim() ?? "";
     },
     startMotion(group, no, priority, callbacks) {
       return getAdapter()?.startMotion?.(group, no, priority, callbacks) ?? -1;

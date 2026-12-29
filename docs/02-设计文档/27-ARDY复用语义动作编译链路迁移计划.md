@@ -37,6 +37,12 @@ ARDY 表情步骤 ────────┘                         ↓
                                   现有桌面参数播放器
 ```
 
+## 参数混合边界
+
+ARDY 的正式对话链路在 Adapter 侧的最后输出是 `engine.motion_intent.v4`；随后它和其他动作来源一样进入 `MotionPlanService`，得到 `engine.parameter_plan.v3`。桌面端不接收 ARDY Core27、ARDY 身体轨迹或 ARDY 专属播放命令来驱动正式对话。
+
+进入 Live2D runtime 后，参数计划、语音口型、呼吸、表情、交互和其他活动来源都只产生参数贡献。`ActiveParameterMixer` 负责在单帧内解析这些贡献，`commitParameterFrame()` 是写入 Cubism Core 的唯一提交点；任何 ARDY 或预览输入都不得绕过这个边界直接写 Core。Motion Lab 的 `engine.body_motion_track.v1` 也只是诊断预览贡献，不能改变正式 ARDY 链路。
+
 ## 实施步骤
 
 1. **建立语义动作适配器**

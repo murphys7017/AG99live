@@ -41,5 +41,7 @@ export interface BodyMotionPlaybackTrack {
 export interface BodyMotionPlayer {
   canStartBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean;
   startBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean;
+  cancelBodyMotionTrack(trackId?: string): void;
   releaseBodyMotionTrack(trackId?: string): void;
+  getBodyMotionTrackError(): string;
 }

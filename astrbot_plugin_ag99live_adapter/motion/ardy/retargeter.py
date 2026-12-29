@@ -14,6 +14,7 @@ from .normalizer import (
 )
 from .service_client import (
     ARDY_ANGLE_MAPPING_SCALE_DEFAULT,
+    ARDY_ANGLE_REFERENCE_DEGREES,
     ARDY_CHUNK_SCHEMA,
     ARDY_FPS,
     ARDY_FRAME_COUNT,
@@ -22,8 +23,6 @@ from .service_client import (
     normalize_ardy_angle_mapping_scale,
 )
 
-# Initial preview scale only; Mk6 direction and amplitude still need visual calibration.
-BODY_AXIS_REFERENCE_DEGREES = 45.0
 ARDY_LIVE2D_MAPPING_SCHEMA = "ag99.ardy_live2d_mapping.v1"
 BODY_FEATURE_AXIS_IDS = frozenset(BODY_FEATURE_ROTATIONS)
 ResolvedBodyAxis = tuple[Mapping[str, Any], list[dict[str, Any]]]
@@ -346,13 +345,16 @@ def _angle_to_axis_value(
     neutral = _finite_number(axis.get("neutral"), "axis_neutral")
     scaled_angle = angle_degrees * angle_mapping_scale
     bounded_angle = max(
-        -BODY_AXIS_REFERENCE_DEGREES,
-        min(BODY_AXIS_REFERENCE_DEGREES, scaled_angle),
+        -ARDY_ANGLE_REFERENCE_DEGREES,
+        min(ARDY_ANGLE_REFERENCE_DEGREES, scaled_angle),
     )
     span = value_range[1] - neutral if bounded_angle >= 0 else neutral - value_range[0]
     value = max(
         value_range[0],
-        min(value_range[1], neutral + (bounded_angle / BODY_AXIS_REFERENCE_DEGREES) * span),
+        min(
+            value_range[1],
+            neutral + (bounded_angle / ARDY_ANGLE_REFERENCE_DEGREES) * span,
+        ),
     )
     return value, bounded_angle != scaled_angle
 

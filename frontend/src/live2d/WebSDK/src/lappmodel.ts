@@ -1994,43 +1994,109 @@ export class LAppModel extends CubismUserModel {
 
   public startBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean {
     const resolved = this.resolveBodyMotionTrack(track);
-    if (!resolved || !this._activeParameterRuntime.canStartBodyMotionTrack(resolved)) {
+    if (!resolved) {
       return false;
     }
-    return this._activeParameterRuntime.startBodyMotionTrack(resolved);
+    if (!this._activeParameterRuntime.canStartBodyMotionTrack(resolved)) {
+      this._bodyMotionTrackError = "body_motion_track_active";
+      return false;
+    }
+    const started = this._activeParameterRuntime.startBodyMotionTrack(resolved);
+    this._bodyMotionTrackError = started ? "" : "body_motion_track_start_failed";
+    return started;
   }
 
   public canStartBodyMotionTrack(track: BodyMotionPlaybackTrack): boolean {
     const resolved = this.resolveBodyMotionTrack(track);
-    return Boolean(resolved && this._activeParameterRuntime.canStartBodyMotionTrack(resolved));
+    if (!resolved) {
+      return false;
+    }
+    const canStart = this._activeParameterRuntime.canStartBodyMotionTrack(resolved);
+    this._bodyMotionTrackError = canStart ? "" : "body_motion_track_active";
+    return canStart;
   }
 
   private resolveBodyMotionTrack(track: BodyMotionPlaybackTrack): ActiveBodyMotionTrack | null {
-    if (!this._model || this._state !== LoadStep.CompleteSetup) return null;
+    if (!this._model) {
+      this._bodyMotionTrackError = "live2d_model_unavailable";
+      return null;
+    }
+    if (this._state !== LoadStep.CompleteSetup) {
+      this._bodyMotionTrackError = "live2d_model_not_ready";
+      return null;
+    }
+    if (!track || typeof track !== "object" || Array.isArray(track)) {
+      this._bodyMotionTrackError = "body_motion_track_invalid";
+      return null;
+    }
     if (
-      !track.track_id.trim()
-      || track.fps !== 20
-      || track.frame_count !== 40
+      typeof track.track_id !== "string"
+      || !track.track_id.trim()
+    ) {
+      this._bodyMotionTrackError = "body_motion_track_identity_invalid";
+      return null;
+    }
+    if (track.fps !== 20) {
+      this._bodyMotionTrackError = "body_motion_track_fps_invalid";
+      return null;
+    }
+    if (track.frame_count !== 40) {
+      this._bodyMotionTrackError = "body_motion_track_frame_count_invalid";
+      return null;
+    }
+    if (
+      !Array.isArray(track.channels)
       || track.channels.length === 0
       || track.channels.length > this._model.getParameterCount()
     ) {
+      this._bodyMotionTrackError = "body_motion_track_channels_invalid";
+      return null;
+    }
+    if (
+      track.channels.some((channel) => (
+        !channel
+        || typeof channel !== "object"
+        || Array.isArray(channel)
+        || typeof channel.axis_id !== "string"
+        || !channel.axis_id.trim()
+        || typeof channel.parameter_id !== "string"
+        || !channel.parameter_id.trim()
+        || !Number.isFinite(channel.weight)
+        || channel.weight <= 0
+        || channel.weight > 1
+        || !Array.isArray(channel.values)
+        || channel.values.length !== track.frame_count
+      ))
+    ) {
+      this._bodyMotionTrackError = "body_motion_track_channel_invalid";
       return null;
     }
     const parameterIndices = new Set<number>();
     const channels: ActiveBodyMotionTrack["channels"] = [];
     for (const channel of track.channels) {
       const parameterIndex = this.resolveWritableParameterIndex(channel.parameter_id);
-      if (parameterIndex === null || parameterIndices.has(parameterIndex)) return null;
+      if (parameterIndex === null) {
+        this._bodyMotionTrackError = "body_motion_track_binding_not_permitted";
+        return null;
+      }
+      if (parameterIndices.has(parameterIndex)) {
+        this._bodyMotionTrackError = "body_motion_track_parameter_duplicate";
+        return null;
+      }
       const minimum = this._model.getParameterMinimumValue(parameterIndex);
       const maximum = this._model.getParameterMaximumValue(parameterIndex);
       if (
         !Number.isFinite(minimum)
         || !Number.isFinite(maximum)
         || minimum > maximum
-        || !channel.values.every(
-          (value) => Number.isFinite(value) && value >= minimum && value <= maximum,
-        )
       ) {
+        this._bodyMotionTrackError = "body_motion_track_parameter_range_invalid";
+        return null;
+      }
+      if (!channel.values.every(
+        (value) => Number.isFinite(value) && value >= minimum && value <= maximum,
+      )) {
+        this._bodyMotionTrackError = "body_motion_track_values_invalid";
         return null;
       }
       parameterIndices.add(parameterIndex);
@@ -2052,8 +2118,17 @@ export class LAppModel extends CubismUserModel {
     };
   }
 
+  public cancelBodyMotionTrack(trackId?: string): void {
+    this._activeParameterRuntime.cancelBodyMotionTrack(trackId);
+    this._bodyMotionTrackError = "";
+  }
+
   public releaseBodyMotionTrack(trackId?: string): void {
     this._activeParameterRuntime.releaseBodyMotionTrack(trackId);
+  }
+
+  public getBodyMotionTrackError(): string {
+    return this._bodyMotionTrackError || "";
   }
 
   public updateDirectParameterStream(runId: string, open: boolean, plan?: DirectParameterPlanInput, fromMs = 0): boolean {
@@ -2814,6 +2889,7 @@ export class LAppModel extends CubismUserModel {
     this._consistency = false;
     this._directParameterPlanState = null;
     this._directParameterPlanError = "";
+    this._bodyMotionTrackError = "";
     this._motionStartError = "";
     this._activeParameterRuntime = new ActiveParameterRuntime();
     this._physicsResponseScale = 1;
@@ -2854,6 +2930,7 @@ export class LAppModel extends CubismUserModel {
   _consistency: boolean; // MOC3一貫性チェック管理用
   _directParameterPlanState: DirectParameterPlanState | null;
   _directParameterPlanError: string;
+  _bodyMotionTrackError: string;
   _motionStartError: string;
   private _activeParameterRuntime: ActiveParameterRuntime;
   private _physicsResponseScale: number;

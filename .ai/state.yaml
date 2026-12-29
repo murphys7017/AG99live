@@ -1,3 +1,33 @@
+ardy_semantic_motion_boundary_20261229:
+  class: architecture_review_and_bugfix
+  risk: high
+  status: source_reviewed_pending_user_live_acceptance
+  scope: >-
+    Keep formal ARDY dialogue on the existing semantic motion path. Convert
+    validated Core27 and model-generated face steps to engine.motion_intent.v4,
+    compile through MotionPlanService to engine.parameter_plan.v3, and let the
+    existing desktop parameter runtime feed ActiveParameterMixer. Motion Lab's
+    engine.body_motion_track.v1 remains diagnostic preview only.
+  invariants:
+    - formal ARDY dialogue never publishes or starts body_motion_track
+    - ARDY, speech, expression, idle and interaction sources reach the mixer before Core commit
+    - ActiveParameterMixer.commitParameterFrame is the single AG99 parameter commit point
+    - ARDY source-angle mapping uses the shared 100 degree reference before Profile conversion
+  implementation: >-
+    Added explicit ARDY intent schema enforcement at output-segment merge,
+    completed LAppModel body-preview cancellation and rejection diagnostics,
+    updated the mapping assertions and corrected architecture documents that
+    still described the retired formal body-track slot.
+  validation: >-
+    Targeted ARDY expression, retargeting and compiled-slot tests passed
+    (12 passed) with uv/Python 3.12. Python compileall, frontend renderer,
+    WebSDK and Node typechecks, and git diff --check passed. The broader
+    output-segment test file still has existing constructor fixtures missing
+    material_composer and was not treated as a regression from this change.
+  remaining: >-
+    User must deploy and verify real Windows ARDY, Linux Adapter, TTS and Mk6
+    playback. No live cross-machine or visual acceptance was performed.
+
 timed_expression_generation_20261119:
   scope: Independent formal speech segments in the AstrBot adapter and Electron desktop.
   contract: Closed timed steps may be delivered before the outer array closes. The final provider record remains the raw export source.

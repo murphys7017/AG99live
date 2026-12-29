@@ -1000,8 +1000,9 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     const parsed = parseBodyMotionPreview(requestId, payload, profile);
     if (!parsed.ok) return parsed.reason;
     modelEngine.cancelManualPreview();
+    live2dRuntime.cancelBodyMotionTrack();
     if (!live2dRuntime.startBodyMotionTrack(parsed.track)) {
-      return "body_motion_track_rejected";
+      return live2dRuntime.getBodyMotionTrackError() || "body_motion_track_rejected";
     }
     return "";
   });

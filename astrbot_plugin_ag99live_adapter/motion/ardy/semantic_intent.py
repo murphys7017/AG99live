@@ -9,11 +9,14 @@ from ...prompts.expression_intensity import build_expression_intensity
 from ...protocol.schema_versions import MOTION_INTENT_V4_SCHEMA_VERSION
 from ..provider_contract import expression_record
 from .normalizer import BODY_FEATURE_ROTATIONS, BodyMotionFeatureTrack
-from .service_client import ARDY_FRAME_COUNT
+from .service_client import (
+    ARDY_ANGLE_REFERENCE_DEGREES,
+    ARDY_FRAME_COUNT,
+    normalize_ardy_angle_mapping_scale,
+)
 
 MAX_ARDY_FACE_STEPS = ARDY_FRAME_COUNT
 MAX_ARDY_MOTION_STEPS = ARDY_FRAME_COUNT + MAX_ARDY_FACE_STEPS
-REFERENCE_ANGLE_DEGREES = 45.0
 MIN_TEXT_DURATION_MS = 800
 MAX_TEXT_DURATION_MS = 15_000
 BODY_CURVE_SIMPLIFICATION_TOLERANCE = 0.025
@@ -24,11 +27,15 @@ def build_ardy_motion_intent(
     profile: Mapping[str, Any],
     body_features: BodyMotionFeatureTrack | None,
     face_steps: Sequence[Mapping[str, Any]],
+    angle_mapping_scale: float = 1.0,
     tendency: Mapping[str, Any] | None = None,
     expression_intensity_settings: Mapping[str, Any] | None = None,
     expression_intensity: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Project ARDY and face output into the existing semantic motion contract."""
+    normalized_angle_mapping_scale = normalize_ardy_angle_mapping_scale(
+        angle_mapping_scale
+    )
     axes = {
         str(axis.get("id")): axis
         for axis in profile.get("axes", [])
@@ -79,7 +86,13 @@ def build_ardy_motion_intent(
                 angle = float(raw_angle)
                 if not math.isfinite(angle):
                     raise ValueError("ardy_body_feature_non_finite")
-                semantic_values.append(_angle_to_semantic_value(angle, axes[axis_id]))
+                semantic_values.append(
+                    _angle_to_semantic_value(
+                        angle,
+                        axes[axis_id],
+                        normalized_angle_mapping_scale,
+                    )
+                )
             body_tracks[axis_id] = tuple(semantic_values)
 
     if not body_tracks and not face_events:
@@ -235,7 +248,11 @@ def estimate_ardy_text_duration_ms(text: str) -> int:
     return max(MIN_TEXT_DURATION_MS, min(MAX_TEXT_DURATION_MS, round(seconds * 1000)))
 
 
-def _angle_to_semantic_value(angle: float, axis: Mapping[str, Any]) -> float:
+def _angle_to_semantic_value(
+    angle: float,
+    axis: Mapping[str, Any],
+    angle_mapping_scale: float,
+) -> float:
     neutral = axis.get("neutral", 50.0)
     value_range = axis.get("value_range", [0.0, 100.0])
     strong_range = axis.get("strong_range", value_range)
@@ -248,9 +265,10 @@ def _angle_to_semantic_value(angle: float, axis: Mapping[str, Any]) -> float:
         or len(strong_range) != 2
     ):
         raise ValueError("ardy_profile_body_axis_range_invalid")
-    side = 1.0 if angle >= 0 else -1.0
+    scaled_angle = angle * angle_mapping_scale
+    side = 1.0 if scaled_angle >= 0 else -1.0
     target = float(strong_range[1] if side > 0 else strong_range[0])
     profile_span = abs(target - float(neutral))
-    fraction = min(abs(angle) / REFERENCE_ANGLE_DEGREES, 1.0)
+    fraction = min(abs(scaled_angle) / ARDY_ANGLE_REFERENCE_DEGREES, 1.0)
     output = float(neutral) + side * profile_span * fraction
     return max(float(value_range[0]), min(float(value_range[1]), output))

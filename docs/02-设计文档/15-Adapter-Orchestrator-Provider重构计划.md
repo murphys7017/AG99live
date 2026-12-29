@@ -33,7 +33,7 @@ Capability Providers
 
 ## 2. 当前源码基线
 
-下文的 `output.segment` 指消息类型，完整段使用 `output.segment.v8`。若初始动作槽为 `pending`，同身份 `output.segment_motion` 只结算普通动作。实验性 ARDY 对话模式随完整段提交单独的 `ardy_body` slot；独立身体预览不创建输出段。详见[现行协议](../01-架构与结构/02-WebSocket协议契约.md)。
+下文的 `output.segment` 指消息类型，完整段使用 `output.segment.v8`。若初始动作槽为 `pending`，同身份 `output.segment_motion` 只结算普通动作。实验性 ARDY 对话模式随完整段提交统一的 `engine.motion_intent.v4`，由 Adapter 继续编译为 `engine.parameter_plan.v3`；它不创建独立的 `ardy_body` slot。独立身体预览不创建输出段。详见[现行协议](../01-架构与结构/02-WebSocket协议契约.md)。
 
 当前真实输入和输出路径是：
 

@@ -3,13 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping, NewType
+from typing import Any, NewType
 from urllib.parse import urlsplit
 
 from websockets import connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
-
 
 ARDY_SERVICE_PROTOCOL = "ag99.ardy_motion_service.v2"
 ARDY_CHUNK_SCHEMA = "ardy.motion_chunk.v1"
@@ -22,6 +22,11 @@ ARDY_REQUEST_QUEUE_MAXSIZE = 16
 ARDY_ANGLE_MAPPING_SCALE_DEFAULT = 1.0
 ARDY_ANGLE_MAPPING_SCALE_MIN = 0.25
 ARDY_ANGLE_MAPPING_SCALE_MAX = 3.0
+# ``normalize_ardy_chunk`` exposes relative Core27 rotations in degrees.
+# This is the shared source-space full-scale reference used before converting
+# those degrees into semantic/Profile space. It is deliberately separate from
+# the final ModelEngine action-strength multiplier.
+ARDY_ANGLE_REFERENCE_DEGREES = 100.0
 ValidatedArdyChunk = NewType("ValidatedArdyChunk", dict[str, Any])
 CORE27_JOINT_NAMES = (
     "Hips",

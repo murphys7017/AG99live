@@ -200,6 +200,12 @@ export class ActiveParameterRuntime {
     }
   }
 
+  public cancelBodyMotionTrack(trackId?: string): void {
+    const active = this.bodyMotionTrack;
+    if (!active || (trackId && active.trackId !== trackId)) return;
+    this.bodyMotionTrack = null;
+  }
+
   public reset(): void {
     for (const plan of [...this.idlePlans.values()]) {
       this.removeIdlePlanState(plan.state, {

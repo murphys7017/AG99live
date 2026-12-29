@@ -52,7 +52,7 @@ def _body_features(yaw_values=None):
     )
 
     if yaw_values is None:
-        yaw_values = (0.0,) * (ARDY_FRAME_COUNT - 1) + (45.0,)
+        yaw_values = (0.0,) * (ARDY_FRAME_COUNT - 1) + (100.0,)
     return BodyMotionFeatureTrack(
         schema_version=BODY_MOTION_FEATURE_SCHEMA,
         source_schema=ARDY_CHUNK_SCHEMA,
@@ -133,7 +133,7 @@ def test_ardy_body_track_uses_adaptive_nonuniform_keyframes(
     profile = _profile()
     profile["axes"].append(_body_axis())
     yaw_values = tuple(
-        45.0 * math.sin(6.0 * math.pi * index / (ARDY_FRAME_COUNT - 1))
+        100.0 * math.sin(6.0 * math.pi * index / (ARDY_FRAME_COUNT - 1))
         for index in range(ARDY_FRAME_COUNT)
     )
     intent = build_ardy_motion_intent(

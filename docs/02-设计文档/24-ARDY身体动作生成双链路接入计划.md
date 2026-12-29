@@ -182,18 +182,17 @@ ARDY Core27
 - 参数 ID、输入/输出范围、neutral、方向和权重均从当前 Profile 解析；不得按 Mk6 参数名称硬编码 Cubism 参数 ID。
 - 当前模型若没有手臂或其他身体轴，重定向器必须跳过相应特征，不能因 CDI 中存在参数就绕过 Profile 的 `debug` 标记。
 - Profile `profile_id` 或 `revision` 不匹配时拒绝播放；模型切换时清空旧 track。
-- 当前代码用 `±45°` 作为首轮预览归一化参考，超过范围的角度会截断到 Profile 轴值域边界。它只是让第一轮实机预览可运行的临时比例，不代表 Mk6 已校准，也不能作为后续对话模式的最终幅度依据。
+- 当前代码使用 `100°` 作为 ARDY 源角度的统一满量程参考，并把输入整体映射到 Profile 轴的语义范围；`angle_mapping_scale` 在此之前调整源角度斜率，超过满量程后才按语义范围限幅。它不是 ModelEngine 的最终动作强度倍率，两者属于不同阶段。
 - Mk6 的 ARDY 映射单独保存在 `model_profiles/Mk6_1.0.json` 的 `ardy_body_mapping`。分轴倍率在角度归一化和 Semantic Axis Profile 参数换算之前生效，与桌面端 Model Engine 的最终动作强度倍率分属不同阶段；头身协同比例也由这里配置。当前分轴倍率均为 `1.0`、头身协同比例为 `0.0`，只是保持现有行为的安全基线，尚未经过 Mk6 实机校准。
 - 头身协同不得凭骨骼结构或单个示例动作推定。实机预览确认头部动作是否应带动身体后，再逐轴调整 `body_pitch_from_head_pitch`；否则维持 `0.0`。每次校准记录输入特征、Profile revision、映射值和可见结果，避免把全局倍率与模型专属映射混为一谈。
 - 动作方向与最终幅度必须通过 Mk6 实机预览确认；不能仅凭骨骼名称或“看起来合理”的常量推断。阶段 1A 验收记录中应注明实际观察到的方向、幅度和需要调整的轴。
 
-#### 1A.4 独立播放与低层融合
+#### 1A.4 独立预览与低层融合（历史）
 
-- 新身体动作使用独立 track/state owner 和独立协议，不经过现有参数计划播放器。
-- 播放按 ARDY chunk 的 `fps` 和帧索引推进，时长由 chunk 时间轴确定。
-- 新 track 的每个值最终必须通过当前模型参数范围约束和既有低层参数混合路径提交。
-- 身体动作 track 必须声明其拥有的 axis/parameter 集合；不能覆盖面部表情和口型参数。
-- 新旧模式切换、模型切换、用户打断和 ARDY 服务失败都要使该 track 进入明确终态并释放身体参数。
+- Motion Lab 手动预览仍使用独立 `engine.body_motion_track.v1` track/state owner 和独立诊断协议；它不属于正式对话输出。
+- 预览按 ARDY chunk 的 `fps` 和帧索引推进，时长由诊断轨迹时间轴确定。
+- 预览 track 的每个值最终也必须作为参数贡献进入 `ActiveParameterMixer`，不能直接写入 Cubism Core。
+- 正式对话不使用这条 track 播放器；它由 `engine.motion_intent.v4` → `MotionPlanService` → `engine.parameter_plan.v3` 链路负责。
 
 **阶段 1A 验收：**
 
@@ -215,8 +214,8 @@ ARDY Core27
 
 1. 新模式的动作/表达请求提供一份清晰的面部表情意图，以及 ARDY 可执行的简短英文身体动作提示词。
 2. 面部表达由大模型请求产生，输出字段只涉及当前 Profile 支持的面部表达能力。
-3. 身体动作提示词交给 Windows ARDY 服务，得到 Core27 chunk 后再按当前 Profile 重定向。
-4. 两者通过同一对话/Persona 分段身份和播放时钟关联，但各自拥有独立数据契约。
+3. 身体动作提示词交给 Windows ARDY 服务，得到 Core27 chunk 后在 Adapter 内归一化为语义身体轴，再与面部步骤合并成 `engine.motion_intent.v4`。
+4. 两者通过同一对话/Persona 分段身份和播放时钟关联，之后共用 `MotionPlanService`、`engine.parameter_plan.v3` 和参数混合器。
 
 实现复用独立动作 Provider 的流式文本读取和上下文构造，但使用独立 JSON 解析与面部编译入口。旧链路 Prompt、数组解析器和 MotionPlanService 行为保持不变。
 
@@ -228,8 +227,8 @@ ARDY Core27
 
 - `ArdyDialogue` 在 `OLVPetPlatformEvent` 创建时捕获当前模式与 Profile/设置快照；Persona 完整结果路径按段身份发起一次表达请求，并把每段身体和面部结果分别结算。TTS 绑定按 `turn_id + persona_result_id + segment_index + message_id` 对应。
 - ARDY 与 legacy 都通过 `output.segment.v8` 的既有 `motion` slot 交付编译结果。ARDY 不再使用独立身体 slot；两种模式共用 `MotionPlanService` 与 `engine.parameter_plan.v3`。
-- `TurnPlaybackSessionStore` 以 `(turn_id, message_id)` 原子提交整段。所有实际请求的材料结算后才发出完整段；桌面先验证音频、Profile 和身体轨迹，再交给现有 `PlaybackTimelineRuntime`。身体轨迹监听同段音频时间轴生命周期并读取音频时钟，不另建计时器或播放时间轴。
-- 首版只覆盖普通带音频 Persona 段、一个 40 帧/20 FPS 的身体窗口。生成等待发生在起播前；例如 1.5 秒语音额外等待动作 1.2 秒，起播后仍从第 0 帧播放完整 1.5 秒语音。轨迹更长时不循环首窗。
+- `TurnPlaybackSessionStore` 以 `(turn_id, message_id)` 原子提交整段。所有实际请求的材料结算后才发出完整段；桌面验证音频、Profile 和 `engine.parameter_plan.v3`，再交给现有 `PlaybackTimelineRuntime`。参数动作与口型、语音等贡献沿用同段音频时间轴，不另建 ARDY 播放时间轴。
+- 首版只覆盖普通带音频 Persona 段、一个 40 帧/20 FPS 的 ARDY 输入窗口。生成等待发生在起播前；例如 1.5 秒语音额外等待动作 1.2 秒，起播后仍从第 0 帧播放完整 1.5 秒语音。40 帧是服务输入窗口，不是正式段的固定播放时长。
 - Windows 服务使用 `ag99.ardy_motion_service.v2`。客户端在每个 `motion.generate` 请求中声明 `history=isolated` 或 `continuous`；服务按 FIFO 出队后回传 `motion.ready`，必要时重置 CLI，但不重复建立 WebSocket。目标机器是否运行该版本仍须实测。
 - 身体失败只结束身体表现，不阻断文本、音频或合法面部计划。暂停、音频终态和中断由同段时间轴管理；目标模型切换、Profile 更新和断连仍列入实机验收。
 
@@ -243,7 +242,7 @@ ARDY Core27
 **阶段 1B 验收：**
 
 - 两种模式可以明确切换，旧模式行为与当前基线一致。
-- 新模式下身体动作来自 ARDY，表情来自大模型；口型继续由语音链路驱动。
+- 新模式下身体动作由 ARDY Core27 经 Adapter 转成语义意图，表情来自大模型；二者随后共用标准参数计划，口型继续由语音链路驱动。
 - 分别让 TTS 和动作最后就绪：两种顺序都不提前显示该段回复或出声，备齐后只起播一次。等待中打断不会起播，暂停时不推进动作帧。
 - 身体动作与同一回复段关联，没有跨 Turn、跨 Persona segment 或迟到结果串用。
 - 用户打断、断连、Profile 更新、ARDY 服务重启后都不会留下已终止动作。

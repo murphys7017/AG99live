@@ -178,7 +178,7 @@ def test_mk6_axis_scale_and_head_body_coupling_are_applied_before_profile_mappin
     baseline, diagnostics = retarget_body_motion_features_with_diagnostics(
         features, profile
     )
-    assert baseline["channels"][0]["values"][-1] == pytest.approx(20 / 3)
+    assert baseline["channels"][0]["values"][-1] == pytest.approx(3.0)
     assert diagnostics["body_pitch"]["head_body_coupling"] == 0.0
 
     # The model mapping is the pre-Profile calibration layer. Keep these values
@@ -198,7 +198,7 @@ def test_mk6_axis_scale_and_head_body_coupling_are_applied_before_profile_mappin
         features, profile
     )
 
-    assert mapped["channels"][0]["values"][-1] == pytest.approx(20)
+    assert mapped["channels"][0]["values"][-1] == pytest.approx(9.0)
     assert mapped_diagnostics["body_pitch"]["mapping_scale"] == 1.5
     assert mapped_diagnostics["body_pitch"]["head_body_coupling"] == 0.5
 

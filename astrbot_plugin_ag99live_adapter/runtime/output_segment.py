@@ -4,6 +4,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..protocol.schema_versions import MOTION_INTENT_V4_SCHEMA_VERSION
+
 PASSIVE_BEHAVIOR_MOTION_SOURCE = "neurobrain_passive_stream"
 ARDY_MOTION_SOURCE = "ardy_semantic_intent"
 
@@ -183,6 +185,8 @@ class PendingOutputSegment:
         if intent is not None and not isinstance(intent, dict):
             raise ValueError("output_segment_ardy_intent_invalid")
         if intent is not None:
+            if intent.get("schema_version") != MOTION_INTENT_V4_SCHEMA_VERSION:
+                raise ValueError("output_segment_ardy_intent_schema_invalid")
             self.merge_motion(
                 payload=deepcopy(intent),
                 mode=str(intent.get("mode") or "expressive"),
