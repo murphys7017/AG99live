@@ -49,7 +49,7 @@ validate_manifest() {
     while IFS= read -r path || [[ -n "$path" ]]; do
         [[ -z "$path" ]] && continue
         case "$path" in
-            /*|*\\*|.|..|../*|*/../*|*/..|debug_exports|debug_exports/*|live2ds/*/ag99|live2ds/*/ag99/*)
+            /*|*\\*|.|..|../*|*/../*|*/..|debug_exports|debug_exports/*|pmx_models|pmx_models/*|live2ds/*/ag99|live2ds/*/ag99/*)
                 echo "Unsafe or preserved path in AG99live manifest." >&2
                 return 1
                 ;;
@@ -63,6 +63,7 @@ validate_manifest "$previous_manifest"
 tar -xf "$archive" -C "$stage" --strip-components=1
 rsync -a \
     --exclude='/debug_exports/' \
+    --exclude='/pmx_models/' \
     --exclude='/live2ds/*/ag99/' \
     --exclude='__pycache__/' \
     --exclude='.git/' \

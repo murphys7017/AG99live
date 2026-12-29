@@ -196,6 +196,55 @@ python -m pip install -r astrbot_plugin_ag99live_adapter/requirements.txt
 
 OLV motion revision 使用 `olv.incremental_output.v2`，其 motion payload 是 Adapter MotionPlanService 编译后的累计 `engine.parameter_plan.v3`。桌面校验身份、Profile 与只追加前缀，然后绑定既有 Segment playback clock；它不对 OLV revision 执行语义编译。
 
+## PMX 3D 模型资源
+
+PMX 模型由 Adapter 所在服务器持有和提供，不能只放在 Electron 客户端本机。当前 3D 资源使用独立的 `pmx_models` 目录，不放入 `live2ds`：
+
+```text
+astrbot_plugin_ag99live_adapter/
+└─ pmx_models/
+   └─ 姬辰星-云篆/
+      ├─ 姬辰星-云篆.pmx
+      ├─ Tex/
+      └─ ag99/
+         ├─ 3d_profile.json
+         └─ 3d_profile.override.json
+```
+
+在当前 Linux Adapter 部署中，目录通常是：
+
+```text
+/home/aki/apps/astrbot/data/plugins/astrbot_plugin_ag99live_adapter/pmx_models/
+```
+
+放置后，PMX 主文件会由 Adapter 的静态资源服务提供：
+
+```text
+http://<adapter-host>:<http-port>/pmx_models/姬辰星-云篆/姬辰星-云篆.pmx
+```
+
+纹理和 `Tex/` 等相对资源必须保留在同一个模型目录中。`ag99` 目录保存模型 Profile，不属于 PMX 文件本身，但需要随模型一起部署。模型目录由用户维护；Adapter 不会从 Electron 本机路径复制或上传模型，也不会把模型塞进 Live2D 扫描器。
+
+如果服务器上的模型还没有 Profile，可以在插件目录执行：
+
+```sh
+python tools/build_pmx_profile.py pmx_models/姬辰星-云篆
+```
+
+脚本会扫描 PMX、纹理、骨骼、Morph、IK 和物理事实，并写入：
+
+```text
+pmx_models/姬辰星-云篆/ag99/3d_profile.json
+```
+
+这个文件是初步的 Generated Profile，默认保留 `requires_review=true`。复制已经人工确认过的 `3d_profile.override.json` 后，可以用下面的命令确认它已经成为可运行的 Resolved Profile：
+
+```sh
+python tools/build_pmx_profile.py pmx_models/姬辰星-云篆 --require-resolved
+```
+
+当前阶段只完成了独立静态资源入口和 PMX 预览加载边界，尚未把 PMX 加入正式模型选择或 2D/3D 切换。服务器部署后需要重启或重载 Adapter，使新的静态路由生效。
+
 
 ## 返回电脑后的主动互动
 

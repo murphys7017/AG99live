@@ -4,6 +4,7 @@ import DesktopWindowPanel from "../components/DesktopWindowPanel.vue";
 import { useSettingsWindow } from "../settings/useSettingsWindow";
 import Esp32DisplaySettingsCard from "../esp32-display/Esp32DisplaySettingsCard.vue";
 import SpoutSettingsCard from "../spout/SpoutSettingsCard.vue";
+import PmxPreviewPanel from "../components/PmxPreviewPanel.vue";
 
 const {
   bridgeState,
@@ -617,6 +618,8 @@ onMounted(() => {
           <Esp32DisplaySettingsCard />
         </div>
       </section>
+
+      <PmxPreviewPanel />
     </div>
   </DesktopWindowPanel>
 </template>

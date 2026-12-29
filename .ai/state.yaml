@@ -57,6 +57,46 @@ timed_expression_generation_20261119:
       were checked without connecting to the active adapter.
   pending: Live DeepSeek and MiniMax session, OBS/ESP32 hardware, sustained resource measurements, and target 2B evaluation.
 
+pmx_avatar3d_foundation_20261230:
+  class: architecture_and_feature_foundation
+  risk: high
+  status: pmx_profile_boundary_and_isolated_runtime_built_pending_visual_acceptance
+  scope: >-
+    Start the PMX-only 3D path with 姬辰星-云篆 as the first asset. Keep the
+    current Live2D path untouched. Establish Generated Profile, explicit
+    Profile Override, Resolved Profile validation, and an isolated Babylon/MMD
+    PMX runtime lifecycle before any motion-plan or model-selection integration.
+  decisions:
+    - first 3D format is PMX/MMD only
+    - Spine, VRM, VRMA, VMD and legacy Native/C++ are outside this slice
+    - generated name candidates are never treated as final semantic mappings
+    - model asset hash, profile identity and revision are required for resolved mappings
+    - PMX runtime accepts only resolved profile metadata
+    - PMX runtime does not interpret Live2D plans or modify the Live2D composition root
+    - Babylon.js 9.15 and babylon-mmd 1.3.0 are the current frontend runtime baseline
+  implementation: >-
+    Added avatar3d/pmx_profile.py for PMX facts, texture resolution, capability
+    scanning and Generated Profile output. Added avatar3d/profile.py for
+    override validation, stale asset detection and Resolved Profile loading.
+    Added frontend/src/avatar3d/pmxRuntime.ts for isolated PMX loading, MMD
+    runtime creation, render loop and disposal. Created the first reviewed
+    3d_profile.override.json for 姬辰星-云篆 and added a settings-window PMX
+    preview panel that loads and releases a local PMX without touching Live2D.
+  validation: >-
+    Real scan of 姬辰星-云篆.pmx read 53,543 vertices, 62,152 triangles, 596
+    bones, 29 morphs, 456 rigid bodies, 737 joints and 4 IK bones. Texture
+    references resolved to Tex paths. The reviewed override resolves 28 mapping
+    roles with profile revision 2. Python 3.12 compileall, profile boundary
+    smoke, renderer/WebSDK/Node typechecks, version consistency and Electron
+    production build passed after the preview panel change. Ruff is unavailable
+    in the current local environment. No real Electron PMX visual load or
+    physics acceptance was run.
+  remaining: >-
+    Load the fixed model in Electron and validate camera, transparency,
+    textures and resource release. Keep physics disabled until the pure render
+    baseline is accepted; only then add profile editing, motion plans and
+    2D/3D switching.
+
 proactive_output_followup_20261118:
   class: bugfix
   risk: high
@@ -79,7 +119,7 @@ proactive_output_followup_20261118:
 
 state_meta:
   schema_version: 3
-  updated_at: '2026-12-29'
+  updated_at: '2026-12-30'
   purpose: 当前架构计划、所有权边界、不变量和验收缺口。历史里程碑保留在 Git 历史，不在此重复。
   baseline: AG99live 1.0.0
   code_checkpoint: fb0efe1e
@@ -96,7 +136,7 @@ architecture:
     retained C++ source only. They are historical inventory, not current TS/Adapter
     tasks, protocol requirements, compatibility targets or release gates.
   planned_model_runtime_switching:
-    status: 已记录计划，未进入实现排期
+    status: PMX 第一阶段实现中；尚未接入主桌面模型切换
     direction: 在 AG99live TypeScript 桌面端保留 2D/Cubism 并新增可切换的 3D 模型运行时
     constraints:
       - 仅支持明确实现的 2D/Cubism 与 3D 两种形态，不建设通用渲染器平台

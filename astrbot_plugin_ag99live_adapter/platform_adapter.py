@@ -123,6 +123,7 @@ from .providers.contracts import ConversationInput
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 LIVE2DS_DIR = PLUGIN_DIR / "live2ds"
+PMX_MODELS_DIR = PLUGIN_DIR / "pmx_models"
 PLUGIN_DATA_DIR = StarTools.get_data_dir(PLUGIN_DIR.name)
 RUNTIME_CACHE_DIR = PLUGIN_DATA_DIR / "cache"
 PUBLIC_CACHE_DIR = PLUGIN_DATA_DIR / "public_cache"
@@ -260,6 +261,7 @@ class OLVPetPlatformAdapter(Platform):
             port=self.http_port,
             routes=build_static_routes(
                 live2ds_dir=LIVE2DS_DIR,
+                pmx_models_dir=PMX_MODELS_DIR,
                 audio_cache_dir=AUDIO_CACHE_DIR,
                 image_cache_dir=IMAGE_CACHE_DIR,
             ),

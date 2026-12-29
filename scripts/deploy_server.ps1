@@ -45,6 +45,7 @@ function Get-ManagedFiles {
             Where-Object {
                 $_ -and
                 $_ -notmatch '^debug_exports(/|$)' -and
+                $_ -notmatch '^pmx_models(/|$)' -and
                 $_ -notmatch '^live2ds/[^/]+/ag99(/|$)' -and
                 $_ -notmatch '(^|/)(__pycache__|\.git|\.venv|\.pytest_cache|\.ruff_cache|tests)(/|$)' -and
                 $_ -notmatch '(^|/)([^/]+\.pyc|pytest\.ini)$'
