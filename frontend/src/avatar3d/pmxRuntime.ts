@@ -141,6 +141,7 @@ export class PmxAvatarRuntime {
             ? runtime._mouthSignalProvider()
             : runtime._mouthSignal;
           runtime._idleRuntime.setMouthSignal(mouthSignal);
+          runtime.setSpeaking(Boolean(mouthSignal && mouthSignal.intensity > 0.05));
           runtime._idleRuntime.update(
             performance.now(),
             runtime._idlePreferences,
@@ -219,6 +220,14 @@ export class PmxAvatarRuntime {
 
   setDragMotion(motion: PmxDragMotion | null): void {
     this._idleRuntime?.setDragMotion(motion);
+  }
+
+  setSpeaking(enabled: boolean): void {
+    if (enabled) {
+      this._actionDirector.request("speaking");
+    } else if (this._actionDirector.state === "speaking") {
+      this._actionDirector.release("speaking_ended");
+    }
   }
 
   setGazeTarget(target: PmxGazeTarget | null): void {

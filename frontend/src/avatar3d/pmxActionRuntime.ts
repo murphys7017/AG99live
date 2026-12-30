@@ -471,6 +471,17 @@ export class PmxActionRuntime {
       return;
     }
 
+    if (this.actionState === "speaking") {
+      const speech = this.mouthIntensity;
+      if (speech > 0.02) {
+        const pulse = Math.sin(actionElapsed * TAU * 2.2) * speech;
+        if (this.pelvis) this.pelvis.roll += pulse * 0.012;
+        if (this.spine) this.spine.pitch += pulse * 0.01;
+        if (this.head) this.head.roll += pulse * 0.008;
+      }
+      return;
+    }
+
     if (this.actionState === "release") {
       const settle = Math.exp(-actionElapsed * 8);
       const spring = Math.sin(actionElapsed * TAU * 3.2) * settle;
