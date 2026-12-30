@@ -34,6 +34,77 @@ def _build_handler(routes: dict[str, Path]):
     normalized_routes = {prefix: path.resolve() for prefix, path in routes.items()}
 
     class StaticResourceHandler(SimpleHTTPRequestHandler):
+        @staticmethod
+        def _resolve_case_insensitive_path(root: Path, relative_parts: list[str]) -> Path | None:
+            current = root
+            for part in relative_parts:
+                if not part or part in {".", ".."}:
+                    return None
+                exact = current / part
+                if exact.exists():
+                    current = exact
+                    continue
+                try:
+                    matches = [
+                        candidate
+                        for candidate in current.iterdir()
+                        if candidate.name.casefold() == part.casefold()
+                    ]
+                except OSError:
+                    return None
+                if len(matches) != 1:
+                    return None
+                current = matches[0]
+            return current
+
+        @classmethod
+        def _resolve_pmx_asset_reference(
+            cls,
+            root: Path,
+            relative: str,
+        ) -> Path | None:
+            parts = [part for part in relative.replace("\\", "/").split("/") if part]
+            if len(parts) < 2:
+                return None
+
+            model_root = cls._resolve_case_insensitive_path(root, [parts[0]])
+            if model_root is None or not model_root.is_dir():
+                return None
+            model_root = model_root.resolve()
+            try:
+                model_root.relative_to(root)
+            except ValueError:
+                return None
+
+            resolved = cls._resolve_case_insensitive_path(model_root, parts[1:])
+            if resolved is not None:
+                resolved = resolved.resolve()
+                try:
+                    resolved.relative_to(root)
+                except ValueError:
+                    return None
+                if resolved.is_file():
+                    return resolved
+
+            requested_name = parts[-1].casefold()
+            try:
+                candidates = [
+                    candidate
+                    for candidate in model_root.rglob("*")
+                    if candidate.is_file()
+                    and candidate.name.casefold() == requested_name
+                ]
+            except OSError:
+                return None
+            if len(candidates) == 1:
+                candidate = candidates[0].resolve()
+                try:
+                    candidate.relative_to(root)
+                except ValueError:
+                    return None
+                return candidate
+            return None
+
         def _resolve_static_path(self, path: str) -> Path | None:
             parsed_path = urlparse(path).path
             request_path = unquote(parsed_path)
@@ -46,6 +117,8 @@ def _build_handler(routes: dict[str, Path]):
                         target.relative_to(root)
                     except ValueError:
                         return None
+                    if prefix == "/pmx_models" and not target.is_file():
+                        target = self._resolve_pmx_asset_reference(root, relative)
                     return target
 
             return None

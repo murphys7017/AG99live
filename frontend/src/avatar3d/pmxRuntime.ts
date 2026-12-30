@@ -11,7 +11,10 @@ import { MmdMesh } from "babylon-mmd/esm/Runtime/mmdMesh";
 import type { MmdModel } from "babylon-mmd/esm/Runtime/mmdModel";
 import { MmdRuntime } from "babylon-mmd/esm/Runtime/mmdRuntime";
 import { MmdStandardMaterialProxy } from "babylon-mmd/esm/Runtime/mmdStandardMaterialProxy";
-import "babylon-mmd/esm/Loader/pmxLoader";
+import { RegisterMmdModelLoaderDefaultSharedMaterialBuilder } from "babylon-mmd/esm/Loader/mmdModelLoader";
+
+RegisterMmdModelLoaderDefaultSharedMaterialBuilder();
+await import("babylon-mmd/esm/Loader/pmxLoader");
 
 export type PmxRuntimeStatus = "idle" | "loading" | "ready" | "failed" | "disposed";
 
