@@ -10,7 +10,6 @@ export interface AvatarSelection {
 export const AVATAR_SELECTION_KEY = "ag99live:avatar-selection";
 export const DEFAULT_PMX_MODEL_PATH =
   "/pmx_models/姬辰星-云篆/姬辰星-云篆.pmx";
-export const DEFAULT_PMX_PROFILE_REVISION = 2;
 
 const DEFAULT_SELECTION: AvatarSelection = {
   kind: "live2d",
@@ -103,12 +102,6 @@ export function resolvePmxModelUrl(modelPath: string, httpBaseUrl: string): stri
   } catch {
     throw new Error("PMX 模型路径无效。");
   }
-}
-
-export function inferPmxModelId(modelPath: string): string {
-  const normalized = modelPath.replace(/\\/g, "/");
-  const fileName = normalized.split("/").pop() ?? "pmx_model";
-  return fileName.replace(/\.pmx$/i, "") || "pmx_model";
 }
 
 export function useAvatarSelection() {

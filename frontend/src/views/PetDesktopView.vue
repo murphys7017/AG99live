@@ -8,6 +8,7 @@ import { useDesktopBridge } from "../desktop-bridge/useDesktopBridge";
 const {
   selectedModel,
   live2dPresentationSettings,
+  pmxIdleEnabled,
   stageMessage,
   showContextMenu,
   reportRendererStatus,
@@ -32,6 +33,7 @@ const { kind: avatarKind, pmxModelPath } = useAvatarSelection();
       v-else
       :model-path="pmxModelPath"
       :http-base-url="bridge.state.snapshot.httpBaseUrl"
+      :idle-enabled="pmxIdleEnabled"
       @renderer-status-change="reportRendererStatus"
     />
   </main>

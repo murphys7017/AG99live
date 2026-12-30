@@ -12,27 +12,17 @@ import type { MmdModel } from "babylon-mmd/esm/Runtime/mmdModel";
 import { MmdRuntime } from "babylon-mmd/esm/Runtime/mmdRuntime";
 import { MmdStandardMaterialProxy } from "babylon-mmd/esm/Runtime/mmdStandardMaterialProxy";
 import { RegisterMmdModelLoaderDefaultSharedMaterialBuilder } from "babylon-mmd/esm/Loader/mmdModelLoader";
+import { PmxActionRuntime } from "./pmxActionRuntime";
+import {
+  normalizePmxIdlePreferences,
+  type PmxIdlePreferences,
+} from "./pmxIdlePreferences";
+import { fetchPmxIdleProfile } from "./pmxIdleProfile";
 
 RegisterMmdModelLoaderDefaultSharedMaterialBuilder();
 await import("babylon-mmd/esm/Loader/pmxLoader");
 
 export type PmxRuntimeStatus = "idle" | "loading" | "ready" | "failed" | "disposed";
-
-export interface ResolvedPmxRuntimeModel {
-  modelId: string;
-  modelUrl: string;
-  profileId: string;
-  profileRevision: number;
-  profileStatus: "resolved";
-}
-
-export interface PmxRuntimeLoadResult {
-  modelId: string;
-  profileId: string;
-  profileRevision: number;
-  meshCount: number;
-  materialCount: number;
-}
 
 export interface PmxAvatarRuntimeOptions {
   canvas: HTMLCanvasElement;
@@ -56,10 +46,9 @@ const DEFAULT_PRESENTATION_SETTINGS: PmxPresentationSettings = {
 /**
  * Isolated PMX renderer/runtime boundary.
  *
- * This class intentionally stops at model loading, MMD runtime creation and
- * resource lifecycle. It does not interpret motion plans or touch the Live2D
- * runtime. Motion plan execution will be added after the fixed-model loading
- * path has been visually verified.
+ * This class owns PMX model loading, MMD runtime creation, local idle pose
+ * execution and resource lifecycle. It does not interpret Live2D plans or
+ * touch the Live2D runtime. Formal 3D dialogue plans will be added later.
  */
 export class PmxAvatarRuntime {
   readonly engine: Engine;
@@ -72,9 +61,11 @@ export class PmxAvatarRuntime {
   private readonly _baseCameraTarget: Vector3;
   private _assetContainer: AssetContainer | null = null;
   private _mmdModel: MmdModel | null = null;
-  private _model: ResolvedPmxRuntimeModel | null = null;
+  private _idleRuntime: PmxActionRuntime | null = null;
+  private _idlePreferences: PmxIdlePreferences = normalizePmxIdlePreferences(null);
+  private _idleEnabled = false;
+  private _pendingLoad: AbortController | null = null;
   private _status: PmxRuntimeStatus = "idle";
-  private _lastError = "";
 
   constructor(options: PmxAvatarRuntimeOptions) {
     this.engine = new Engine(options.canvas, true);
@@ -91,7 +82,6 @@ export class PmxAvatarRuntime {
       this._baseCameraTarget.clone(),
       this.scene,
     );
-    this._camera.attachControl(options.canvas, false);
     new HemisphericLight(
       "ag99-pmx-key-light",
       new Vector3(0, 1, 0),
@@ -102,19 +92,28 @@ export class PmxAvatarRuntime {
     this.mmdRuntime.register(this.scene);
     this._resizeHandler = () => this.engine.resize();
     window.addEventListener("resize", this._resizeHandler);
-    this.engine.runRenderLoop(() => this.scene.render());
+    this.engine.runRenderLoop(() => {
+      if (this._idleRuntime && this._idleEnabled) {
+        this._idleRuntime.update(performance.now(), this._idlePreferences);
+      }
+      this.scene.render();
+    });
   }
 
   get status(): PmxRuntimeStatus {
     return this._status;
   }
 
-  get lastError(): string {
-    return this._lastError;
+  setIdleEnabled(enabled: boolean): void {
+    this._idleEnabled = enabled;
+    if (!enabled) this._idleRuntime?.stop();
   }
 
-  get selectedModel(): ResolvedPmxRuntimeModel | null {
-    return this._model;
+  setIdlePreferences(preferences: Partial<PmxIdlePreferences>): void {
+    this._idlePreferences = normalizePmxIdlePreferences({
+      ...this._idlePreferences,
+      ...preferences,
+    });
   }
 
   applyPresentationSettings(settings: Partial<PmxPresentationSettings>): void {
@@ -124,26 +123,36 @@ export class PmxAvatarRuntime {
     this._camera.target.y = this._baseCameraTarget.y + normalized.offsetY * 4;
   }
 
-  async load(model: ResolvedPmxRuntimeModel): Promise<PmxRuntimeLoadResult> {
-    this.assertUsable();
-    this._validateModelDescriptor(model);
+  async load(modelUrl: string): Promise<void> {
+    if (this._status === "disposed") throw new Error("pmx_runtime_disposed");
+    this._pendingLoad?.abort();
+    const load = new AbortController();
+    this._pendingLoad = load;
     this._status = "loading";
-    this._lastError = "";
     this.releaseLoadedModel();
 
     try {
+      if (!new URL(modelUrl).pathname.toLowerCase().endsWith(".pmx")) {
+        throw new Error("pmx_model_url_extension_invalid");
+      }
+      const idleProfile = await fetchPmxIdleProfile(modelUrl, load.signal);
+      const isCurrentLoad = (): boolean =>
+        this._pendingLoad === load && !load.signal.aborted;
+      if (!isCurrentLoad()) return;
       const assetContainer = await LoadAssetContainerAsync(
-        model.modelUrl,
+        modelUrl,
         this.scene,
         { pluginExtension: ".pmx" },
       );
-      this._assetContainer = assetContainer;
+      if (!isCurrentLoad()) {
+        assetContainer.dispose();
+        return;
+      }
       const rootMesh = assetContainer.meshes.find(
         (mesh): mesh is Mesh =>
           mesh instanceof Mesh && MmdMesh.isMmdSkinnedMesh(mesh),
       );
       if (!rootMesh) {
-        this.releaseLoadedModel();
         throw new Error("pmx_mmd_skinned_mesh_not_found");
       }
 
@@ -152,36 +161,41 @@ export class PmxAvatarRuntime {
         materialProxyConstructor: MmdStandardMaterialProxy,
         buildPhysics: false,
       });
+      if (!isCurrentLoad()) {
+        this.mmdRuntime.destroyMmdModel(mmdModel);
+        assetContainer.removeAllFromScene();
+        assetContainer.dispose();
+        return;
+      }
+      this._assetContainer = assetContainer;
       this._mmdModel = mmdModel;
-      this._model = { ...model };
+      this._idleRuntime = new PmxActionRuntime(mmdModel, idleProfile);
       this._status = "ready";
-      return {
-        modelId: model.modelId,
-        profileId: model.profileId,
-        profileRevision: model.profileRevision,
-        meshCount: assetContainer.meshes.length,
-        materialCount: assetContainer.materials.length,
-      };
     } catch (error) {
+      if (load.signal.aborted) return;
       this.releaseLoadedModel();
       this._status = "failed";
-      this._lastError = error instanceof Error ? error.message : String(error);
       throw error;
+    } finally {
+      if (this._pendingLoad === load) this._pendingLoad = null;
     }
   }
 
   dispose(): void {
     if (this._status === "disposed") return;
+    this._pendingLoad?.abort();
+    this._pendingLoad = null;
     window.removeEventListener("resize", this._resizeHandler);
     this.releaseLoadedModel();
     this.mmdRuntime.dispose(this.scene);
     this.scene.dispose();
     this.engine.dispose();
-    this._model = null;
     this._status = "disposed";
   }
 
   private releaseLoadedModel(): void {
+    this._idleRuntime?.stop();
+    this._idleRuntime = null;
     if (this._mmdModel) {
       this.mmdRuntime.destroyMmdModel(this._mmdModel);
       this._mmdModel = null;
@@ -190,28 +204,6 @@ export class PmxAvatarRuntime {
       this._assetContainer.removeAllFromScene();
       this._assetContainer.dispose();
       this._assetContainer = null;
-    }
-    this._model = null;
-  }
-
-  private assertUsable(): void {
-    if (this._status === "disposed") {
-      throw new Error("pmx_runtime_disposed");
-    }
-  }
-
-  private _validateModelDescriptor(model: ResolvedPmxRuntimeModel): void {
-    if (!model.modelId.trim()) throw new Error("pmx_model_id_required");
-    if (!model.modelUrl.trim()) throw new Error("pmx_model_url_required");
-    if (!model.profileId.trim()) throw new Error("pmx_profile_id_required");
-    if (!Number.isInteger(model.profileRevision) || model.profileRevision < 1) {
-      throw new Error("pmx_profile_revision_invalid");
-    }
-    if (model.profileStatus !== "resolved") {
-      throw new Error("pmx_profile_must_be_resolved");
-    }
-    if (!model.modelUrl.toLowerCase().split("?")[0].endsWith(".pmx")) {
-      throw new Error("pmx_model_url_extension_invalid");
     }
   }
 }

@@ -32,6 +32,7 @@ const {
   administratorRestartStatus,
   motionEngineSettings,
   live2dPresentationSettings,
+  pmxIdlePreferences,
   cursorGazeSettings,
   statusLabel,
   defaultAdapterAddress,
@@ -53,6 +54,9 @@ const {
   cursorGazeDistanceMin,
   cursorGazeDistanceMax,
   cursorGazeDistanceStep,
+  pmxIdleStrengthMin,
+  pmxIdleStrengthMax,
+  pmxIdleStrengthStep,
   applyAddress,
   connectAdapter,
   disconnectAdapter,
@@ -66,6 +70,7 @@ const {
   applyLive2dPresentationSettings,
   applyCursorGazeSetting,
   resetCursorGazeSettings,
+  savePmxIdlePreferences,
   applyPttModeEnabled,
   startPttKeyCapture,
   restartAsAdministrator,
@@ -371,8 +376,40 @@ onMounted(() => {
         </label>
 
         <p class="settings-card__hint">
-          这是两类模型共用的待机开关。当前由 Live2D 运行时执行，PMX 待机动作接入后复用同一设置。
+          这是两类模型共用的待机开关。Live2D 和 PMX 都会在空闲时执行各自的本地待机动作；对话、音频和输入期间会自动暂停。
         </p>
+        <template v-if="avatarKind === 'pmx'">
+          <label class="settings-card__field">
+            <span>PMX 待机风格</span>
+            <select
+              v-model="pmxIdlePreferences.style"
+              class="settings-card__input action-preview__select"
+              @change="savePmxIdlePreferences"
+            >
+              <option value="natural">自然呼吸与轻微摆动</option>
+              <option value="quiet">安静待机</option>
+            </select>
+          </label>
+          <div class="settings-slider">
+            <div class="settings-slider__header">
+              <div>
+                <strong>PMX 待机强度</strong>
+                <p>只影响本地待机幅度，不影响正式对话动作。</p>
+              </div>
+              <span class="settings-slider__value">x{{ pmxIdlePreferences.strength.toFixed(2) }}</span>
+            </div>
+            <input
+              v-model.number="pmxIdlePreferences.strength"
+              class="settings-slider__input"
+              type="range"
+              :min="pmxIdleStrengthMin"
+              :max="pmxIdleStrengthMax"
+              :step="pmxIdleStrengthStep"
+              aria-label="PMX 待机强度"
+              @input="savePmxIdlePreferences"
+            />
+          </div>
+        </template>
       </article>
 
       <article class="settings-card">

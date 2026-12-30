@@ -47,6 +47,12 @@ import {
   loadCursorGazeSettings,
   saveCursorGazeSetting,
 } from "../app/cursorGazeSettings";
+import {
+  MAX_PMX_IDLE_STRENGTH,
+  MIN_PMX_IDLE_STRENGTH,
+  PMX_IDLE_STRENGTH_STEP,
+  usePmxIdlePreferences,
+} from "../avatar3d/pmxIdlePreferences";
 
 export function useSettingsWindow() {
   const bridge = useDesktopBridge();
@@ -80,6 +86,10 @@ export function useSettingsWindow() {
     ),
   );
   const cursorGazeSettings = reactive(loadCursorGazeSettings());
+  const {
+    preferences: pmxIdlePreferences,
+    save: savePmxIdlePreferences,
+  } = usePmxIdlePreferences();
   let removePttCaptureListener: (() => void) | null = null;
 
   watch(
@@ -429,6 +439,7 @@ export function useSettingsWindow() {
     motionEngineSettings,
     live2dPresentationSettings,
     cursorGazeSettings,
+    pmxIdlePreferences,
     statusLabel,
     defaultAdapterAddress: DEFAULT_ADAPTER_ADDRESS,
     motionIntensityMin: MIN_MOTION_INTENSITY_SCALE,
@@ -449,6 +460,9 @@ export function useSettingsWindow() {
     cursorGazeDistanceMin: MIN_CURSOR_GAZE_STATIONARY_DISTANCE_PX,
     cursorGazeDistanceMax: MAX_CURSOR_GAZE_STATIONARY_DISTANCE_PX,
     cursorGazeDistanceStep: CURSOR_GAZE_STATIONARY_DISTANCE_STEP_PX,
+    pmxIdleStrengthMin: MIN_PMX_IDLE_STRENGTH,
+    pmxIdleStrengthMax: MAX_PMX_IDLE_STRENGTH,
+    pmxIdleStrengthStep: PMX_IDLE_STRENGTH_STEP,
     applyAddress,
     connectAdapter,
     disconnectAdapter,
@@ -462,6 +476,7 @@ export function useSettingsWindow() {
     applyLive2dPresentationSettings,
     applyCursorGazeSetting,
     resetCursorGazeSettings,
+    savePmxIdlePreferences,
     applyPttModeEnabled,
     startPttKeyCapture,
     capturePttKey,

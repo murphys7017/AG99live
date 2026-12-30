@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import mimetypes
 import os
 import threading
@@ -10,6 +11,10 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from astrbot.api import logger
+
+from ..avatar3d import Avatar3dProfileError, load_pmx_profile
+
+_PMX_PROFILE_SUFFIX = ".pmx.profile.json"
 
 
 def _allowed_cors_origin(origin: str | None) -> str | None:
@@ -153,6 +158,15 @@ def _build_handler(routes: dict[str, Path]):
             return content_type or "application/octet-stream"
 
         def _send_static_file(self, *, include_body: bool) -> None:
+            request_path = urlparse(self.path).path
+            if request_path.startswith("/pmx_models/") and request_path.lower().endswith(
+                _PMX_PROFILE_SUFFIX
+            ):
+                self._send_pmx_profile(
+                    request_path[: -len(".profile.json")],
+                    include_body=include_body,
+                )
+                return
             target = self._resolve_static_path(self.path)
             if target is None:
                 self.send_error(404, "Not found.")
@@ -181,6 +195,42 @@ def _build_handler(routes: dict[str, Path]):
                     urlparse(self.path).path,
                     exc,
                 )
+
+        def _send_pmx_profile(self, model_path: str, *, include_body: bool) -> None:
+            # Resolve the actual PMX file first, within the existing static route.
+            target = self._resolve_static_path(model_path)
+            if target is None or not target.is_file():
+                self.send_error(404, "PMX model not found.")
+                return
+            try:
+                profile = load_pmx_profile(target.parent, require_resolved=True)
+                if profile["asset"].get("relative_model_path") != target.name:
+                    raise Avatar3dProfileError("Profile belongs to another PMX file.")
+                body = json.dumps(
+                    {
+                        "schema_version": profile["schema_version"],
+                        "profile_id": profile["profile_id"],
+                        "profile_revision": profile["profile_revision"],
+                        "source_hash": profile["source_hash"],
+                        "status": profile["status"],
+                        "resolved_mappings": profile["resolved_mappings"],
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+            except (Avatar3dProfileError, KeyError, OSError, UnicodeError) as exc:
+                logger.warning("PMX runtime profile unavailable: %s", exc)
+                self.send_error(422, "A valid resolved PMX profile is required.")
+                return
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if include_body:
+                    self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                return
 
         def _copy_file(self, file_handle) -> None:
             while True:

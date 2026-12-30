@@ -1,10 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch, toRef } from "vue";
-import {
-  inferPmxModelId,
-  resolvePmxModelUrl,
-  DEFAULT_PMX_PROFILE_REVISION,
-} from "../avatar3d/selection";
+import { resolvePmxModelUrl } from "../avatar3d/selection";
 import type {
   PmxAvatarRuntime,
   PmxRuntimeStatus,
@@ -21,10 +17,12 @@ import {
   MODEL_VIEW_OFFSET_Y_KEY,
   MODEL_VIEW_SCALE_KEY,
 } from "../app/petPreferences";
+import { usePmxIdlePreferences } from "../avatar3d/pmxIdlePreferences";
 
 const props = defineProps<{
   modelPath: string;
   httpBaseUrl: string;
+  idleEnabled: boolean;
 }>();
 const emit = defineEmits<{
   "renderer-status-change": [status: PresenceRendererStatus];
@@ -38,6 +36,7 @@ let loadRevision = 0;
 const modelViewScale = ref(loadModelViewScale());
 const modelViewOffsetX = ref(loadModelViewOffsetX());
 const modelViewOffsetY = ref(loadModelViewOffsetY());
+const { preferences: pmxIdlePreferences } = usePmxIdlePreferences();
 
 const { config: spoutConfig } = useSpoutSettings();
 useSpoutFramePublisher(
@@ -74,6 +73,14 @@ function applyPresentationSettings(): void {
   });
 }
 
+function applyIdlePreferences(): void {
+  runtime?.setIdleEnabled(props.idleEnabled);
+  runtime?.setIdlePreferences({
+    style: pmxIdlePreferences.value.style,
+    strength: pmxIdlePreferences.value.strength,
+  });
+}
+
 function handlePresentationPreferenceChanged(event: StorageEvent): void {
   if (event.key === MODEL_VIEW_SCALE_KEY) {
     modelViewScale.value = loadModelViewScale();
@@ -95,15 +102,9 @@ async function loadModel(): Promise<void> {
   renderError.value = "";
   try {
     const modelUrl = resolvePmxModelUrl(props.modelPath, props.httpBaseUrl);
-    const modelId = inferPmxModelId(props.modelPath);
-    await currentRuntime.load({
-      modelId,
-      modelUrl,
-      profileId: `${modelId}.pmx.profile.v1`,
-      profileRevision: DEFAULT_PMX_PROFILE_REVISION,
-      profileStatus: "resolved",
-    });
-    if (revision !== loadRevision || currentRuntime !== runtime) return;
+    const loading = currentRuntime.load(modelUrl);
+    updateStatus();
+    await loading;
   } catch (error) {
     if (revision !== loadRevision || currentRuntime !== runtime) return;
     renderError.value = error instanceof Error ? error.message : String(error);
@@ -119,6 +120,7 @@ onMounted(async () => {
     const { PmxAvatarRuntime } = await import("../avatar3d/index.js");
     if (!canvasRef.value) return;
     runtime = new PmxAvatarRuntime({ canvas: canvasRef.value });
+    applyIdlePreferences();
     applyPresentationSettings();
     window.addEventListener("storage", handlePresentationPreferenceChanged);
     updateStatus();
@@ -137,6 +139,13 @@ watch(
     void loadModel();
   },
 );
+
+watch(
+  () => props.idleEnabled,
+  () => applyIdlePreferences(),
+);
+
+watch(pmxIdlePreferences, () => applyIdlePreferences(), { deep: true });
 
 onBeforeUnmount(() => {
   loadRevision += 1;

@@ -77,6 +77,7 @@ export interface PetDesktopRuntime {
   selectedModel: ReturnType<typeof createModelSync>["selectedModel"];
   motionEngineSettings: ModelEngineSettings;
   live2dPresentationSettings: Live2dPresentationSettings;
+  pmxIdleEnabled: ComputedRef<boolean>;
   stageMessage: ComputedRef<string>;
   showContextMenu: ReturnType<typeof useDesktopContextMenu>["showContextMenu"];
   reportRendererStatus: (status: PresenceRendererStatus) => void;
@@ -282,6 +283,26 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   }
   const motionPlayer = usePreviewMotionPlayer(live2dRuntime);
   const manualPreviewText = ref("");
+  const pmxIdleEnabled = computed(() => {
+    if (avatarKind.value !== "pmx" || !live2dPresentationSettings.ambientMotionEnabled) {
+      return false;
+    }
+    const current = adapter.state;
+    if (
+      !bridge.state.windowState.petVisible
+      || current.isPlayingAudio
+      || current.micCapturing
+      || current.vadSpeechActive
+      || Boolean(manualPreviewText.value)
+      || Boolean(
+        current.currentTurnId
+        && current.turnFinishedTurnId !== current.currentTurnId,
+      )
+    ) {
+      return false;
+    }
+    return !sessionStore.getSessions().some((session) => !isTerminalPhase(session.phase));
+  });
   let manualPreviewRequestId = "";
   const approvedAssistantSegmentKeys = reactive(new Set<string>());
   const initialMotionPlaybackRecords: DesktopMotionPlaybackRecord[] =
@@ -1285,6 +1306,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     selectedModel,
     motionEngineSettings,
     live2dPresentationSettings,
+    pmxIdleEnabled,
     stageMessage,
     showContextMenu,
     reportRendererStatus,
