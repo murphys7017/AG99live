@@ -187,7 +187,10 @@ class MediaCompanionRuntime:
             previous_signature is not None
             and previous_available
             and state.get("available") is True
-            and previous_playback_state != "playing"
+            # Windows GSMTC can briefly report ``unknown`` while a page or
+            # media session is being initialized.  That is not a real pause
+            # or stop, so unknown -> playing must not create a resume event.
+            and previous_playback_state in {"paused", "stopped"}
             and state.get("state") == "playing"
             and bool(settings.get("notify_on_playback_resume", False))
         ):
@@ -217,7 +220,7 @@ class MediaCompanionRuntime:
 
         identity_text = json.dumps(current_identity, ensure_ascii=False, separators=(",", ":"))
         dedup_key = hashlib.sha256(
-            f"{transition}:{identity_text}".encode()
+            identity_text.encode()
         ).hexdigest()
         try:
             cooldown_seconds = int(settings.get("cooldown_seconds", 300))
@@ -226,7 +229,9 @@ class MediaCompanionRuntime:
         await context.send_message(
             text,
             purpose=purpose,
-            dedup_key=f"{transition}:{dedup_key}",
+            # Track changes and playback resumes for the same media item share
+            # one cooldown window.  A new track still gets a different key.
+            dedup_key=f"media:{dedup_key}",
             cooldown_seconds=max(60, min(3600, cooldown_seconds)),
         )
 

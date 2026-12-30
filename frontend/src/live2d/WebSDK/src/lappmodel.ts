@@ -214,7 +214,7 @@ export class LAppModel extends CubismUserModel {
       }
     };
     releaseStep("direct parameter plan stop", () =>
-      this.stopDirectParameterPlan("direct_parameter_plan_model_released", "failed"));
+      this.stopDirectParameterPlan("direct_parameter_plan_model_released", "stopped"));
     releaseStep("motion resource stop", () => this.stopMotion("motion_model_released"));
     releaseStep("active parameter runtime reset", () => this._activeParameterRuntime.reset());
     releaseStep("Cubism model release", () => super.release());
@@ -2307,9 +2307,18 @@ export class LAppModel extends CubismUserModel {
   ): void {
     const state = this._directParameterPlanState;
     this._directParameterPlanState = null;
-    this._directParameterPlanError = reason ? String(reason) : "";
-    if (this._directParameterPlanError) {
-      console.error(`[APP] Direct parameter plan stopped: ${this._directParameterPlanError}`);
+    const normalizedReason = reason ? String(reason) : "";
+    this._directParameterPlanError =
+      state && (status === "failed" || status === "rejected")
+        ? normalizedReason
+        : "";
+    if (state && normalizedReason) {
+      const message = `[APP] Direct parameter plan ${status}: ${normalizedReason}`;
+      if (status === "failed" || status === "rejected") {
+        console.error(message);
+      } else {
+        console.info(message);
+      }
     }
     if (state) {
       this.emitDirectParameterPlanTerminal(state, reason, status, true);
