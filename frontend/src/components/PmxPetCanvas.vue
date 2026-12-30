@@ -36,6 +36,7 @@ const renderError = ref("");
 let runtime: PmxAvatarRuntime | null = null;
 let loadRevision = 0;
 let lastPointerHitTestAt = 0;
+let lastDragSample: { x: number; y: number; at: number } | null = null;
 const modelViewScale = ref(loadModelViewScale());
 const modelViewOffsetX = ref(loadModelViewOffsetX());
 const modelViewOffsetY = ref(loadModelViewOffsetY());
@@ -101,6 +102,12 @@ function updatePointerHitTest(event: PointerEvent, force = false): void {
 
 function handlePointerDown(event: PointerEvent): void {
   handleDragPointerDown(event);
+  lastDragSample = {
+    x: event.screenX,
+    y: event.screenY,
+    at: performance.now(),
+  };
+  runtime?.setDragMotion(null);
   if (
     event.button === 0
     && event.isPrimary
@@ -114,6 +121,25 @@ function handlePointerMove(event: PointerEvent): void {
   handleDragPointerMove(event);
   if (isDragging.value) {
     runtime?.requestAction("drag");
+    const now = performance.now();
+    const previous = lastDragSample;
+    if (previous) {
+      const elapsed = Math.max(1, now - previous.at);
+      const distance = Math.hypot(
+        event.screenX - previous.x,
+        event.screenY - previous.y,
+      );
+      runtime?.setDragMotion({
+        horizontal: (event.screenX - previous.x) / 80,
+        vertical: (event.screenY - previous.y) / 80,
+        speed: Math.min(1, distance / elapsed * 0.8),
+      });
+    }
+    lastDragSample = {
+      x: event.screenX,
+      y: event.screenY,
+      at: now,
+    };
   }
   updatePointerHitTest(event);
 }
@@ -121,6 +147,7 @@ function handlePointerMove(event: PointerEvent): void {
 function handlePointerUp(event: PointerEvent): void {
   const hadInteraction = isDragging.value || isPetWindowInteractionLocked();
   handlePointerUpFromDrag(event);
+  runtime?.setDragMotion(null);
   if (hadInteraction) {
     runtime?.releaseAction("pointer_up");
   }
@@ -130,6 +157,7 @@ function handlePointerUp(event: PointerEvent): void {
 function handlePointerCancel(event: PointerEvent): void {
   const hadInteraction = isDragging.value || isPetWindowInteractionLocked();
   handlePointerCancelFromDrag(event);
+  runtime?.setDragMotion(null);
   if (hadInteraction) {
     runtime?.releaseAction("pointer_cancel");
   }
@@ -138,6 +166,7 @@ function handlePointerCancel(event: PointerEvent): void {
 
 function handleLostPointerCapture(): void {
   finishWindowDrag();
+  runtime?.setDragMotion(null);
   runtime?.releaseAction("lost_pointer_capture");
 }
 
@@ -281,6 +310,7 @@ onBeforeUnmount(() => {
   runtime?.dispose();
   desktopRuntime.bindPmxRuntime(null);
   desktopHostPort.getApi()?.setIgnoreMouseEvents(true);
+  lastDragSample = null;
   runtime = null;
 });
 </script>

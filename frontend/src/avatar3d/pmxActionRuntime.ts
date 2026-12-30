@@ -67,6 +67,12 @@ export interface PmxExpressionState {
   mouthCornerDown?: number;
 }
 
+export interface PmxDragMotion {
+  horizontal: number;
+  vertical: number;
+  speed: number;
+}
+
 interface PmxActionModel {
   runtimeBones: readonly {
     name: string;
@@ -92,6 +98,7 @@ export class PmxActionRuntime {
   private readonly offset = new Quaternion();
   private readonly output = new Quaternion();
   private startedAt: number | null = null;
+  private actionStartedAt: number | null = null;
   private blend = 0;
   private naturalBlend = 0;
   private lastFrameAt = 0;
@@ -110,6 +117,12 @@ export class PmxActionRuntime {
   private blinkNextAt = Number.NaN;
   private blinkDoublePending = false;
   private blinkBlend = 0;
+  private dragHorizontal = 0;
+  private dragVertical = 0;
+  private dragSpeed = 0;
+  private targetDragHorizontal = 0;
+  private targetDragVertical = 0;
+  private targetDragSpeed = 0;
   private expression: Required<PmxExpressionState> = {
     smile: 0,
     winkLeft: 0,
@@ -189,8 +202,16 @@ export class PmxActionRuntime {
       : null;
   }
 
-  setActionState(state: PmxActionState): void {
+  setActionState(state: PmxActionState, now = performance.now()): void {
+    if (this.actionState === state) return;
     this.actionState = state;
+    this.actionStartedAt = now;
+  }
+
+  setDragMotion(motion: PmxDragMotion | null): void {
+    this.targetDragHorizontal = clamp(motion?.horizontal ?? 0, -1, 1);
+    this.targetDragVertical = clamp(motion?.vertical ?? 0, -1, 1);
+    this.targetDragSpeed = clamp(motion?.speed ?? 0, 0, 1);
   }
 
   setMouthSignal(signal: PmxMouthSignal | null): void {
@@ -228,6 +249,13 @@ export class PmxActionRuntime {
     const delta = Math.min(now - this.lastFrameAt, 50);
     this.lastFrameAt = now;
     const mix = Math.min(1, delta / 160);
+    const actionElapsed = this.actionStartedAt === null
+      ? 0
+      : Math.max(0, (now - this.actionStartedAt) / 1000);
+    const dragMix = Math.min(1, delta / 90);
+    this.dragHorizontal += (this.targetDragHorizontal - this.dragHorizontal) * dragMix;
+    this.dragVertical += (this.targetDragVertical - this.dragVertical) * dragMix;
+    this.dragSpeed += (this.targetDragSpeed - this.dragSpeed) * dragMix;
     const actionAllowsIdle = this.actionState === "idle"
       || this.actionState === "gaze"
       || this.actionState === "speaking";
@@ -281,6 +309,7 @@ export class PmxActionRuntime {
       this.head.yaw += look * amplitude("headYaw");
       this.head.roll += sway * amplitude("headRoll");
     }
+    this.applyInteractionMotion(actionElapsed);
     const gazeYaw = this.gazeHorizontal * this.gazeStrength * 0.3;
     const gazePitch = -this.gazeVertical * this.gazeStrength * 0.2;
     if (this.neck) {
@@ -322,6 +351,7 @@ export class PmxActionRuntime {
 
   stop(): void {
     this.startedAt = null;
+    this.actionStartedAt = null;
     this.blend = this.naturalBlend = 0;
     if (this.root && this.rootPosition) this.root.position.copyFrom(this.rootPosition);
     for (const { bone, rest } of this.rotations) {
@@ -338,6 +368,12 @@ export class PmxActionRuntime {
     this.blinkNextAt = Number.NaN;
     this.blinkDoublePending = false;
     this.blinkBlend = 0;
+    this.dragHorizontal = 0;
+    this.dragVertical = 0;
+    this.dragSpeed = 0;
+    this.targetDragHorizontal = 0;
+    this.targetDragVertical = 0;
+    this.targetDragSpeed = 0;
     this.expression = {
       smile: 0,
       winkLeft: 0,
@@ -416,6 +452,48 @@ export class PmxActionRuntime {
       BLINK_INTERVAL_MIN_SECONDS,
       BLINK_INTERVAL_MAX_SECONDS,
     );
+  }
+
+  private applyInteractionMotion(actionElapsed: number): void {
+    if (this.actionState === "touch") {
+      const progress = Math.min(1, actionElapsed / 0.34);
+      const pulse = Math.sin(progress * Math.PI);
+      if (this.spine) this.spine.pitch -= pulse * 0.022;
+      if (this.head) {
+        this.head.pitch -= pulse * 0.018;
+        this.head.roll += pulse * 0.014;
+      }
+      return;
+    }
+
+    if (this.actionState === "drag") {
+      this.applyDragPose(1);
+      return;
+    }
+
+    if (this.actionState === "release") {
+      const settle = Math.exp(-actionElapsed * 8);
+      const spring = Math.sin(actionElapsed * TAU * 3.2) * settle;
+      this.applyDragPose(settle);
+      if (this.spine) this.spine.roll += spring * 0.014;
+      if (this.head) this.head.roll += spring * 0.01;
+    }
+  }
+
+  private applyDragPose(weight: number): void {
+    const horizontal = this.dragHorizontal * weight;
+    const vertical = this.dragVertical * weight;
+    const speed = this.dragSpeed * weight;
+    if (this.pelvis) this.pelvis.roll += horizontal * 0.11;
+    if (this.spine) {
+      this.spine.roll += horizontal * 0.17;
+      this.spine.pitch -= vertical * 0.08;
+    }
+    if (this.head) {
+      this.head.yaw += horizontal * 0.06;
+      this.head.pitch -= vertical * 0.045;
+      this.head.roll += horizontal * speed * 0.025;
+    }
   }
 
   private writeMorph(role: string, amount: number): void {

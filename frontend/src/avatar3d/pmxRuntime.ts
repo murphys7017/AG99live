@@ -17,6 +17,7 @@ import { MmdWasmRuntime } from "babylon-mmd/esm/Runtime/Optimized/mmdWasmRuntime
 import "babylon-mmd/esm/Loader/pmxLoader";
 import {
   PmxActionRuntime,
+  type PmxDragMotion,
   type PmxExpressionState,
   type PmxGazeTarget,
   type PmxMouthSignal,
@@ -214,6 +215,10 @@ export class PmxAvatarRuntime {
 
   resetActionState(reason?: string): void {
     this._actionDirector.reset(reason);
+  }
+
+  setDragMotion(motion: PmxDragMotion | null): void {
+    this._idleRuntime?.setDragMotion(motion);
   }
 
   setGazeTarget(target: PmxGazeTarget | null): void {
