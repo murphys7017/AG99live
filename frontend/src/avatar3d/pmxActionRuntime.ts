@@ -1,5 +1,4 @@
 import { Quaternion } from "@babylonjs/core/Maths/math.vector";
-import type { MmdModel } from "babylon-mmd/esm/Runtime/mmdModel";
 import type { IMmdRuntimeLinkedBone } from "babylon-mmd/esm/Runtime/IMmdRuntimeLinkedBone";
 import type { PmxIdlePreferences } from "./pmxIdlePreferences";
 import type { PmxIdleProfile } from "./pmxIdleProfile";
@@ -12,6 +11,18 @@ interface IdleRotation {
   yaw: number;
   pitch: number;
   roll: number;
+}
+
+interface PmxActionModel {
+  runtimeBones: readonly {
+    name: string;
+    linkedBone: IMmdRuntimeLinkedBone;
+  }[];
+  morph: {
+    morphs: readonly { name: string }[];
+    getMorphWeightFromIndex(index: number): number;
+    setMorphWeightFromIndex(index: number, weight: number): void;
+  };
 }
 
 /** Owns only the pose contributions of PMX local idle. */
@@ -31,7 +42,7 @@ export class PmxActionRuntime {
   private naturalBlend = 0;
   private lastFrameAt = 0;
 
-  constructor(private readonly model: MmdModel, profile: PmxIdleProfile) {
+  constructor(private readonly model: PmxActionModel, profile: PmxIdleProfile) {
     const { targets } = profile;
     const bindBone = (target: typeof targets.head): IMmdRuntimeLinkedBone | undefined => {
       if (!target) return undefined;

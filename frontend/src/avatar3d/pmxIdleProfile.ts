@@ -6,9 +6,25 @@ interface PmxIdleTarget {
   index: number;
 }
 
+export interface PmxPresentationProfile {
+  facingYawDegrees: number;
+  targetYBias: number;
+  framingMargin: number;
+}
+
 export interface PmxIdleProfile {
   targets: Partial<Record<IdleRole, PmxIdleTarget>>;
+  presentation: PmxPresentationProfile;
 }
+
+const DEFAULT_PRESENTATION: PmxPresentationProfile = {
+  // PMX assets use the opposite viewing direction from the initial camera
+  // used by the renderer. Keep this as a profile value so individual models
+  // can override it without changing the renderer.
+  facingYawDegrees: 180,
+  targetYBias: 0.52,
+  framingMargin: 1.18,
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -46,5 +62,40 @@ export async function fetchPmxIdleProfile(
     }
     targets[role] = { name: target.target_name, index: target.target_index };
   }
-  return { targets };
+  const rawPresentation = payload.presentation;
+  const presentation = isRecord(rawPresentation)
+    ? {
+      facingYawDegrees: readFiniteNumber(
+        rawPresentation.facing_yaw_degrees,
+        DEFAULT_PRESENTATION.facingYawDegrees,
+        -360,
+        360,
+      ),
+      targetYBias: readFiniteNumber(
+        rawPresentation.target_y_bias,
+        DEFAULT_PRESENTATION.targetYBias,
+        0.2,
+        0.8,
+      ),
+      framingMargin: readFiniteNumber(
+        rawPresentation.framing_margin,
+        DEFAULT_PRESENTATION.framingMargin,
+        1,
+        2,
+      ),
+    }
+    : DEFAULT_PRESENTATION;
+  return { targets, presentation };
+}
+
+function readFiniteNumber(
+  value: unknown,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+): number {
+  const number = Number(value);
+  return Number.isFinite(number)
+    ? Math.max(minimum, Math.min(maximum, number))
+    : fallback;
 }

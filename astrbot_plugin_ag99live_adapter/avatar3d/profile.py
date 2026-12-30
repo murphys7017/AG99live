@@ -23,6 +23,12 @@ class ProfileMappingSelection(TypedDict):
     target_name: str
 
 
+class Avatar3dPresentationOverride(TypedDict):
+    facing_yaw_degrees: float
+    target_y_bias: float
+    framing_margin: float
+
+
 class Avatar3dProfileOverride(TypedDict):
     schema_version: str
     profile_id: str
@@ -31,6 +37,7 @@ class Avatar3dProfileOverride(TypedDict):
     base_profile_revision: int
     revision: int
     mappings: dict[str, ProfileMappingSelection]
+    presentation: NotRequired[Avatar3dPresentationOverride]
     updated_at: NotRequired[str]
 
 
@@ -156,7 +163,7 @@ def resolve_pmx_profile(
             )
         resolved_mappings[role] = dict(candidate)
 
-    return {
+    resolved = {
         **generated,
         "profile_revision": normalized_override["revision"],
         "status": "resolved",
@@ -169,6 +176,9 @@ def resolve_pmx_profile(
             "base_profile_revision": normalized_override["base_profile_revision"],
         },
     }
+    if "presentation" in normalized_override:
+        resolved["presentation"] = normalized_override["presentation"]
+    return resolved
 
 
 def validate_profile_override(value: Mapping[str, Any]) -> Avatar3dProfileOverride:
@@ -226,6 +236,30 @@ def validate_profile_override(value: Mapping[str, Any]) -> Avatar3dProfileOverri
         "revision": revision,
         "mappings": mappings,
     }
+    raw_presentation = value.get("presentation")
+    if raw_presentation is not None:
+        if not isinstance(raw_presentation, Mapping):
+            raise Avatar3dProfileError("Profile override presentation must be an object.")
+        normalized["presentation"] = {
+            "facing_yaw_degrees": _bounded_float(
+                raw_presentation.get("facing_yaw_degrees"),
+                "presentation.facing_yaw_degrees",
+                -360,
+                360,
+            ),
+            "target_y_bias": _bounded_float(
+                raw_presentation.get("target_y_bias"),
+                "presentation.target_y_bias",
+                0.2,
+                0.8,
+            ),
+            "framing_margin": _bounded_float(
+                raw_presentation.get("framing_margin"),
+                "presentation.framing_margin",
+                1,
+                2,
+            ),
+        }
     updated_at = value.get("updated_at")
     if updated_at is not None:
         normalized["updated_at"] = _require_text(updated_at, "updated_at")  # type: ignore[typeddict-item]
@@ -307,3 +341,17 @@ def _non_negative_int(value: Any, field_name: str) -> int:
             f"Profile override `{field_name}` must be a non-negative integer."
         )
     return value
+
+
+def _bounded_float(value: Any, field_name: str, minimum: float, maximum: float) -> float:
+    if isinstance(value, bool):
+        raise Avatar3dProfileError(f"Profile override `{field_name}` must be a number.")
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise Avatar3dProfileError(f"Profile override `{field_name}` must be a number.") from None
+    if number < minimum or number > maximum:
+        raise Avatar3dProfileError(
+            f"Profile override `{field_name}` must be between {minimum} and {maximum}."
+        )
+    return number

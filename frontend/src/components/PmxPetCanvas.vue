@@ -119,7 +119,7 @@ onMounted(async () => {
   try {
     const { PmxAvatarRuntime } = await import("../avatar3d/index.js");
     if (!canvasRef.value) return;
-    runtime = new PmxAvatarRuntime({ canvas: canvasRef.value });
+    runtime = await PmxAvatarRuntime.create({ canvas: canvasRef.value });
     applyIdlePreferences();
     applyPresentationSettings();
     window.addEventListener("storage", handlePresentationPreferenceChanged);

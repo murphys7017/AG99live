@@ -214,6 +214,7 @@ def _build_handler(routes: dict[str, Path]):
                         "source_hash": profile["source_hash"],
                         "status": profile["status"],
                         "resolved_mappings": profile["resolved_mappings"],
+                        "presentation": profile.get("presentation", {}),
                     },
                     ensure_ascii=False,
                 ).encode("utf-8")

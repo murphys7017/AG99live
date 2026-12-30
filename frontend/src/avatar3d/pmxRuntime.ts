@@ -8,10 +8,13 @@ import type { AssetContainer } from "@babylonjs/core/assetContainer";
 import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
 import { Scene } from "@babylonjs/core/scene";
 import { MmdMesh } from "babylon-mmd/esm/Runtime/mmdMesh";
-import type { MmdModel } from "babylon-mmd/esm/Runtime/mmdModel";
-import { MmdRuntime } from "babylon-mmd/esm/Runtime/mmdRuntime";
 import { MmdStandardMaterialProxy } from "babylon-mmd/esm/Runtime/mmdStandardMaterialProxy";
 import { RegisterMmdModelLoaderDefaultSharedMaterialBuilder } from "babylon-mmd/esm/Loader/mmdModelLoader";
+import { GetMmdWasmInstance } from "babylon-mmd/esm/Runtime/Optimized/mmdWasmInstance";
+import { MmdWasmInstanceTypeSPR } from "babylon-mmd/esm/Runtime/Optimized/InstanceType/singlePhysicsRelease";
+import { MmdWasmPhysics } from "babylon-mmd/esm/Runtime/Optimized/Physics/mmdWasmPhysics";
+import { MmdWasmRuntime } from "babylon-mmd/esm/Runtime/Optimized/mmdWasmRuntime";
+import "babylon-mmd/esm/Loader/pmxLoader";
 import { PmxActionRuntime } from "./pmxActionRuntime";
 import {
   normalizePmxIdlePreferences,
@@ -20,7 +23,6 @@ import {
 import { fetchPmxIdleProfile } from "./pmxIdleProfile";
 
 RegisterMmdModelLoaderDefaultSharedMaterialBuilder();
-await import("babylon-mmd/esm/Loader/pmxLoader");
 
 export type PmxRuntimeStatus = "idle" | "loading" | "ready" | "failed" | "disposed";
 
@@ -53,14 +55,17 @@ const DEFAULT_PRESENTATION_SETTINGS: PmxPresentationSettings = {
 export class PmxAvatarRuntime {
   readonly engine: Engine;
   readonly scene: Scene;
-  readonly mmdRuntime: MmdRuntime;
 
   private readonly _resizeHandler: () => void;
   private readonly _camera: ArcRotateCamera;
   private readonly _baseCameraDistance: number;
   private readonly _baseCameraTarget: Vector3;
+  private _framedCameraDistance: number;
+  private _framedCameraTarget: Vector3;
+  private _presentationSettings: PmxPresentationSettings = DEFAULT_PRESENTATION_SETTINGS;
   private _assetContainer: AssetContainer | null = null;
-  private _mmdModel: MmdModel | null = null;
+  private _mmdModel: MmdWasmRuntime["models"][number] | null = null;
+  private _mmdRuntime: MmdWasmRuntime | null = null;
   private _idleRuntime: PmxActionRuntime | null = null;
   private _idlePreferences: PmxIdlePreferences = normalizePmxIdlePreferences(null);
   private _idleEnabled = false;
@@ -74,6 +79,8 @@ export class PmxAvatarRuntime {
 
     this._baseCameraDistance = options.cameraDistance ?? 18;
     this._baseCameraTarget = options.cameraTarget?.clone() ?? new Vector3(0, 10, 0);
+    this._framedCameraDistance = this._baseCameraDistance;
+    this._framedCameraTarget = this._baseCameraTarget.clone();
     this._camera = new ArcRotateCamera(
       "ag99-pmx-camera",
       Math.PI / 2,
@@ -88,16 +95,61 @@ export class PmxAvatarRuntime {
       this.scene,
     ).intensity = 1.0;
 
-    this.mmdRuntime = new MmdRuntime(this.scene);
-    this.mmdRuntime.register(this.scene);
     this._resizeHandler = () => this.engine.resize();
     window.addEventListener("resize", this._resizeHandler);
-    this.engine.runRenderLoop(() => {
-      if (this._idleRuntime && this._idleEnabled) {
-        this._idleRuntime.update(performance.now(), this._idlePreferences);
-      }
-      this.scene.render();
-    });
+  }
+
+  static async create(options: PmxAvatarRuntimeOptions): Promise<PmxAvatarRuntime> {
+    const runtime = new PmxAvatarRuntime(options);
+    try {
+      const wasmInstance = await GetMmdWasmInstance(new MmdWasmInstanceTypeSPR());
+      runtime._mmdRuntime = new MmdWasmRuntime(
+        wasmInstance,
+        runtime.scene,
+        new MmdWasmPhysics(runtime.scene),
+      );
+      runtime._mmdRuntime.register(runtime.scene);
+      runtime.engine.runRenderLoop(() => {
+        if (runtime._idleRuntime && runtime._idleEnabled) {
+          runtime._idleRuntime.update(performance.now(), runtime._idlePreferences);
+        }
+        runtime.scene.render();
+      });
+      return runtime;
+    } catch (error) {
+      runtime.dispose();
+      throw error;
+    }
+  }
+
+  private get mmdRuntime(): MmdWasmRuntime {
+    if (!this._mmdRuntime) throw new Error("pmx_mmd_runtime_not_ready");
+    return this._mmdRuntime;
+  }
+
+  private frameModel(
+    rootMesh: Mesh,
+    presentation: {
+      facingYawDegrees: number;
+      targetYBias: number;
+      framingMargin: number;
+    },
+  ): void {
+    rootMesh.computeWorldMatrix(true);
+    const bounds = rootMesh.getHierarchyBoundingVectors(true);
+    const height = Math.max(bounds.max.y - bounds.min.y, 1);
+    const depth = Math.max(bounds.max.z - bounds.min.z, 1);
+    const verticalDistance = height / (2 * Math.tan(this._camera.fov / 2));
+    this._framedCameraDistance = Math.max(
+      this._baseCameraDistance,
+      verticalDistance,
+      depth,
+    ) * presentation.framingMargin;
+    this._framedCameraTarget.copyFrom(bounds.min);
+    this._framedCameraTarget.x = (bounds.min.x + bounds.max.x) / 2;
+    this._framedCameraTarget.y = bounds.min.y + height * presentation.targetYBias;
+    this._camera.alpha = Math.PI / 2
+      + presentation.facingYawDegrees * Math.PI / 180;
   }
 
   get status(): PmxRuntimeStatus {
@@ -117,10 +169,14 @@ export class PmxAvatarRuntime {
   }
 
   applyPresentationSettings(settings: Partial<PmxPresentationSettings>): void {
-    const normalized = normalizePresentationSettings(settings);
-    this._camera.radius = this._baseCameraDistance / normalized.scale;
-    this._camera.target.x = this._baseCameraTarget.x - normalized.offsetX * 4;
-    this._camera.target.y = this._baseCameraTarget.y + normalized.offsetY * 4;
+    this._presentationSettings = normalizePresentationSettings({
+      ...this._presentationSettings,
+      ...settings,
+    });
+    const normalized = this._presentationSettings;
+    this._camera.radius = this._framedCameraDistance / normalized.scale;
+    this._camera.target.x = this._framedCameraTarget.x - normalized.offsetX * 4;
+    this._camera.target.y = this._framedCameraTarget.y + normalized.offsetY * 4;
   }
 
   async load(modelUrl: string): Promise<void> {
@@ -157,9 +213,11 @@ export class PmxAvatarRuntime {
       }
 
       assetContainer.addAllToScene();
+      this.frameModel(rootMesh, idleProfile.presentation);
+      this.applyPresentationSettings(this._presentationSettings);
       const mmdModel = this.mmdRuntime.createMmdModel(rootMesh, {
         materialProxyConstructor: MmdStandardMaterialProxy,
-        buildPhysics: false,
+        buildPhysics: true,
       });
       if (!isCurrentLoad()) {
         this.mmdRuntime.destroyMmdModel(mmdModel);
@@ -187,7 +245,8 @@ export class PmxAvatarRuntime {
     this._pendingLoad = null;
     window.removeEventListener("resize", this._resizeHandler);
     this.releaseLoadedModel();
-    this.mmdRuntime.dispose(this.scene);
+    this._mmdRuntime?.dispose(this.scene);
+    this._mmdRuntime = null;
     this.scene.dispose();
     this.engine.dispose();
     this._status = "disposed";
@@ -196,8 +255,8 @@ export class PmxAvatarRuntime {
   private releaseLoadedModel(): void {
     this._idleRuntime?.stop();
     this._idleRuntime = null;
-    if (this._mmdModel) {
-      this.mmdRuntime.destroyMmdModel(this._mmdModel);
+    if (this._mmdModel && this._mmdRuntime) {
+      this._mmdRuntime.destroyMmdModel(this._mmdModel);
       this._mmdModel = null;
     }
     if (this._assetContainer) {
