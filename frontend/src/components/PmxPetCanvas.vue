@@ -19,6 +19,7 @@ import {
 } from "../app/petPreferences";
 import { usePmxIdlePreferences } from "../avatar3d/pmxIdlePreferences";
 import { usePetDesktopRuntime } from "../app/usePetDesktopRuntime";
+import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";
 
 const props = defineProps<{
   modelPath: string;
@@ -34,6 +35,7 @@ const status = ref<PmxRuntimeStatus>("idle");
 const renderError = ref("");
 let runtime: PmxAvatarRuntime | null = null;
 let loadRevision = 0;
+let lastPointerHitTestAt = 0;
 const modelViewScale = ref(loadModelViewScale());
 const modelViewOffsetX = ref(loadModelViewOffsetX());
 const modelViewOffsetY = ref(loadModelViewOffsetY());
@@ -50,11 +52,129 @@ useSpoutFramePublisher(
 const {
   isDragging,
   finishWindowDrag,
-  handlePointerDown,
-  handlePointerMove,
-  handlePointerUp,
-  handlePointerCancel,
+  handlePointerDown: handleDragPointerDown,
+  handlePointerMove: handleDragPointerMove,
+  handlePointerUp: handlePointerUpFromDrag,
+  handlePointerCancel: handlePointerCancelFromDrag,
 } = usePetWindowDrag();
+
+function isPetWindowInteractionLocked(): boolean {
+  const targetWindow = window as Window & {
+    __ag99PetWindowDragging?: boolean;
+    __ag99PetWindowPointerPending?: boolean;
+  };
+  return Boolean(
+    targetWindow.__ag99PetWindowDragging
+    || targetWindow.__ag99PetWindowPointerPending,
+  );
+}
+
+function updatePointerHitTest(event: PointerEvent, force = false): void {
+  const api = desktopHostPort.getApi();
+  if (!api || isPetWindowInteractionLocked()) {
+    return;
+  }
+  if (!runtime || status.value !== "ready") {
+    api.setIgnoreMouseEvents(true);
+    return;
+  }
+
+  const now = performance.now();
+  if (!force && now - lastPointerHitTestAt < 32) {
+    return;
+  }
+  lastPointerHitTestAt = now;
+
+  const canvas = canvasRef.value;
+  if (!canvas) {
+    api.setIgnoreMouseEvents(true);
+    return;
+  }
+
+  const bounds = canvas.getBoundingClientRect();
+  const hit = runtime.hitTest(
+    event.clientX - bounds.left,
+    event.clientY - bounds.top,
+  );
+  api.setIgnoreMouseEvents(!hit);
+}
+
+function handlePointerDown(event: PointerEvent): void {
+  handleDragPointerDown(event);
+  if (
+    event.button === 0
+    && event.isPrimary
+    && !event.altKey
+  ) {
+    runtime?.requestAction("touch");
+  }
+}
+
+function handlePointerMove(event: PointerEvent): void {
+  handleDragPointerMove(event);
+  if (isDragging.value) {
+    runtime?.requestAction("drag");
+  }
+  updatePointerHitTest(event);
+}
+
+function handlePointerUp(event: PointerEvent): void {
+  const hadInteraction = isDragging.value || isPetWindowInteractionLocked();
+  handlePointerUpFromDrag(event);
+  if (hadInteraction) {
+    runtime?.releaseAction("pointer_up");
+  }
+  updatePointerHitTest(event, true);
+}
+
+function handlePointerCancel(event: PointerEvent): void {
+  const hadInteraction = isDragging.value || isPetWindowInteractionLocked();
+  handlePointerCancelFromDrag(event);
+  if (hadInteraction) {
+    runtime?.releaseAction("pointer_cancel");
+  }
+  updatePointerHitTest(event);
+}
+
+function handleLostPointerCapture(): void {
+  finishWindowDrag();
+  runtime?.releaseAction("lost_pointer_capture");
+}
+
+function handlePointerLeave(): void {
+  if (isPetWindowInteractionLocked()) {
+    return;
+  }
+  desktopHostPort.getApi()?.setIgnoreMouseEvents(true);
+}
+
+async function syncCurrentPointerHitTest(): Promise<void> {
+  const api = desktopHostPort.getApi();
+  const canvas = canvasRef.value;
+  const currentRuntime = runtime;
+  if (!api || !canvas || !currentRuntime || currentRuntime !== runtime || status.value !== "ready") {
+    return;
+  }
+
+  const target = await api.getPetCursorTarget?.();
+  if (
+    currentRuntime !== runtime
+    || status.value !== "ready"
+    || !target
+    || !Number.isFinite(target.localX)
+    || !Number.isFinite(target.localY)
+  ) {
+    api.setIgnoreMouseEvents(true);
+    return;
+  }
+
+  const bounds = canvas.getBoundingClientRect();
+  const hit = currentRuntime.hitTest(
+    target.localX - bounds.left,
+    target.localY - bounds.top,
+  );
+  api.setIgnoreMouseEvents(!hit);
+}
 
 function toPresenceStatus(value: PmxRuntimeStatus): PresenceRendererStatus {
   if (value === "failed") return "error";
@@ -64,6 +184,9 @@ function toPresenceStatus(value: PmxRuntimeStatus): PresenceRendererStatus {
 
 function updateStatus(): void {
   status.value = runtime?.status ?? "idle";
+  if (status.value !== "ready") {
+    desktopHostPort.getApi()?.setIgnoreMouseEvents(true);
+  }
   emit("renderer-status-change", toPresenceStatus(status.value));
 }
 
@@ -113,6 +236,7 @@ async function loadModel(): Promise<void> {
   } finally {
     if (revision === loadRevision && currentRuntime === runtime) {
       updateStatus();
+      void syncCurrentPointerHitTest();
     }
   }
 }
@@ -123,6 +247,7 @@ onMounted(async () => {
     if (!canvasRef.value) return;
     runtime = await PmxAvatarRuntime.create({ canvas: canvasRef.value });
     desktopRuntime.bindPmxRuntime(runtime);
+    desktopHostPort.getApi()?.setIgnoreMouseEvents(true);
     applyIdlePreferences();
     applyPresentationSettings();
     window.addEventListener("storage", handlePresentationPreferenceChanged);
@@ -155,6 +280,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("storage", handlePresentationPreferenceChanged);
   runtime?.dispose();
   desktopRuntime.bindPmxRuntime(null);
+  desktopHostPort.getApi()?.setIgnoreMouseEvents(true);
   runtime = null;
 });
 </script>
@@ -169,7 +295,8 @@ onBeforeUnmount(() => {
         @pointermove="handlePointerMove"
         @pointerup="handlePointerUp"
         @pointercancel="handlePointerCancel"
-        @lostpointercapture="finishWindowDrag"
+        @pointerleave="handlePointerLeave"
+        @lostpointercapture="handleLostPointerCapture"
       >
         <canvas ref="canvasRef" class="desktop-pet__canvas"></canvas>
       </div>

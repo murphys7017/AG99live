@@ -3,6 +3,12 @@ export {
   type PmxAvatarRuntimeOptions,
   type PmxRuntimeStatus,
 } from "./pmxRuntime";
+export {
+  createPmxActionDirector,
+  type PmxActionDirector,
+  type PmxActionDirectorOptions,
+  type PmxActionState,
+} from "./pmxActionDirector";
 export type {
   PmxExpressionState,
   PmxGazeTarget,

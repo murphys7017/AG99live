@@ -1,4 +1,5 @@
 import { onBeforeUnmount, ref } from "vue";
+import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";
 
 const WINDOW_DRAG_THRESHOLD_PX = 6;
 
@@ -98,7 +99,7 @@ export function usePetWindowDrag(): {
 
       setPetWindowPointerPending(false);
       setPetWindowDragging(true);
-    desktopHostPort.getApi()?.setIgnoreMouseEvents(false);
+      desktopHostPort.getApi()?.setIgnoreMouseEvents(false);
       isDragging.value = true;
       desktopHostPort.getApi()?.startWindowDrag(event.screenX, event.screenY);
     }
@@ -136,4 +137,3 @@ export function usePetWindowDrag(): {
     handlePointerCancel,
   };
 }
-import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";

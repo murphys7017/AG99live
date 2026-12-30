@@ -100,6 +100,7 @@ export class WindowManager {
   private dragTimer: ReturnType<typeof setInterval> | null = null;
   private pendingTransparentWindowRecoveryReason: string | null = null;
   private petWindowIgnoreMouseEvents = true;
+  private petWindowFocusEnabled = false;
   private readonly rendererReadyWindows = new WeakSet<BrowserWindow>();
 
   constructor(userDataPath = app.getPath("userData")) {
@@ -349,20 +350,11 @@ export class WindowManager {
       return;
     }
 
-    if (this.petWindowIgnoreMouseEvents === ignore) {
+    if (this.petWindowFocusEnabled && ignore && this.activeDragState?.targetWindow !== targetWindow) {
       return;
     }
 
-    this.petWindowIgnoreMouseEvents = ignore;
-
-    if (ignore) {
-      targetWindow.setIgnoreMouseEvents(true, { forward: true });
-      this.keepPetWindowPassive(targetWindow);
-      return;
-    }
-
-    targetWindow.setIgnoreMouseEvents(false);
-    this.keepPetWindowPassive(targetWindow);
+    this.applyPetWindowMouseIgnoreState(targetWindow, ignore);
   }
 
   setPetWindowFocusEnabled(enabled: boolean): void {
@@ -371,15 +363,12 @@ export class WindowManager {
       return;
     }
 
+    this.petWindowFocusEnabled = enabled;
+    this.applyPetWindowMouseIgnoreState(petWindow, !enabled);
     if (enabled) {
       // PTT mode: allow clicks and focus so keyboard events fire
-      petWindow.setIgnoreMouseEvents(false);
       petWindow.setFocusable(true);
       petWindow.moveTop();
-    } else {
-      // Normal mode: transparent to mouse, no focus
-      petWindow.setIgnoreMouseEvents(true, { forward: true });
-      this.keepPetWindowPassive(petWindow);
     }
   }
 
@@ -537,9 +526,7 @@ export class WindowManager {
     this.activeDragState = null;
     this.overlayDragOrigin = null;
     if (this.findRole(targetWindow) === "pet" && !targetWindow.isDestroyed()) {
-      this.petWindowIgnoreMouseEvents = true;
-      targetWindow.setIgnoreMouseEvents(true, { forward: true });
-      this.keepPetWindowPassive(targetWindow);
+      this.applyPetWindowMouseIgnoreState(targetWindow, true);
     }
     this.flushDeferredTransparentWindowRecovery();
   }
@@ -566,6 +553,31 @@ export class WindowManager {
     }
 
     targetWindow.setFocusable(false);
+  }
+
+  private applyPetWindowMouseIgnoreState(
+    targetWindow: BrowserWindow,
+    ignore: boolean,
+  ): void {
+    if (targetWindow.isDestroyed()) {
+      return;
+    }
+
+    if (this.petWindowIgnoreMouseEvents === ignore) {
+      if (ignore) {
+        this.keepPetWindowPassive(targetWindow);
+      }
+      return;
+    }
+
+    this.petWindowIgnoreMouseEvents = ignore;
+    if (ignore) {
+      targetWindow.setIgnoreMouseEvents(true, { forward: true });
+      this.keepPetWindowPassive(targetWindow);
+    } else {
+      targetWindow.setIgnoreMouseEvents(false);
+      this.keepPetWindowPassive(targetWindow);
+    }
   }
 
   private createPetWindow(): BrowserWindow {
@@ -600,9 +612,8 @@ export class WindowManager {
       petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     }
     petWindow.setMenuBarVisibility(false);
-    this.petWindowIgnoreMouseEvents = true;
-    petWindow.setIgnoreMouseEvents(true, { forward: true });
-    this.keepPetWindowPassive(petWindow);
+    this.petWindowIgnoreMouseEvents = false;
+    this.applyPetWindowMouseIgnoreState(petWindow, true);
     petWindow.setPosition(
       screen.getPrimaryDisplay().workArea.x
         + screen.getPrimaryDisplay().workArea.width
@@ -615,9 +626,7 @@ export class WindowManager {
     );
 
     petWindow.on("show", () => {
-      this.petWindowIgnoreMouseEvents = true;
-      petWindow.setIgnoreMouseEvents(true, { forward: true });
-      this.keepPetWindowPassive(petWindow);
+      this.applyPetWindowMouseIgnoreState(petWindow, true);
       this.showOverlayIfReady();
       this.showSubtitleIfReady();
       if (this.overlayFollowsPet) {
@@ -1011,12 +1020,7 @@ export class WindowManager {
     }
     this.normalizeTransparentWindowSize(subtitleWindow, "subtitle");
 
-    if (this.petWindowIgnoreMouseEvents) {
-      petWindow.setIgnoreMouseEvents(true, { forward: true });
-      this.keepPetWindowPassive(petWindow);
-    } else {
-      petWindow.setIgnoreMouseEvents(false);
-    }
+    this.applyPetWindowMouseIgnoreState(petWindow, this.petWindowIgnoreMouseEvents);
 
     if (snapshot.petVisible) {
       this.showWindowWhenReady(petWindow, () => {

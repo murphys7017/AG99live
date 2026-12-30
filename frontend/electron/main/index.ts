@@ -552,7 +552,14 @@ function setupIpc(): void {
     const verticalRatio = Math.max(-1, Math.min(1,
       (bounds.y + bounds.height / 2 - cursor.y) / Math.max(1, bounds.height * 1.5),
     ));
-    return { x: cursor.x, y: cursor.y, horizontalRatio, verticalRatio };
+    return {
+      x: cursor.x,
+      y: cursor.y,
+      localX: cursor.x - bounds.x,
+      localY: cursor.y - bounds.y,
+      horizontalRatio,
+      verticalRatio,
+    };
   });
 
   ipcMain.on("desktop:runtime-bridge-message", (event, payload: unknown) => {

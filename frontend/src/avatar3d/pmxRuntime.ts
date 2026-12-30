@@ -22,6 +22,11 @@ import {
   type PmxMouthSignal,
 } from "./pmxActionRuntime";
 import {
+  createPmxActionDirector,
+  type PmxActionDirector,
+  type PmxActionState,
+} from "./pmxActionDirector";
+import {
   normalizePmxIdlePreferences,
   type PmxIdlePreferences,
 } from "./pmxIdlePreferences";
@@ -72,6 +77,7 @@ export class PmxAvatarRuntime {
   private _mmdModel: MmdWasmRuntime["models"][number] | null = null;
   private _mmdRuntime: MmdWasmRuntime | null = null;
   private _idleRuntime: PmxActionRuntime | null = null;
+  private readonly _actionDirector: PmxActionDirector;
   private _idlePreferences: PmxIdlePreferences = normalizePmxIdlePreferences(null);
   private _idleEnabled = false;
   private _mouthSignalProvider: (() => PmxMouthSignal | null) | null = null;
@@ -82,9 +88,19 @@ export class PmxAvatarRuntime {
   private _status: PmxRuntimeStatus = "idle";
 
   constructor(options: PmxAvatarRuntimeOptions) {
-    this.engine = new Engine(options.canvas, true);
+    this.engine = new Engine(options.canvas, true, {
+      alpha: true,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: false,
+      stencil: true,
+    });
     this.scene = new Scene(this.engine);
     this.scene.clearColor = options.clearColor ?? new Color4(0, 0, 0, 0);
+    this._actionDirector = createPmxActionDirector({
+      onStateChanged: (state) => {
+        this._idleRuntime?.setActionState(state);
+      },
+    });
 
     this._baseCameraDistance = options.cameraDistance ?? 18;
     this._baseCameraTarget = options.cameraTarget?.clone() ?? new Vector3(0, 10, 0);
@@ -184,6 +200,22 @@ export class PmxAvatarRuntime {
     });
   }
 
+  get actionState(): PmxActionState {
+    return this._actionDirector.state;
+  }
+
+  requestAction(state: PmxActionState): boolean {
+    return this._actionDirector.request(state);
+  }
+
+  releaseAction(reason?: string): void {
+    this._actionDirector.release(reason);
+  }
+
+  resetActionState(reason?: string): void {
+    this._actionDirector.reset(reason);
+  }
+
   setGazeTarget(target: PmxGazeTarget | null): void {
     this._gazeTarget = target;
     this._idleRuntime?.setGazeTarget(target);
@@ -203,6 +235,32 @@ export class PmxAvatarRuntime {
   setExpression(state: PmxExpressionState | null): void {
     this._expression = state;
     this._idleRuntime?.setExpression(state);
+  }
+
+  /**
+   * Returns whether the PMX model occupies the local canvas point.
+   *
+   * The desktop window remains mouse-transparent while the cursor is outside
+   * the model. Picking is deliberately kept inside the PMX runtime so the
+   * Electron host only needs the resulting interaction state.
+   */
+  hitTest(canvasX: number, canvasY: number): boolean {
+    if (
+      this._status !== "ready"
+      || !Number.isFinite(canvasX)
+      || !Number.isFinite(canvasY)
+    ) {
+      return false;
+    }
+
+    const hit = this.scene.pick(
+      canvasX,
+      canvasY,
+      (mesh) => mesh.isEnabled() && mesh.isVisible && mesh.isPickable,
+      true,
+      this._camera,
+    );
+    return Boolean(hit?.hit && hit.pickedMesh);
   }
 
   applyPresentationSettings(settings: Partial<PmxPresentationSettings>): void {
@@ -250,6 +308,11 @@ export class PmxAvatarRuntime {
       }
 
       assetContainer.addAllToScene();
+      for (const mesh of assetContainer.meshes) {
+        if (mesh.isEnabled() && mesh.isVisible) {
+          mesh.isPickable = true;
+        }
+      }
       this.frameModel(rootMesh, idleProfile.presentation);
       this.applyPresentationSettings(this._presentationSettings);
       const mmdModel = this.mmdRuntime.createMmdModel(rootMesh, {
@@ -265,6 +328,7 @@ export class PmxAvatarRuntime {
       this._assetContainer = assetContainer;
       this._mmdModel = mmdModel;
       this._idleRuntime = new PmxActionRuntime(mmdModel, idleProfile);
+      this._idleRuntime.setActionState(this._actionDirector.state);
       this._idleRuntime.setGazeTarget(this._gazeTarget);
       this._idleRuntime.setMouthSignal(this._mouthSignal);
       this._idleRuntime.setExpression(this._expression);
@@ -285,6 +349,7 @@ export class PmxAvatarRuntime {
     this._pendingLoad = null;
     window.removeEventListener("resize", this._resizeHandler);
     this.releaseLoadedModel();
+    this._actionDirector.dispose();
     this._mmdRuntime?.dispose(this.scene);
     this._mmdRuntime = null;
     this.scene.dispose();
@@ -293,6 +358,7 @@ export class PmxAvatarRuntime {
   }
 
   private releaseLoadedModel(): void {
+    this._actionDirector.reset("model_released");
     this._idleRuntime?.stop();
     this._idleRuntime = null;
     if (this._mmdModel && this._mmdRuntime) {

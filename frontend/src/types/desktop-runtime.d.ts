@@ -24,6 +24,8 @@ export interface Ag99DesktopApi {
   getPetCursorTarget: () => Promise<(GazeTarget & {
     x: number;
     y: number;
+    localX: number;
+    localY: number;
   }) | null>;
   showContextMenu: (position?: {
     x?: number;

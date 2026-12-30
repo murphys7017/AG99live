@@ -2,6 +2,7 @@ import { Quaternion } from "@babylonjs/core/Maths/math.vector";
 import type { IMmdRuntimeLinkedBone } from "babylon-mmd/esm/Runtime/IMmdRuntimeLinkedBone";
 import type { PmxIdlePreferences } from "./pmxIdlePreferences";
 import type { PmxIdleProfile } from "./pmxIdleProfile";
+import type { PmxActionState } from "./pmxActionDirector";
 
 const TAU = Math.PI * 2;
 
@@ -24,9 +25,16 @@ const IDLE_AMPLITUDE = {
   },
 } as const;
 
-const BLINK_PERIOD_SECONDS = 4.8;
-const BLINK_CENTER_SECONDS = 3.35;
-const BLINK_HALF_WIDTH_SECONDS = 0.12;
+const BLINK_CLOSE_SECONDS = 0.075;
+const BLINK_HOLD_SECONDS = 0.055;
+const BLINK_OPEN_SECONDS = 0.11;
+const BLINK_DOUBLE_GAP_SECONDS = 0.085;
+const BLINK_INTERVAL_MIN_SECONDS = 3.1;
+const BLINK_INTERVAL_MAX_SECONDS = 6.4;
+const BLINK_INITIAL_MIN_SECONDS = 2.2;
+const BLINK_INITIAL_MAX_SECONDS = 4.6;
+
+type BlinkPhase = "idle" | "closing" | "closed" | "opening" | "double_gap";
 
 interface IdleRotation {
   bone: IMmdRuntimeLinkedBone;
@@ -91,11 +99,17 @@ export class PmxActionRuntime {
   private gazeVertical = 0;
   private gazeStrength = 0;
   private targetGaze: PmxGazeTarget | null = null;
+  private actionState: PmxActionState = "idle";
   private targetMouth: PmxMouthSignal | null = null;
   private targetExpression: PmxExpressionState = {};
   private mouthIntensity = 0;
   private mouthRound = 0;
   private mouthWide = 0;
+  private blinkPhase: BlinkPhase = "idle";
+  private blinkPhaseStartedAt = 0;
+  private blinkNextAt = Number.NaN;
+  private blinkDoublePending = false;
+  private blinkBlend = 0;
   private expression: Required<PmxExpressionState> = {
     smile: 0,
     winkLeft: 0,
@@ -175,6 +189,10 @@ export class PmxActionRuntime {
       : null;
   }
 
+  setActionState(state: PmxActionState): void {
+    this.actionState = state;
+  }
+
   setMouthSignal(signal: PmxMouthSignal | null): void {
     this.targetMouth = signal
       ? {
@@ -201,15 +219,23 @@ export class PmxActionRuntime {
     if (this.startedAt === null) {
       this.startedAt = now;
       this.lastFrameAt = now;
+      this.blinkNextAt = randomBetween(
+        BLINK_INITIAL_MIN_SECONDS,
+        BLINK_INITIAL_MAX_SECONDS,
+      );
     }
     const seconds = (now - this.startedAt) / 1000;
     const delta = Math.min(now - this.lastFrameAt, 50);
     this.lastFrameAt = now;
     const mix = Math.min(1, delta / 160);
-    const idleStrength = idleEnabled ? preferences.strength : 0;
+    const actionAllowsIdle = this.actionState === "idle"
+      || this.actionState === "gaze"
+      || this.actionState === "speaking";
+    const effectiveIdleEnabled = idleEnabled && actionAllowsIdle;
+    const idleStrength = effectiveIdleEnabled ? preferences.strength : 0;
     this.blend += (idleStrength - this.blend) * mix;
     this.naturalBlend += (
-      (idleEnabled && preferences.style === "natural" ? 1 : 0) - this.naturalBlend
+      (effectiveIdleEnabled && preferences.style === "natural" ? 1 : 0) - this.naturalBlend
     ) * mix;
     const gazeMix = Math.min(1, delta / 120);
     const targetGaze = this.targetGaze;
@@ -277,12 +303,9 @@ export class PmxActionRuntime {
     }
     const blink = this.morphs.get("blink");
     if (blink) {
-      const phase = seconds % BLINK_PERIOD_SECONDS;
-      const blinkAmount = Math.max(
-        0,
-        1 - Math.abs(phase - BLINK_CENTER_SECONDS) / BLINK_HALF_WIDTH_SECONDS,
-      );
-      this.writeMorph("blink", blinkAmount * Math.min(1, this.blend));
+      const blinkTarget = effectiveIdleEnabled ? 1 : 0;
+      this.blinkBlend += (blinkTarget - this.blinkBlend) * Math.min(1, delta / 180);
+      this.writeMorph("blink", this.sampleBlink(seconds, effectiveIdleEnabled) * this.blinkBlend);
     }
     this.writeMorph("smile", this.expression.smile);
     this.writeMorph("wink_left", this.expression.winkLeft);
@@ -305,10 +328,16 @@ export class PmxActionRuntime {
       bone.rotationQuaternion.copyFrom(rest);
     }
     this.targetGaze = null;
+    this.actionState = "idle";
     this.targetMouth = null;
     this.targetExpression = {};
     this.gazeHorizontal = this.gazeVertical = this.gazeStrength = 0;
     this.mouthIntensity = this.mouthRound = this.mouthWide = 0;
+    this.blinkPhase = "idle";
+    this.blinkPhaseStartedAt = 0;
+    this.blinkNextAt = Number.NaN;
+    this.blinkDoublePending = false;
+    this.blinkBlend = 0;
     this.expression = {
       smile: 0,
       winkLeft: 0,
@@ -321,6 +350,74 @@ export class PmxActionRuntime {
     }
   }
 
+  private sampleBlink(seconds: number, enabled: boolean): number {
+    if (!enabled) {
+      this.blinkPhase = "idle";
+      this.blinkNextAt = seconds + randomBetween(
+        BLINK_INTERVAL_MIN_SECONDS,
+        BLINK_INTERVAL_MAX_SECONDS,
+      );
+      return 0;
+    }
+    if (!Number.isFinite(this.blinkNextAt)) {
+      this.blinkNextAt = seconds + randomBetween(
+        BLINK_INITIAL_MIN_SECONDS,
+        BLINK_INITIAL_MAX_SECONDS,
+      );
+    }
+
+    for (let transition = 0; transition < 8; transition += 1) {
+      if (this.blinkPhase === "idle") {
+        if (seconds < this.blinkNextAt) return 0;
+        this.blinkPhase = "closing";
+        this.blinkPhaseStartedAt = this.blinkNextAt;
+        this.blinkDoublePending = Math.random() < 0.14;
+        continue;
+      }
+
+      const elapsed = seconds - this.blinkPhaseStartedAt;
+      if (this.blinkPhase === "closing") {
+        if (elapsed < BLINK_CLOSE_SECONDS) {
+          return smoothStep(elapsed / BLINK_CLOSE_SECONDS);
+        }
+        this.blinkPhase = "closed";
+        this.blinkPhaseStartedAt += BLINK_CLOSE_SECONDS;
+        continue;
+      }
+      if (this.blinkPhase === "closed") {
+        if (elapsed < BLINK_HOLD_SECONDS) return 1;
+        this.blinkPhase = "opening";
+        this.blinkPhaseStartedAt += BLINK_HOLD_SECONDS;
+        continue;
+      }
+      if (this.blinkPhase === "opening") {
+        if (elapsed < BLINK_OPEN_SECONDS) {
+          return 1 - smoothStep(elapsed / BLINK_OPEN_SECONDS);
+        }
+        this.blinkPhaseStartedAt += BLINK_OPEN_SECONDS;
+        if (this.blinkDoublePending) {
+          this.blinkDoublePending = false;
+          this.blinkPhase = "double_gap";
+          continue;
+        }
+        this.finishBlink(seconds);
+        return 0;
+      }
+      if (elapsed < BLINK_DOUBLE_GAP_SECONDS) return 0;
+      this.blinkPhaseStartedAt += BLINK_DOUBLE_GAP_SECONDS;
+      this.blinkPhase = "closing";
+    }
+    return 0;
+  }
+
+  private finishBlink(seconds: number): void {
+    this.blinkPhase = "idle";
+    this.blinkNextAt = seconds + randomBetween(
+      BLINK_INTERVAL_MIN_SECONDS,
+      BLINK_INTERVAL_MAX_SECONDS,
+    );
+  }
+
   private writeMorph(role: string, amount: number): void {
     const channel = this.morphs.get(role);
     if (!channel) return;
@@ -331,4 +428,13 @@ export class PmxActionRuntime {
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, Number.isFinite(value) ? value : minimum));
+}
+
+function smoothStep(value: number): number {
+  const normalized = clamp(value, 0, 1);
+  return normalized * normalized * (3 - 2 * normalized);
+}
+
+function randomBetween(minimum: number, maximum: number): number {
+  return minimum + Math.random() * (maximum - minimum);
 }
