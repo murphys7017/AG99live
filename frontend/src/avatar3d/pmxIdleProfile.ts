@@ -1,4 +1,21 @@
-const IDLE_ROLES = ["root", "pelvis", "spine", "head", "blink"] as const;
+const IDLE_ROLES = [
+  "root",
+  "pelvis",
+  "spine",
+  "neck",
+  "head",
+  "blink",
+  "viseme_a",
+  "viseme_e",
+  "viseme_i",
+  "viseme_o",
+  "viseme_u",
+  "smile",
+  "wink_left",
+  "wink_right",
+  "mouth_corner_up",
+  "mouth_corner_down",
+] as const;
 type IdleRole = typeof IDLE_ROLES[number];
 
 interface PmxIdleTarget {

@@ -71,6 +71,7 @@ import {
 } from "../presence/presenceStateStore";
 import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";
 import { useAvatarSelection } from "../avatar3d/selection";
+import type { PmxAvatarRuntime } from "../avatar3d/pmxRuntime.js";
 
 export interface PetDesktopRuntime {
   sessionStore: TurnPlaybackSessionPort;
@@ -81,6 +82,7 @@ export interface PetDesktopRuntime {
   stageMessage: ComputedRef<string>;
   showContextMenu: ReturnType<typeof useDesktopContextMenu>["showContextMenu"];
   reportRendererStatus: (status: PresenceRendererStatus) => void;
+  bindPmxRuntime: (runtime: PmxAvatarRuntime | null) => void;
 }
 
 export const petDesktopRuntimeKey: InjectionKey<PetDesktopRuntime> =
@@ -93,7 +95,10 @@ function isSameConversationTurn(left: string, right: string): boolean {
 }
 
 export function providePetDesktopRuntime(): PetDesktopRuntime {
-  const foundation = createDesktopRuntimeFoundation();
+  const { kind: avatarKind, pmxModelPath } = useAvatarSelection();
+  const foundation = createDesktopRuntimeFoundation({
+    getAvatarKind: () => avatarKind.value,
+  });
   const {
     sessionStore,
     modelSync,
@@ -103,10 +108,12 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     live2dPresentationSettings,
     desktopRuntimeSettings,
     conversationPlayback,
+    pmxPresentationController,
   } = foundation;
   const { state, selectedModel, selectedSemanticAxisProfile } = modelSync;
-  const { kind: avatarKind, pmxModelPath } = useAvatarSelection();
   const isLive2dActive = computed(() => avatarKind.value === "live2d");
+  const isPmxActive = computed(() => avatarKind.value === "pmx");
+  const pmxRuntimeReady = ref(false);
   const activeLive2dModel = computed(() =>
     isLive2dActive.value ? selectedModel.value : null,
   );
@@ -160,7 +167,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       type: "attention.changed",
       active,
     });
-  }, listening);
+  }, listening, pmxPresentationController, isPmxActive, pmxRuntimeReady);
   watch(
     () => adapter.state.status,
     (status) => {
@@ -280,6 +287,10 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       status,
     });
     reconcileAmbientAction();
+  }
+  function bindPmxRuntime(runtime: PmxAvatarRuntime | null): void {
+    pmxRuntimeReady.value = runtime !== null;
+    pmxPresentationController.bindRuntime(runtime);
   }
   const motionPlayer = usePreviewMotionPlayer(live2dRuntime);
   const manualPreviewText = ref("");
@@ -1310,6 +1321,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     stageMessage,
     showContextMenu,
     reportRendererStatus,
+    bindPmxRuntime,
   };
 
   provide(petDesktopRuntimeKey, runtime);

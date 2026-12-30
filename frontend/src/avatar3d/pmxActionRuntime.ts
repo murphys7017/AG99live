@@ -34,6 +34,29 @@ interface IdleRotation {
   yaw: number;
   pitch: number;
   roll: number;
+  gazeYaw: number;
+  gazePitch: number;
+  gazeRoll: number;
+}
+
+export interface PmxGazeTarget {
+  horizontal: number;
+  vertical: number;
+  strength?: number;
+}
+
+export interface PmxMouthSignal {
+  intensity: number;
+  mouthRound: number;
+  mouthWide: number;
+}
+
+export interface PmxExpressionState {
+  smile?: number;
+  winkLeft?: number;
+  winkRight?: number;
+  mouthCornerUp?: number;
+  mouthCornerDown?: number;
 }
 
 interface PmxActionModel {
@@ -48,15 +71,15 @@ interface PmxActionModel {
   };
 }
 
-/** Owns only the pose contributions of PMX local idle. */
+/** Owns PMX local presentation channels and their single pose submission. */
 export class PmxActionRuntime {
   private readonly root: IMmdRuntimeLinkedBone | undefined;
   private readonly rootPosition: IMmdRuntimeLinkedBone["position"] | undefined;
   private readonly pelvis: IdleRotation | undefined;
   private readonly spine: IdleRotation | undefined;
+  private readonly neck: IdleRotation | undefined;
   private readonly head: IdleRotation | undefined;
-  private readonly blink: number | undefined;
-  private readonly blinkRest: number;
+  private readonly morphs = new Map<string, { index: number; rest: number }>();
   private readonly rotations: IdleRotation[] = [];
   private readonly offset = new Quaternion();
   private readonly output = new Quaternion();
@@ -64,6 +87,22 @@ export class PmxActionRuntime {
   private blend = 0;
   private naturalBlend = 0;
   private lastFrameAt = 0;
+  private gazeHorizontal = 0;
+  private gazeVertical = 0;
+  private gazeStrength = 0;
+  private targetGaze: PmxGazeTarget | null = null;
+  private targetMouth: PmxMouthSignal | null = null;
+  private targetExpression: PmxExpressionState = {};
+  private mouthIntensity = 0;
+  private mouthRound = 0;
+  private mouthWide = 0;
+  private expression: Required<PmxExpressionState> = {
+    smile: 0,
+    winkLeft: 0,
+    winkRight: 0,
+    mouthCornerUp: 0,
+    mouthCornerDown: 0,
+  };
 
   constructor(private readonly model: PmxActionModel, profile: PmxIdleProfile) {
     const { targets } = profile;
@@ -79,7 +118,16 @@ export class PmxActionRuntime {
       if (!bone) return undefined;
       const existing = this.rotations.find((rotation) => rotation.bone === bone);
       if (existing) return existing;
-      const rotation = { bone, rest: bone.rotationQuaternion.clone(), yaw: 0, pitch: 0, roll: 0 };
+      const rotation = {
+        bone,
+        rest: bone.rotationQuaternion.clone(),
+        yaw: 0,
+        pitch: 0,
+        roll: 0,
+        gazeYaw: 0,
+        gazePitch: 0,
+        gazeRoll: 0,
+      };
       this.rotations.push(rotation);
       return rotation;
     };
@@ -87,18 +135,69 @@ export class PmxActionRuntime {
     this.rootPosition = this.root?.position.clone();
     this.pelvis = bindRotation(bindBone(targets.pelvis));
     this.spine = bindRotation(bindBone(targets.spine));
+    this.neck = bindRotation(bindBone(targets.neck));
     this.head = bindRotation(bindBone(targets.head));
-    this.blink = targets.blink?.index;
-    if (targets.blink && model.morph.morphs[targets.blink.index]?.name !== targets.blink.name) {
-      throw new Error(`pmx_idle_morph_mismatch:${targets.blink.name}`);
+    for (const role of [
+      "blink",
+      "viseme_a",
+      "viseme_e",
+      "viseme_i",
+      "viseme_o",
+      "viseme_u",
+      "smile",
+      "wink_left",
+      "wink_right",
+      "mouth_corner_up",
+      "mouth_corner_down",
+    ] as const) {
+      const target = targets[role];
+      if (!target) continue;
+      if (model.morph.morphs[target.index]?.name !== target.name) {
+        throw new Error(`pmx_idle_morph_mismatch:${target.name}`);
+      }
+      this.morphs.set(role, {
+        index: target.index,
+        rest: model.morph.getMorphWeightFromIndex(target.index),
+      });
     }
-    this.blinkRest = this.blink === undefined ? 0 : model.morph.getMorphWeightFromIndex(this.blink);
-    if (!this.root && this.rotations.length === 0 && this.blink === undefined) {
+    if (!this.root && this.rotations.length === 0 && this.morphs.size === 0) {
       throw new Error("pmx_idle_profile_has_no_channels");
     }
   }
 
-  update(now: number, preferences: PmxIdlePreferences): void {
+  setGazeTarget(target: PmxGazeTarget | null): void {
+    this.targetGaze = target
+      ? {
+        horizontal: clamp(target.horizontal, -1, 1),
+        vertical: clamp(target.vertical, -1, 1),
+        strength: clamp(target.strength ?? 1, 0, 1),
+      }
+      : null;
+  }
+
+  setMouthSignal(signal: PmxMouthSignal | null): void {
+    this.targetMouth = signal
+      ? {
+        intensity: clamp(signal.intensity, 0, 1),
+        mouthRound: clamp(signal.mouthRound, 0, 1),
+        mouthWide: clamp(signal.mouthWide, 0, 1),
+      }
+      : null;
+  }
+
+  setExpression(state: PmxExpressionState | null): void {
+    this.targetExpression = state
+      ? {
+        smile: clamp(state.smile ?? 0, 0, 1),
+        winkLeft: clamp(state.winkLeft ?? 0, 0, 1),
+        winkRight: clamp(state.winkRight ?? 0, 0, 1),
+        mouthCornerUp: clamp(state.mouthCornerUp ?? 0, 0, 1),
+        mouthCornerDown: clamp(state.mouthCornerDown ?? 0, 0, 1),
+      }
+      : {};
+  }
+
+  update(now: number, preferences: PmxIdlePreferences, idleEnabled = true): void {
     if (this.startedAt === null) {
       this.startedAt = now;
       this.lastFrameAt = now;
@@ -107,8 +206,31 @@ export class PmxActionRuntime {
     const delta = Math.min(now - this.lastFrameAt, 50);
     this.lastFrameAt = now;
     const mix = Math.min(1, delta / 160);
-    this.blend += (preferences.strength - this.blend) * mix;
-    this.naturalBlend += ((preferences.style === "natural" ? 1 : 0) - this.naturalBlend) * mix;
+    const idleStrength = idleEnabled ? preferences.strength : 0;
+    this.blend += (idleStrength - this.blend) * mix;
+    this.naturalBlend += (
+      (idleEnabled && preferences.style === "natural" ? 1 : 0) - this.naturalBlend
+    ) * mix;
+    const gazeMix = Math.min(1, delta / 120);
+    const targetGaze = this.targetGaze;
+    this.gazeHorizontal += (
+      (targetGaze?.horizontal ?? 0) - this.gazeHorizontal
+    ) * gazeMix;
+    this.gazeVertical += (
+      (targetGaze?.vertical ?? 0) - this.gazeVertical
+    ) * gazeMix;
+    this.gazeStrength += (
+      (targetGaze?.strength ?? 0) - this.gazeStrength
+    ) * gazeMix;
+    const mouth = this.targetMouth;
+    this.mouthIntensity += ((mouth?.intensity ?? 0) - this.mouthIntensity) * gazeMix;
+    this.mouthRound += ((mouth?.mouthRound ?? 0) - this.mouthRound) * gazeMix;
+    this.mouthWide += ((mouth?.mouthWide ?? 0) - this.mouthWide) * gazeMix;
+    for (const key of Object.keys(this.expression) as Array<keyof PmxExpressionState>) {
+      this.expression[key] += (
+        (this.targetExpression[key] ?? 0) - this.expression[key]
+      ) * gazeMix;
+    }
 
     const breath = (1 - Math.cos(seconds * TAU / 4.4)) / 2;
     const sway = Math.sin(seconds * TAU / 11) * this.naturalBlend;
@@ -122,6 +244,7 @@ export class PmxActionRuntime {
     }
     for (const rotation of this.rotations) {
       rotation.yaw = rotation.pitch = rotation.roll = 0;
+      rotation.gazeYaw = rotation.gazePitch = rotation.gazeRoll = 0;
     }
     if (this.pelvis) this.pelvis.roll += sway * amplitude("pelvisRoll");
     if (this.spine) {
@@ -132,34 +255,80 @@ export class PmxActionRuntime {
       this.head.yaw += look * amplitude("headYaw");
       this.head.roll += sway * amplitude("headRoll");
     }
-    for (const { bone, rest, yaw, pitch, roll } of this.rotations) {
-      Quaternion.RotationYawPitchRollToRef(
-        yaw * this.blend, pitch * this.blend, roll * this.blend, this.offset,
-      );
-      rest.multiplyToRef(this.offset, this.output);
-      bone.rotationQuaternion.copyFrom(this.output);
+    const gazeYaw = this.gazeHorizontal * this.gazeStrength * 0.3;
+    const gazePitch = -this.gazeVertical * this.gazeStrength * 0.2;
+    if (this.neck) {
+      this.neck.gazeYaw += gazeYaw * 0.35;
+      this.neck.gazePitch += gazePitch * 0.35;
     }
-    if (this.blink !== undefined) {
+    if (this.head) {
+      this.head.gazeYaw += gazeYaw * 0.65;
+      this.head.gazePitch += gazePitch * 0.65;
+    }
+    for (const rotation of this.rotations) {
+      Quaternion.RotationYawPitchRollToRef(
+        rotation.yaw * this.blend + rotation.gazeYaw,
+        rotation.pitch * this.blend + rotation.gazePitch,
+        rotation.roll * this.blend + rotation.gazeRoll,
+        this.offset,
+      );
+      rotation.rest.multiplyToRef(this.offset, this.output);
+      rotation.bone.rotationQuaternion.copyFrom(this.output);
+    }
+    const blink = this.morphs.get("blink");
+    if (blink) {
       const phase = seconds % BLINK_PERIOD_SECONDS;
-      const blink = Math.max(
+      const blinkAmount = Math.max(
         0,
         1 - Math.abs(phase - BLINK_CENTER_SECONDS) / BLINK_HALF_WIDTH_SECONDS,
       );
-      const weight = this.blinkRest + (1 - this.blinkRest) * blink * Math.min(1, this.blend);
-      this.model.morph.setMorphWeightFromIndex(this.blink, weight);
+      this.writeMorph("blink", blinkAmount * Math.min(1, this.blend));
     }
+    this.writeMorph("smile", this.expression.smile);
+    this.writeMorph("wink_left", this.expression.winkLeft);
+    this.writeMorph("wink_right", this.expression.winkRight);
+    this.writeMorph("mouth_corner_up", this.expression.mouthCornerUp);
+    this.writeMorph("mouth_corner_down", this.expression.mouthCornerDown);
+    const mouthOpen = this.mouthIntensity;
+    this.writeMorph("viseme_a", mouthOpen * (0.45 + this.mouthWide * 0.55));
+    this.writeMorph("viseme_e", mouthOpen * this.mouthWide * 0.7);
+    this.writeMorph("viseme_i", mouthOpen * this.mouthWide * 0.45);
+    this.writeMorph("viseme_o", mouthOpen * (0.25 + this.mouthRound * 0.75));
+    this.writeMorph("viseme_u", mouthOpen * this.mouthRound * 0.55);
   }
 
   stop(): void {
-    if (this.startedAt === null) return;
     this.startedAt = null;
     this.blend = this.naturalBlend = 0;
     if (this.root && this.rootPosition) this.root.position.copyFrom(this.rootPosition);
     for (const { bone, rest } of this.rotations) {
       bone.rotationQuaternion.copyFrom(rest);
     }
-    if (this.blink !== undefined) {
-      this.model.morph.setMorphWeightFromIndex(this.blink, this.blinkRest);
+    this.targetGaze = null;
+    this.targetMouth = null;
+    this.targetExpression = {};
+    this.gazeHorizontal = this.gazeVertical = this.gazeStrength = 0;
+    this.mouthIntensity = this.mouthRound = this.mouthWide = 0;
+    this.expression = {
+      smile: 0,
+      winkLeft: 0,
+      winkRight: 0,
+      mouthCornerUp: 0,
+      mouthCornerDown: 0,
+    };
+    for (const [role, channel] of this.morphs) {
+      this.model.morph.setMorphWeightFromIndex(channel.index, channel.rest);
     }
   }
+
+  private writeMorph(role: string, amount: number): void {
+    const channel = this.morphs.get(role);
+    if (!channel) return;
+    const weight = channel.rest + (1 - channel.rest) * clamp(amount, 0, 1);
+    this.model.morph.setMorphWeightFromIndex(channel.index, weight);
+  }
+}
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.max(minimum, Math.min(maximum, Number.isFinite(value) ? value : minimum));
 }

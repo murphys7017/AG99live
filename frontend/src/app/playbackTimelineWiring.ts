@@ -16,6 +16,7 @@ import type { PlaybackTimelineSegmentMotionSink } from "../playback-timeline/seg
 import type { PlaybackTimelineMotionSink } from "../playback-timeline/motionTypes.js";
 import type { TurnPlaybackSessionPort } from "../turn-playback/sessionStorePort.js";
 import type { Live2dRuntimePort } from "../live2d/runtimePort.js";
+import type { PlaybackTimelineLipSyncSink } from "../playback-timeline/lipSyncSink.js";
 import {
   createModelEngineMotionTimelineSink,
   createMotionTimelineRunTracker,
@@ -54,6 +55,8 @@ export function createAppPlaybackTimelineRuntime(options: {
   audioSink: PlaybackTimelineAudioSink;
   speechOutputRuntime: SpeechOutputRuntime;
   live2dRuntime: Live2dRuntimePort;
+  pmxLipSyncSink?: PlaybackTimelineLipSyncSink;
+  getAvatarKind?: () => "live2d" | "pmx";
   onAudioTimelineStarted: (
     turnId: string | null,
     messageId: string,
@@ -110,6 +113,8 @@ export function createAppPlaybackTimelineRuntime(options: {
     audioSink: options.audioSink,
     speechOutputRuntime: options.speechOutputRuntime,
     live2dRuntime: options.live2dRuntime,
+    pmxLipSyncSink: options.pmxLipSyncSink,
+    getAvatarKind: options.getAvatarKind,
     sessionStore,
     presentation: {
       reportAudioPlaybackPreparing: adapterPlayback.reportAudioPlaybackPreparing,

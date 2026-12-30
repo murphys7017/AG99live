@@ -18,6 +18,7 @@ import {
   MODEL_VIEW_SCALE_KEY,
 } from "../app/petPreferences";
 import { usePmxIdlePreferences } from "../avatar3d/pmxIdlePreferences";
+import { usePetDesktopRuntime } from "../app/usePetDesktopRuntime";
 
 const props = defineProps<{
   modelPath: string;
@@ -37,6 +38,7 @@ const modelViewScale = ref(loadModelViewScale());
 const modelViewOffsetX = ref(loadModelViewOffsetX());
 const modelViewOffsetY = ref(loadModelViewOffsetY());
 const { preferences: pmxIdlePreferences } = usePmxIdlePreferences();
+const desktopRuntime = usePetDesktopRuntime();
 
 const { config: spoutConfig } = useSpoutSettings();
 useSpoutFramePublisher(
@@ -120,6 +122,7 @@ onMounted(async () => {
     const { PmxAvatarRuntime } = await import("../avatar3d/index.js");
     if (!canvasRef.value) return;
     runtime = await PmxAvatarRuntime.create({ canvas: canvasRef.value });
+    desktopRuntime.bindPmxRuntime(runtime);
     applyIdlePreferences();
     applyPresentationSettings();
     window.addEventListener("storage", handlePresentationPreferenceChanged);
@@ -151,6 +154,7 @@ onBeforeUnmount(() => {
   loadRevision += 1;
   window.removeEventListener("storage", handlePresentationPreferenceChanged);
   runtime?.dispose();
+  desktopRuntime.bindPmxRuntime(null);
   runtime = null;
 });
 </script>

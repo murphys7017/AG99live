@@ -28,6 +28,7 @@ import { createPcmTimelinePlayback } from "../playback-timeline/pcmTimelinePlayb
 import { reportLatencyStage } from "../adapter-connection/runtime/latency.js";
 import type { Live2dRuntimePort } from "../live2d/runtimePort.js";
 import type { TurnPlaybackSessionPort } from "../turn-playback/sessionStorePort.js";
+import type { PlaybackTimelineLipSyncSink } from "../playback-timeline/lipSyncSink.js";
 
 export interface ConversationPlaybackAudioPresentation {
   reportAudioPlaybackPreparing(): void;
@@ -50,6 +51,8 @@ export function createConversationPlaybackAudioRuntime(options: {
   audioSink: PlaybackTimelineAudioSink;
   speechOutputRuntime: SpeechOutputRuntime;
   live2dRuntime: Live2dRuntimePort;
+  pmxLipSyncSink?: PlaybackTimelineLipSyncSink;
+  getAvatarKind?: () => "live2d" | "pmx";
   sessionStore: TurnPlaybackSessionPort;
   presentation: ConversationPlaybackAudioPresentation;
   createLipSyncRuntime?: (
@@ -58,6 +61,25 @@ export function createConversationPlaybackAudioRuntime(options: {
 }): ConversationPlaybackAudioRuntime {
   const { playbackTimelineRuntime, presentation } = options;
   const live2dLipSyncSink = createLive2DLipSyncTimelineSink(options.live2dRuntime);
+  const resolveLipSyncSink = (): PlaybackTimelineLipSyncSink =>
+    options.getAvatarKind?.() === "pmx" && options.pmxLipSyncSink
+      ? options.pmxLipSyncSink
+      : live2dLipSyncSink;
+  const activeLipSyncSink: PlaybackTimelineLipSyncSink = {
+    attachAudio(audioOptions) {
+      resolveLipSyncSink().attachAudio(audioOptions);
+    },
+    prepare() {
+      return resolveLipSyncSink().prepare();
+    },
+    resume() {
+      return resolveLipSyncSink().resume();
+    },
+    stop() {
+      live2dLipSyncSink.stop();
+      options.pmxLipSyncSink?.stop();
+    },
+  };
   let activeLipSyncRuntime: PlaybackTimelineLipSyncRuntime | null = null;
 
   function createLipSyncRuntime(
@@ -66,7 +88,7 @@ export function createConversationPlaybackAudioRuntime(options: {
     activeLipSyncRuntime?.stop();
     const runtime = options.createLipSyncRuntime
       ? options.createLipSyncRuntime(callbacks)
-      : createPlaybackTimelineLipSyncRuntime(live2dLipSyncSink, callbacks);
+      : createPlaybackTimelineLipSyncRuntime(activeLipSyncSink, callbacks);
     activeLipSyncRuntime = runtime;
     return runtime;
   }

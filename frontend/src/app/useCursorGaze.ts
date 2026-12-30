@@ -4,12 +4,16 @@ import type { ModelSummary } from "../types/protocol";
 import type { Live2dRuntimePort } from "../live2d/runtimePort.js";
 import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";
 import { useCursorGazeSettings } from "./cursorGazeSettings";
+import type { PmxPresentationController } from "../avatar3d/pmxPresentationController.js";
 
 export function useCursorGaze(
   selectedModel: Ref<ModelSummary | null>,
   runtime: Live2dRuntimePort,
   onAttentionChanged?: (active: boolean) => void,
   listening?: Readonly<Ref<boolean>>,
+  pmxRuntime?: PmxPresentationController,
+  pmxActive?: Readonly<Ref<boolean>>,
+  pmxRuntimeReady?: Readonly<Ref<boolean>>,
 ): void {
   const settings = useCursorGazeSettings();
   let timer: number | null = null;
@@ -34,7 +38,14 @@ export function useCursorGaze(
       && !listening?.value
       && settings.enabled
       && !document.hidden
-      && selectedModel.value !== null
+      && (
+        selectedModel.value !== null
+        || (
+          pmxActive?.value === true
+          && pmxRuntimeReady?.value === true
+          && pmxRuntime?.hasRuntime() === true
+        )
+      )
       && !!desktopHostPort.getApi()?.getPetCursorTarget;
   }
 
@@ -47,11 +58,10 @@ export function useCursorGaze(
     candidate = null;
     candidateSinceMs = 0;
     hasEyeBindings = true;
-    if (stage) {
-      runtime.stopInteractionGaze();
-      stage = null;
-      reportAttentionChanged(false);
-    }
+    runtime.stopInteractionGaze();
+    pmxRuntime?.setGazeTarget(null);
+    if (stage) reportAttentionChanged(false);
+    stage = null;
   }
 
   async function poll(): Promise<void> {
@@ -59,8 +69,11 @@ export function useCursorGaze(
       return;
     }
     const model = selectedModel.value;
+    const isPmx = pmxActive?.value === true
+      && pmxRuntimeReady?.value === true
+      && pmxRuntime?.hasRuntime() === true;
     const getCursorTarget = desktopHostPort.getApi()?.getPetCursorTarget;
-    if (!model || !getCursorTarget) {
+    if ((!model && !isPmx) || !getCursorTarget) {
       return;
     }
     const revision = pollRevision;
@@ -70,7 +83,7 @@ export function useCursorGaze(
       if (
         revision !== pollRevision
         || !canPoll()
-        || selectedModel.value !== model
+        || (!isPmx && selectedModel.value !== model)
       ) {
         return;
       }
@@ -81,6 +94,34 @@ export function useCursorGaze(
         || !Number.isFinite(target.horizontalRatio)
         || !Number.isFinite(target.verticalRatio)
       ) {
+        stop();
+        return;
+      }
+      if (isPmx) {
+        const now = performance.now();
+        if (!candidate) {
+          candidate = target;
+          candidateSinceMs = now;
+        }
+        const moved = Math.hypot(
+          target.x - candidate.x,
+          target.y - candidate.y,
+        ) > settings.stationaryDistancePx;
+        if (moved) {
+          candidate = target;
+          candidateSinceMs = now;
+        }
+        const nextStage = now - candidateSinceMs >= settings.dwellMs ? "full" : "eyes";
+        pmxRuntime?.setGazeTarget({
+          horizontal: target.horizontalRatio * 2 - 1,
+          vertical: target.verticalRatio * 2 - 1,
+          strength: nextStage === "full" ? 1 : 0.55,
+        });
+        if (!stage) reportAttentionChanged(true);
+        stage = nextStage;
+        return;
+      }
+      if (!model) {
         stop();
         return;
       }
@@ -141,6 +182,10 @@ export function useCursorGaze(
   }
 
   function start(): void {
+    if (pmxActive?.value && pmxRuntimeReady?.value && pmxRuntime?.hasRuntime()) {
+      void poll();
+      return;
+    }
     if (mounted && listening?.value && !document.hidden && selectedModel.value) {
       const input = buildCursorGazeInput(selectedModel.value, { horizontalRatio: 0, verticalRatio: 0.45 }, "listening");
       if (input && runtime.startInteractionGaze(input)) {
@@ -163,7 +208,12 @@ export function useCursorGaze(
     }
   }
 
-  watch([selectedModel, () => listening?.value], () => {
+  watch([
+    selectedModel,
+    () => listening?.value,
+    () => pmxActive?.value,
+    () => pmxRuntimeReady?.value,
+  ], () => {
     stop();
     start();
   }, { flush: "sync" });

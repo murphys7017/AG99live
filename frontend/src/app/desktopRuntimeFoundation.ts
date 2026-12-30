@@ -18,6 +18,11 @@ import {
 } from "../model-engine/settings";
 import type { ModelEngineSettings } from "../model-engine/settings";
 import { createConversationPlaybackRuntime } from "./createConversationPlaybackRuntime";
+import {
+  createPmxPresentationController,
+  type PmxPresentationController,
+} from "../avatar3d/pmxPresentationController.js";
+import type { AvatarKind } from "../avatar3d/selection.js";
 
 export interface DesktopRuntimeFoundation {
   sessionStore: TurnPlaybackSessionPort;
@@ -28,9 +33,12 @@ export interface DesktopRuntimeFoundation {
   live2dPresentationSettings: Live2dPresentationSettings;
   desktopRuntimeSettings: DesktopRuntimeSettingsAccess;
   conversationPlayback: ReturnType<typeof createConversationPlaybackRuntime>;
+  pmxPresentationController: PmxPresentationController;
 }
 
-export function createDesktopRuntimeFoundation(): DesktopRuntimeFoundation {
+export function createDesktopRuntimeFoundation(options: {
+  getAvatarKind: () => AvatarKind;
+}): DesktopRuntimeFoundation {
   const modelSync = createModelSync();
   const sessionStore = useTurnPlaybackSessionStore({
     normalizeMotionPayload,
@@ -48,6 +56,7 @@ export function createDesktopRuntimeFoundation(): DesktopRuntimeFoundation {
   const live2dRuntime = createWindowLive2dRuntimePort(
     () => buildSpeechPostureBindings(modelSync.selectedModel.value),
   );
+  const pmxPresentationController = createPmxPresentationController();
   const bridge = useDesktopBridge();
   const motionEngineSettings = reactive(
     cloneModelEngineSettings(bridge.state.snapshot.motionEngineSettings),
@@ -93,6 +102,8 @@ export function createDesktopRuntimeFoundation(): DesktopRuntimeFoundation {
     normalizeMotionPayload,
     desktopRuntimeSettings,
     live2dRuntime,
+    pmxPresentationController,
+    getAvatarKind: options.getAvatarKind,
   });
 
   return {
@@ -104,5 +115,6 @@ export function createDesktopRuntimeFoundation(): DesktopRuntimeFoundation {
     live2dPresentationSettings,
     desktopRuntimeSettings,
     conversationPlayback,
+    pmxPresentationController,
   };
 }

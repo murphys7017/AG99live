@@ -15,7 +15,12 @@ import { MmdWasmInstanceTypeSPR } from "babylon-mmd/esm/Runtime/Optimized/Instan
 import { MmdWasmPhysics } from "babylon-mmd/esm/Runtime/Optimized/Physics/mmdWasmPhysics";
 import { MmdWasmRuntime } from "babylon-mmd/esm/Runtime/Optimized/mmdWasmRuntime";
 import "babylon-mmd/esm/Loader/pmxLoader";
-import { PmxActionRuntime } from "./pmxActionRuntime";
+import {
+  PmxActionRuntime,
+  type PmxExpressionState,
+  type PmxGazeTarget,
+  type PmxMouthSignal,
+} from "./pmxActionRuntime";
 import {
   normalizePmxIdlePreferences,
   type PmxIdlePreferences,
@@ -69,6 +74,10 @@ export class PmxAvatarRuntime {
   private _idleRuntime: PmxActionRuntime | null = null;
   private _idlePreferences: PmxIdlePreferences = normalizePmxIdlePreferences(null);
   private _idleEnabled = false;
+  private _mouthSignalProvider: (() => PmxMouthSignal | null) | null = null;
+  private _gazeTarget: PmxGazeTarget | null = null;
+  private _mouthSignal: PmxMouthSignal | null = null;
+  private _expression: PmxExpressionState | null = null;
   private _pendingLoad: AbortController | null = null;
   private _status: PmxRuntimeStatus = "idle";
 
@@ -110,8 +119,15 @@ export class PmxAvatarRuntime {
       );
       runtime._mmdRuntime.register(runtime.scene);
       runtime.engine.runRenderLoop(() => {
-        if (runtime._idleRuntime && runtime._idleEnabled) {
-          runtime._idleRuntime.update(performance.now(), runtime._idlePreferences);
+        if (runtime._idleRuntime) {
+          runtime._idleRuntime.setMouthSignal(
+            runtime._mouthSignalProvider?.() ?? null,
+          );
+          runtime._idleRuntime.update(
+            performance.now(),
+            runtime._idlePreferences,
+            runtime._idleEnabled,
+          );
         }
         runtime.scene.render();
       });
@@ -158,7 +174,6 @@ export class PmxAvatarRuntime {
 
   setIdleEnabled(enabled: boolean): void {
     this._idleEnabled = enabled;
-    if (!enabled) this._idleRuntime?.stop();
   }
 
   setIdlePreferences(preferences: Partial<PmxIdlePreferences>): void {
@@ -166,6 +181,27 @@ export class PmxAvatarRuntime {
       ...this._idlePreferences,
       ...preferences,
     });
+  }
+
+  setGazeTarget(target: PmxGazeTarget | null): void {
+    this._gazeTarget = target;
+    this._idleRuntime?.setGazeTarget(target);
+  }
+
+  setMouthSignal(signal: PmxMouthSignal | null): void {
+    this._mouthSignal = signal;
+    this._idleRuntime?.setMouthSignal(signal);
+  }
+
+  setMouthSignalProvider(
+    provider: (() => PmxMouthSignal | null) | null,
+  ): void {
+    this._mouthSignalProvider = provider;
+  }
+
+  setExpression(state: PmxExpressionState | null): void {
+    this._expression = state;
+    this._idleRuntime?.setExpression(state);
   }
 
   applyPresentationSettings(settings: Partial<PmxPresentationSettings>): void {
@@ -228,6 +264,9 @@ export class PmxAvatarRuntime {
       this._assetContainer = assetContainer;
       this._mmdModel = mmdModel;
       this._idleRuntime = new PmxActionRuntime(mmdModel, idleProfile);
+      this._idleRuntime.setGazeTarget(this._gazeTarget);
+      this._idleRuntime.setMouthSignal(this._mouthSignal);
+      this._idleRuntime.setExpression(this._expression);
       this._status = "ready";
     } catch (error) {
       if (load.signal.aborted) return;

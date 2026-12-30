@@ -14,6 +14,9 @@ import type {
 } from "../types/motion.js";
 import type { TurnPlaybackSessionPort } from "../turn-playback/sessionStorePort.js";
 import type { Live2dRuntimePort } from "../live2d/runtimePort.js";
+import type { AvatarKind } from "../avatar3d/selection.js";
+import type { PmxPresentationController } from "../avatar3d/pmxPresentationController.js";
+import { createPmxLipSyncTimelineSink } from "../avatar3d/pmxLipSyncTimelineSink.js";
 import {
   createAppPlaybackTimelineRuntime,
   type configurePlaybackTimelineMotionRuntime,
@@ -40,6 +43,8 @@ export function createConversationPlaybackRuntime(options: {
   normalizeMotionPayload: MotionPayloadNormalizer;
   desktopRuntimeSettings: DesktopRuntimeSettingsAccess;
   live2dRuntime: Live2dRuntimePort;
+  pmxPresentationController: PmxPresentationController;
+  getAvatarKind: () => AvatarKind;
 }): ConversationPlaybackRuntime {
   let motionRuntime: PlaybackTimelineMotionRuntime | null = null;
   function requireMotionRuntime(): PlaybackTimelineMotionRuntime {
@@ -67,6 +72,9 @@ export function createConversationPlaybackRuntime(options: {
     desktopRuntimeSettings: options.desktopRuntimeSettings,
   });
   const audioSink = createBrowserAudioTimelineSink({ speechOutputRuntime });
+  const pmxLipSyncSink = createPmxLipSyncTimelineSink(
+    options.pmxPresentationController,
+  );
   const playbackComposition = createAppPlaybackTimelineRuntime({
     sessionStore: options.sessionStore,
     adapterPlayback: adapter.playback,
@@ -74,6 +82,8 @@ export function createConversationPlaybackRuntime(options: {
     audioSink,
     speechOutputRuntime,
     live2dRuntime: options.live2dRuntime,
+    pmxLipSyncSink,
+    getAvatarKind: options.getAvatarKind,
     onAudioTimelineStarted: (turnId, messageId, timeline) => {
       adapter.reportSegmentPresented(turnId, messageId, "speech");
       requireMotionRuntime().handleAudioTimelineStarted(turnId, messageId, timeline);
