@@ -85,7 +85,7 @@ export function resolvePmxModelUrl(modelPath: string, httpBaseUrl: string): stri
     if (explicitUrl.protocol !== "http:" && explicitUrl.protocol !== "https:") {
       throw new Error("PMX 模型地址必须使用 HTTP(S)。");
     }
-    return encodeURI(explicitUrl.toString());
+    return explicitUrl.toString();
   } catch (error) {
     if (error instanceof Error && error.message.includes("必须使用 HTTP(S)")) {
       throw error;
@@ -99,7 +99,7 @@ export function resolvePmxModelUrl(modelPath: string, httpBaseUrl: string): stri
 
   try {
     const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
-    return encodeURI(new URL(trimmedPath.replace(/\\/g, "/"), normalizedBase).toString());
+    return new URL(trimmedPath.replace(/\\/g, "/"), normalizedBase).toString();
   } catch {
     throw new Error("PMX 模型路径无效。");
   }
