@@ -16,6 +16,11 @@ export default defineConfig({
       "@cubismsdksamples": path.resolve(__dirname, "./src/live2d/WebSDK/src"),
     },
   },
+  optimizeDeps: {
+    // Keep babylon-mmd's wasm-bindgen loader next to index_bg.wasm in
+    // development. Moving it under .vite/deps breaks its relative URL.
+    exclude: ["babylon-mmd"],
+  },
   server: {
     host: "127.0.0.1",
     port: 5173,

@@ -42,6 +42,11 @@ export default defineConfig({
         "@cubismsdksamples": path.resolve(__dirname, "./src/live2d/WebSDK/src"),
       },
     },
+    optimizeDeps: {
+      // Keep babylon-mmd's wasm-bindgen loader next to index_bg.wasm in
+      // Electron development. The optimized path otherwise receives HTML.
+      exclude: ["babylon-mmd"],
+    },
     plugins: [vue()],
     root: ".",
     publicDir: "public",
