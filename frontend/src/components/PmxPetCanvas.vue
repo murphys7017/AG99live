@@ -26,6 +26,7 @@ const props = defineProps<{
   httpBaseUrl: string;
   idleEnabled: boolean;
 }>();
+const SLEEP_AFTER_IDLE_MS = 5 * 60 * 1000;
 const emit = defineEmits<{
   "renderer-status-change": [status: PresenceRendererStatus];
 }>();
@@ -37,6 +38,7 @@ let runtime: PmxAvatarRuntime | null = null;
 let loadRevision = 0;
 let lastPointerHitTestAt = 0;
 let lastDragSample: { x: number; y: number; at: number } | null = null;
+let sleepTimer: ReturnType<typeof setTimeout> | null = null;
 const modelViewScale = ref(loadModelViewScale());
 const modelViewOffsetX = ref(loadModelViewOffsetX());
 const modelViewOffsetY = ref(loadModelViewOffsetY());
@@ -70,6 +72,48 @@ function isPetWindowInteractionLocked(): boolean {
   );
 }
 
+function clearSleepTimer(): void {
+  if (sleepTimer !== null) {
+    clearTimeout(sleepTimer);
+    sleepTimer = null;
+  }
+}
+
+function hasPresenceActivity(): boolean {
+  const snapshot = desktopRuntime.presenceSnapshot.value;
+  return snapshot.playback === "speaking"
+    || snapshot.conversationPhase === "preparing"
+    || snapshot.conversationPhase === "thinking"
+    || snapshot.conversationPhase === "speaking"
+    || snapshot.conversationPhase === "settling"
+    || snapshot.microphone.status === "capturing"
+    || snapshot.attentionTarget === "cursor";
+}
+
+function scheduleSleep(): void {
+  clearSleepTimer();
+  if (!runtime || status.value !== "ready" || !props.idleEnabled || hasPresenceActivity()) {
+    runtime?.setSleeping(false);
+    return;
+  }
+  sleepTimer = setTimeout(() => {
+    sleepTimer = null;
+    if (
+      runtime
+      && status.value === "ready"
+      && props.idleEnabled
+      && !hasPresenceActivity()
+    ) {
+      runtime.setSleeping(true);
+    }
+  }, SLEEP_AFTER_IDLE_MS);
+}
+
+function wakeFromActivity(): void {
+  runtime?.setSleeping(false);
+  scheduleSleep();
+}
+
 function updatePointerHitTest(event: PointerEvent, force = false): void {
   const api = desktopHostPort.getApi();
   if (!api || isPetWindowInteractionLocked()) {
@@ -101,6 +145,7 @@ function updatePointerHitTest(event: PointerEvent, force = false): void {
 }
 
 function handlePointerDown(event: PointerEvent): void {
+  wakeFromActivity();
   handleDragPointerDown(event);
   lastDragSample = {
     x: event.screenX,
@@ -214,6 +259,7 @@ function toPresenceStatus(value: PmxRuntimeStatus): PresenceRendererStatus {
 function updateStatus(): void {
   status.value = runtime?.status ?? "idle";
   if (status.value !== "ready") {
+    clearSleepTimer();
     desktopHostPort.getApi()?.setIgnoreMouseEvents(true);
   }
   emit("renderer-status-change", toPresenceStatus(status.value));
@@ -265,6 +311,7 @@ async function loadModel(): Promise<void> {
   } finally {
     if (revision === loadRevision && currentRuntime === runtime) {
       updateStatus();
+      scheduleSleep();
       void syncCurrentPointerHitTest();
     }
   }
@@ -281,6 +328,7 @@ onMounted(async () => {
     applyPresentationSettings();
     window.addEventListener("storage", handlePresentationPreferenceChanged);
     updateStatus();
+    scheduleSleep();
     await loadModel();
   } catch (error) {
     renderError.value = error instanceof Error ? error.message : String(error);
@@ -299,13 +347,21 @@ watch(
 
 watch(
   () => props.idleEnabled,
-  () => applyIdlePreferences(),
+  () => {
+    applyIdlePreferences();
+    scheduleSleep();
+  },
 );
 
 watch(pmxIdlePreferences, () => applyIdlePreferences(), { deep: true });
+watch(
+  () => desktopRuntime.presenceSnapshot.value.revision,
+  () => scheduleSleep(),
+);
 
 onBeforeUnmount(() => {
   loadRevision += 1;
+  clearSleepTimer();
   window.removeEventListener("storage", handlePresentationPreferenceChanged);
   runtime?.dispose();
   desktopRuntime.bindPmxRuntime(null);

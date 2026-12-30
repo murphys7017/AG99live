@@ -9,6 +9,7 @@ import {
   watch,
   type ComputedRef,
   type InjectionKey,
+  type Ref,
 } from "vue";
 import type { createModelSync } from "../adapter-connection/model-sync/useModelSync";
 import { createPetRuntimeSnapshotPublisher } from "../desktop-bridge/usePetRuntimeSnapshotPublisher";
@@ -68,6 +69,7 @@ import {
   createPresenceStateStore,
   type PresenceConversationPhase,
   type PresenceRendererStatus,
+  type PresenceSnapshot,
 } from "../presence/presenceStateStore";
 import { desktopHostPort } from "../desktop-bridge/desktopHostPort.js";
 import { useAvatarSelection } from "../avatar3d/selection";
@@ -80,6 +82,7 @@ export interface PetDesktopRuntime {
   live2dPresentationSettings: Live2dPresentationSettings;
   pmxIdleEnabled: ComputedRef<boolean>;
   stageMessage: ComputedRef<string>;
+  presenceSnapshot: Readonly<Ref<Readonly<PresenceSnapshot>>>;
   showContextMenu: ReturnType<typeof useDesktopContextMenu>["showContextMenu"];
   reportRendererStatus: (status: PresenceRendererStatus) => void;
   bindPmxRuntime: (runtime: PmxAvatarRuntime | null) => void;
@@ -117,8 +120,12 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
   const activeLive2dModel = computed(() =>
     isLive2dActive.value ? selectedModel.value : null,
   );
+  let presenceSnapshotRef: Ref<Readonly<PresenceSnapshot>> | null = null;
   const presenceStateStore = createPresenceStateStore({
     onSnapshot: (snapshot) => {
+      if (presenceSnapshotRef) {
+        presenceSnapshotRef.value = snapshot;
+      }
       console.info("[PresenceState] transition.", {
         revision: snapshot.revision,
         source: snapshot.lastTransition?.source,
@@ -134,6 +141,10 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
       });
     },
   });
+  const presenceSnapshot = ref<Readonly<PresenceSnapshot>>(
+    presenceStateStore.getSnapshot(),
+  );
+  presenceSnapshotRef = presenceSnapshot;
   let presencePreparationRevision = 0;
   let activePresencePreparation: {
     turnId: string;
@@ -1319,6 +1330,7 @@ export function providePetDesktopRuntime(): PetDesktopRuntime {
     live2dPresentationSettings,
     pmxIdleEnabled,
     stageMessage,
+    presenceSnapshot,
     showContextMenu,
     reportRendererStatus,
     bindPmxRuntime,

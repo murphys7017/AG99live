@@ -230,6 +230,14 @@ export class PmxAvatarRuntime {
     }
   }
 
+  setSleeping(enabled: boolean): void {
+    if (enabled) {
+      this._actionDirector.request("sleep");
+    } else if (this._actionDirector.state === "sleep") {
+      this._actionDirector.reset("wake");
+    }
+  }
+
   setGazeTarget(target: PmxGazeTarget | null): void {
     this._gazeTarget = target;
     this._idleRuntime?.setGazeTarget(target);
