@@ -120,9 +120,10 @@ export class PmxAvatarRuntime {
       runtime._mmdRuntime.register(runtime.scene);
       runtime.engine.runRenderLoop(() => {
         if (runtime._idleRuntime) {
-          runtime._idleRuntime.setMouthSignal(
-            runtime._mouthSignalProvider?.() ?? null,
-          );
+          const mouthSignal = runtime._mouthSignalProvider
+            ? runtime._mouthSignalProvider()
+            : runtime._mouthSignal;
+          runtime._idleRuntime.setMouthSignal(mouthSignal);
           runtime._idleRuntime.update(
             performance.now(),
             runtime._idlePreferences,
