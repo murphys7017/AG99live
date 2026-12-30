@@ -33,6 +33,10 @@ export default defineConfig({
   renderer: {
     define: { __MOTION_BUILD_ID__: JSON.stringify(motionBuildId(__dirname)) },
     resolve: {
+      // Keep babylon-mmd and the renderer on one Babylon Core module
+      // instance. Without this, shader side effects register in a different
+      // ShaderStore and Babylon falls back to a Vite HTML page as GLSL.
+      dedupe: ["@babylonjs/core"],
       alias: {
         "@": path.resolve(__dirname, "./src"),
         "@framework": path.resolve(
@@ -45,7 +49,7 @@ export default defineConfig({
     optimizeDeps: {
       // Keep babylon-mmd's wasm-bindgen loader next to index_bg.wasm in
       // Electron development. The optimized path otherwise receives HTML.
-      exclude: ["babylon-mmd"],
+      exclude: ["@babylonjs/core", "babylon-mmd"],
     },
     plugins: [vue()],
     root: ".",
