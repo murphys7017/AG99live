@@ -5,6 +5,29 @@ import type { PmxIdleProfile } from "./pmxIdleProfile";
 
 const TAU = Math.PI * 2;
 
+const IDLE_AMPLITUDE = {
+  quiet: {
+    rootBreath: 0.045,
+    spinePitch: 0.024,
+    pelvisRoll: 0.008,
+    spineRoll: 0.008,
+    headYaw: 0.018,
+    headRoll: 0.008,
+  },
+  natural: {
+    rootBreath: 0.062,
+    spinePitch: 0.038,
+    pelvisRoll: 0.046,
+    spineRoll: 0.024,
+    headYaw: 0.105,
+    headRoll: 0.03,
+  },
+} as const;
+
+const BLINK_PERIOD_SECONDS = 4.8;
+const BLINK_CENTER_SECONDS = 3.35;
+const BLINK_HALF_WIDTH_SECONDS = 0.12;
+
 interface IdleRotation {
   bone: IMmdRuntimeLinkedBone;
   rest: Quaternion;
@@ -90,20 +113,24 @@ export class PmxActionRuntime {
     const breath = (1 - Math.cos(seconds * TAU / 4.4)) / 2;
     const sway = Math.sin(seconds * TAU / 11) * this.naturalBlend;
     const look = Math.sin(seconds * TAU / 8) * this.naturalBlend;
+    const style = this.naturalBlend;
+    const amplitude = (key: keyof typeof IDLE_AMPLITUDE.quiet): number =>
+      IDLE_AMPLITUDE.quiet[key]
+      + (IDLE_AMPLITUDE.natural[key] - IDLE_AMPLITUDE.quiet[key]) * style;
     if (this.root && this.rootPosition) {
-      this.root.position.y = this.rootPosition.y + breath * 0.035 * this.blend;
+      this.root.position.y = this.rootPosition.y + breath * amplitude("rootBreath") * this.blend;
     }
     for (const rotation of this.rotations) {
       rotation.yaw = rotation.pitch = rotation.roll = 0;
     }
-    if (this.pelvis) this.pelvis.roll += sway * 0.025;
+    if (this.pelvis) this.pelvis.roll += sway * amplitude("pelvisRoll");
     if (this.spine) {
-      this.spine.pitch += breath * 0.022;
-      this.spine.roll -= sway * 0.012;
+      this.spine.pitch += breath * amplitude("spinePitch");
+      this.spine.roll -= sway * amplitude("spineRoll");
     }
     if (this.head) {
-      this.head.yaw += look * 0.06;
-      this.head.roll += sway * 0.018;
+      this.head.yaw += look * amplitude("headYaw");
+      this.head.roll += sway * amplitude("headRoll");
     }
     for (const { bone, rest, yaw, pitch, roll } of this.rotations) {
       Quaternion.RotationYawPitchRollToRef(
@@ -113,8 +140,11 @@ export class PmxActionRuntime {
       bone.rotationQuaternion.copyFrom(this.output);
     }
     if (this.blink !== undefined) {
-      const phase = seconds % 5.3;
-      const blink = Math.max(0, 1 - Math.abs(phase - 3.8) / 0.11);
+      const phase = seconds % BLINK_PERIOD_SECONDS;
+      const blink = Math.max(
+        0,
+        1 - Math.abs(phase - BLINK_CENTER_SECONDS) / BLINK_HALF_WIDTH_SECONDS,
+      );
       const weight = this.blinkRest + (1 - this.blinkRest) * blink * Math.min(1, this.blend);
       this.model.morph.setMorphWeightFromIndex(this.blink, weight);
     }
