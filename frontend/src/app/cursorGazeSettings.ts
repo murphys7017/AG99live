@@ -9,17 +9,33 @@ export interface CursorGazeSettings {
 
 export const CURSOR_GAZE_SETTINGS_KEY = "ag99live:cursor-gaze-settings";
 
-const DEFAULT_SETTINGS: Readonly<CursorGazeSettings> = {
+export const DEFAULT_CURSOR_GAZE_SETTINGS: Readonly<CursorGazeSettings> = {
   enabled: true,
   pollIntervalMs: 100,
   dwellMs: 450,
   stationaryDistancePx: 14,
 };
 
+export const MIN_CURSOR_GAZE_POLL_INTERVAL_MS = 50;
+export const MAX_CURSOR_GAZE_POLL_INTERVAL_MS = 1000;
+export const CURSOR_GAZE_POLL_INTERVAL_STEP_MS = 25;
+export const MIN_CURSOR_GAZE_DWELL_MS = 100;
+export const MAX_CURSOR_GAZE_DWELL_MS = 2000;
+export const CURSOR_GAZE_DWELL_STEP_MS = 50;
+export const MIN_CURSOR_GAZE_STATIONARY_DISTANCE_PX = 1;
+export const MAX_CURSOR_GAZE_STATIONARY_DISTANCE_PX = 100;
+export const CURSOR_GAZE_STATIONARY_DISTANCE_STEP_PX = 1;
+
 const NUMBER_RANGES = {
-  pollIntervalMs: [50, 1000],
-  dwellMs: [100, 2000],
-  stationaryDistancePx: [1, 100],
+  pollIntervalMs: [
+    MIN_CURSOR_GAZE_POLL_INTERVAL_MS,
+    MAX_CURSOR_GAZE_POLL_INTERVAL_MS,
+  ],
+  dwellMs: [MIN_CURSOR_GAZE_DWELL_MS, MAX_CURSOR_GAZE_DWELL_MS],
+  stationaryDistancePx: [
+    MIN_CURSOR_GAZE_STATIONARY_DISTANCE_PX,
+    MAX_CURSOR_GAZE_STATIONARY_DISTANCE_PX,
+  ],
 } as const;
 
 let sharedState: CursorGazeSettings | null = null;
@@ -34,17 +50,17 @@ function isValidNumber(value: unknown, minimum: number, maximum: number): value 
 
 export function loadCursorGazeSettings(): CursorGazeSettings {
   const stored = window.localStorage.getItem(CURSOR_GAZE_SETTINGS_KEY);
-  if (stored === null) return { ...DEFAULT_SETTINGS };
+  if (stored === null) return { ...DEFAULT_CURSOR_GAZE_SETTINGS };
   let value: unknown;
   try {
     value = JSON.parse(stored);
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_CURSOR_GAZE_SETTINGS };
   }
   const raw = value && typeof value === "object" && !Array.isArray(value)
     ? value as Partial<Record<keyof CursorGazeSettings, unknown>>
     : {};
-  const settings = { ...DEFAULT_SETTINGS };
+  const settings = { ...DEFAULT_CURSOR_GAZE_SETTINGS };
   if (typeof raw.enabled === "boolean") settings.enabled = raw.enabled;
   for (const key of Object.keys(NUMBER_RANGES) as Array<keyof typeof NUMBER_RANGES>) {
     const [minimum, maximum] = NUMBER_RANGES[key];

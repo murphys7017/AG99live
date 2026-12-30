@@ -32,6 +32,21 @@ import {
   cloneLive2dPresentationSettings,
 } from "../live2d-renderer/settings";
 import { DEFAULT_ASTRBOT_WEBUI_URL } from "../app/webControlUrl";
+import {
+  CURSOR_GAZE_SETTINGS_KEY,
+  DEFAULT_CURSOR_GAZE_SETTINGS,
+  MAX_CURSOR_GAZE_POLL_INTERVAL_MS,
+  MAX_CURSOR_GAZE_STATIONARY_DISTANCE_PX,
+  MAX_CURSOR_GAZE_DWELL_MS,
+  MIN_CURSOR_GAZE_POLL_INTERVAL_MS,
+  MIN_CURSOR_GAZE_STATIONARY_DISTANCE_PX,
+  MIN_CURSOR_GAZE_DWELL_MS,
+  CURSOR_GAZE_POLL_INTERVAL_STEP_MS,
+  CURSOR_GAZE_DWELL_STEP_MS,
+  CURSOR_GAZE_STATIONARY_DISTANCE_STEP_PX,
+  loadCursorGazeSettings,
+  saveCursorGazeSetting,
+} from "../app/cursorGazeSettings";
 
 export function useSettingsWindow() {
   const bridge = useDesktopBridge();
@@ -64,6 +79,7 @@ export function useSettingsWindow() {
       bridge.state.snapshot.live2dPresentationSettings,
     ),
   );
+  const cursorGazeSettings = reactive(loadCursorGazeSettings());
   let removePttCaptureListener: (() => void) | null = null;
 
   watch(
@@ -256,6 +272,8 @@ export function useSettingsWindow() {
       modelViewOffsetX.value = loadModelViewOffsetX();
     } else if (event.key === MODEL_VIEW_OFFSET_Y_KEY) {
       modelViewOffsetY.value = loadModelViewOffsetY();
+    } else if (event.key === CURSOR_GAZE_SETTINGS_KEY) {
+      Object.assign(cursorGazeSettings, loadCursorGazeSettings());
     }
   }
 
@@ -281,6 +299,19 @@ export function useSettingsWindow() {
       type: "set_live2d_presentation_settings",
       settings: cloneLive2dPresentationSettings(live2dPresentationSettings),
     });
+  }
+
+  function applyCursorGazeSetting(
+    key: keyof typeof cursorGazeSettings,
+  ): void {
+    saveCursorGazeSetting(key, cursorGazeSettings[key]);
+  }
+
+  function resetCursorGazeSettings(): void {
+    Object.assign(cursorGazeSettings, DEFAULT_CURSOR_GAZE_SETTINGS);
+    for (const key of Object.keys(DEFAULT_CURSOR_GAZE_SETTINGS) as Array<keyof typeof cursorGazeSettings>) {
+      saveCursorGazeSetting(key, cursorGazeSettings[key]);
+    }
   }
 
   function applyPttModeEnabled(): void {
@@ -357,9 +388,12 @@ export function useSettingsWindow() {
     applyMotionEngineSettings();
   }
 
-  function resetLive2dPresentationSettings(): void {
+  function resetLive2dQualitySettings(): void {
     applyLive2dPresentationSettingsSnapshot(live2dPresentationSettings, undefined);
     applyLive2dPresentationSettings();
+  }
+
+  function resetModelViewSettings(): void {
     modelViewScale.value = 1;
     modelViewOffsetX.value = 0;
     modelViewOffsetY.value = 0;
@@ -394,6 +428,7 @@ export function useSettingsWindow() {
     restartAsAdministrator,
     motionEngineSettings,
     live2dPresentationSettings,
+    cursorGazeSettings,
     statusLabel,
     defaultAdapterAddress: DEFAULT_ADAPTER_ADDRESS,
     motionIntensityMin: MIN_MOTION_INTENSITY_SCALE,
@@ -405,6 +440,15 @@ export function useSettingsWindow() {
     renderDprCapMin: MIN_LIVE2D_RENDER_DPR_CAP,
     renderDprCapMax: MAX_LIVE2D_RENDER_DPR_CAP,
     renderDprCapStep: LIVE2D_RENDER_DPR_CAP_STEP,
+    cursorGazePollIntervalMin: MIN_CURSOR_GAZE_POLL_INTERVAL_MS,
+    cursorGazePollIntervalMax: MAX_CURSOR_GAZE_POLL_INTERVAL_MS,
+    cursorGazePollIntervalStep: CURSOR_GAZE_POLL_INTERVAL_STEP_MS,
+    cursorGazeDwellMin: MIN_CURSOR_GAZE_DWELL_MS,
+    cursorGazeDwellMax: MAX_CURSOR_GAZE_DWELL_MS,
+    cursorGazeDwellStep: CURSOR_GAZE_DWELL_STEP_MS,
+    cursorGazeDistanceMin: MIN_CURSOR_GAZE_STATIONARY_DISTANCE_PX,
+    cursorGazeDistanceMax: MAX_CURSOR_GAZE_STATIONARY_DISTANCE_PX,
+    cursorGazeDistanceStep: CURSOR_GAZE_STATIONARY_DISTANCE_STEP_PX,
     applyAddress,
     connectAdapter,
     disconnectAdapter,
@@ -416,12 +460,15 @@ export function useSettingsWindow() {
     applyModelViewOffset,
     refreshMicrophoneDevices,
     applyLive2dPresentationSettings,
+    applyCursorGazeSetting,
+    resetCursorGazeSettings,
     applyPttModeEnabled,
     startPttKeyCapture,
     capturePttKey,
     applyMotionEngineSettings,
     resetMotionEngineSettings,
-    resetLive2dPresentationSettings,
+    resetLive2dQualitySettings,
+    resetModelViewSettings,
     requestModelProjectionSync,
     formatScale,
   };

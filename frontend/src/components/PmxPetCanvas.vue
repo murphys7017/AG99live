@@ -13,6 +13,14 @@ import type { PresenceRendererStatus } from "../presence/presenceStateStore";
 import { usePetWindowDrag } from "../app/usePetWindowDrag";
 import { useSpoutFramePublisher } from "../spout/useSpoutFramePublisher";
 import { useSpoutSettings } from "../spout/useSpoutSettings";
+import {
+  loadModelViewOffsetX,
+  loadModelViewOffsetY,
+  loadModelViewScale,
+  MODEL_VIEW_OFFSET_X_KEY,
+  MODEL_VIEW_OFFSET_Y_KEY,
+  MODEL_VIEW_SCALE_KEY,
+} from "../app/petPreferences";
 
 const props = defineProps<{
   modelPath: string;
@@ -27,6 +35,9 @@ const status = ref<PmxRuntimeStatus>("idle");
 const renderError = ref("");
 let runtime: PmxAvatarRuntime | null = null;
 let loadRevision = 0;
+const modelViewScale = ref(loadModelViewScale());
+const modelViewOffsetX = ref(loadModelViewOffsetX());
+const modelViewOffsetY = ref(loadModelViewOffsetY());
 
 const { config: spoutConfig } = useSpoutSettings();
 useSpoutFramePublisher(
@@ -53,6 +64,27 @@ function toPresenceStatus(value: PmxRuntimeStatus): PresenceRendererStatus {
 function updateStatus(): void {
   status.value = runtime?.status ?? "idle";
   emit("renderer-status-change", toPresenceStatus(status.value));
+}
+
+function applyPresentationSettings(): void {
+  runtime?.applyPresentationSettings({
+    scale: modelViewScale.value,
+    offsetX: modelViewOffsetX.value,
+    offsetY: modelViewOffsetY.value,
+  });
+}
+
+function handlePresentationPreferenceChanged(event: StorageEvent): void {
+  if (event.key === MODEL_VIEW_SCALE_KEY) {
+    modelViewScale.value = loadModelViewScale();
+  } else if (event.key === MODEL_VIEW_OFFSET_X_KEY) {
+    modelViewOffsetX.value = loadModelViewOffsetX();
+  } else if (event.key === MODEL_VIEW_OFFSET_Y_KEY) {
+    modelViewOffsetY.value = loadModelViewOffsetY();
+  } else {
+    return;
+  }
+  applyPresentationSettings();
 }
 
 async function loadModel(): Promise<void> {
@@ -87,6 +119,8 @@ onMounted(async () => {
     const { PmxAvatarRuntime } = await import("../avatar3d/index.js");
     if (!canvasRef.value) return;
     runtime = new PmxAvatarRuntime({ canvas: canvasRef.value });
+    applyPresentationSettings();
+    window.addEventListener("storage", handlePresentationPreferenceChanged);
     updateStatus();
     await loadModel();
   } catch (error) {
@@ -106,6 +140,7 @@ watch(
 
 onBeforeUnmount(() => {
   loadRevision += 1;
+  window.removeEventListener("storage", handlePresentationPreferenceChanged);
   runtime?.dispose();
   runtime = null;
 });

@@ -41,6 +41,18 @@ export interface PmxAvatarRuntimeOptions {
   cameraTarget?: Vector3;
 }
 
+export interface PmxPresentationSettings {
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+const DEFAULT_PRESENTATION_SETTINGS: PmxPresentationSettings = {
+  scale: 1,
+  offsetX: 0,
+  offsetY: 0,
+};
+
 /**
  * Isolated PMX renderer/runtime boundary.
  *
@@ -55,6 +67,9 @@ export class PmxAvatarRuntime {
   readonly mmdRuntime: MmdRuntime;
 
   private readonly _resizeHandler: () => void;
+  private readonly _camera: ArcRotateCamera;
+  private readonly _baseCameraDistance: number;
+  private readonly _baseCameraTarget: Vector3;
   private _assetContainer: AssetContainer | null = null;
   private _mmdModel: MmdModel | null = null;
   private _model: ResolvedPmxRuntimeModel | null = null;
@@ -66,15 +81,17 @@ export class PmxAvatarRuntime {
     this.scene = new Scene(this.engine);
     this.scene.clearColor = options.clearColor ?? new Color4(0, 0, 0, 0);
 
-    const camera = new ArcRotateCamera(
+    this._baseCameraDistance = options.cameraDistance ?? 18;
+    this._baseCameraTarget = options.cameraTarget?.clone() ?? new Vector3(0, 10, 0);
+    this._camera = new ArcRotateCamera(
       "ag99-pmx-camera",
       Math.PI / 2,
       Math.PI / 2.2,
-      options.cameraDistance ?? 18,
-      options.cameraTarget ?? new Vector3(0, 10, 0),
+      this._baseCameraDistance,
+      this._baseCameraTarget.clone(),
       this.scene,
     );
-    camera.attachControl(options.canvas, false);
+    this._camera.attachControl(options.canvas, false);
     new HemisphericLight(
       "ag99-pmx-key-light",
       new Vector3(0, 1, 0),
@@ -98,6 +115,13 @@ export class PmxAvatarRuntime {
 
   get selectedModel(): ResolvedPmxRuntimeModel | null {
     return this._model;
+  }
+
+  applyPresentationSettings(settings: Partial<PmxPresentationSettings>): void {
+    const normalized = normalizePresentationSettings(settings);
+    this._camera.radius = this._baseCameraDistance / normalized.scale;
+    this._camera.target.x = this._baseCameraTarget.x - normalized.offsetX * 4;
+    this._camera.target.y = this._baseCameraTarget.y + normalized.offsetY * 4;
   }
 
   async load(model: ResolvedPmxRuntimeModel): Promise<PmxRuntimeLoadResult> {
@@ -190,4 +214,17 @@ export class PmxAvatarRuntime {
       throw new Error("pmx_model_url_extension_invalid");
     }
   }
+}
+
+function normalizePresentationSettings(
+  settings: Partial<PmxPresentationSettings>,
+): PmxPresentationSettings {
+  const scale = Number(settings.scale);
+  const offsetX = Number(settings.offsetX);
+  const offsetY = Number(settings.offsetY);
+  return {
+    scale: Number.isFinite(scale) ? Math.max(0.8, Math.min(2, scale)) : DEFAULT_PRESENTATION_SETTINGS.scale,
+    offsetX: Number.isFinite(offsetX) ? Math.max(-1.5, Math.min(1.5, offsetX)) : DEFAULT_PRESENTATION_SETTINGS.offsetX,
+    offsetY: Number.isFinite(offsetY) ? Math.max(-1.5, Math.min(1.5, offsetY)) : DEFAULT_PRESENTATION_SETTINGS.offsetY,
+  };
 }

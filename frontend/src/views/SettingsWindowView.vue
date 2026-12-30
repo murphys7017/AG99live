@@ -32,6 +32,7 @@ const {
   administratorRestartStatus,
   motionEngineSettings,
   live2dPresentationSettings,
+  cursorGazeSettings,
   statusLabel,
   defaultAdapterAddress,
   motionIntensityMin,
@@ -43,6 +44,15 @@ const {
   renderDprCapMin,
   renderDprCapMax,
   renderDprCapStep,
+  cursorGazePollIntervalMin,
+  cursorGazePollIntervalMax,
+  cursorGazePollIntervalStep,
+  cursorGazeDwellMin,
+  cursorGazeDwellMax,
+  cursorGazeDwellStep,
+  cursorGazeDistanceMin,
+  cursorGazeDistanceMax,
+  cursorGazeDistanceStep,
   applyAddress,
   connectAdapter,
   disconnectAdapter,
@@ -54,12 +64,15 @@ const {
   applyModelViewOffset,
   refreshMicrophoneDevices,
   applyLive2dPresentationSettings,
+  applyCursorGazeSetting,
+  resetCursorGazeSettings,
   applyPttModeEnabled,
   startPttKeyCapture,
   restartAsAdministrator,
   capturePttKey,
   applyMotionEngineSettings,
-  resetLive2dPresentationSettings,
+  resetLive2dQualitySettings,
+  resetModelViewSettings,
   resetMotionEngineSettings,
   requestModelProjectionSync,
   formatScale,
@@ -254,33 +267,12 @@ onMounted(() => {
       <article class="settings-card settings-card--wide">
         <div class="settings-card__header">
           <div>
-            <p class="settings-card__eyebrow">渲染表现</p>
-            <h2>Live2D 画面与物理</h2>
+            <p class="settings-card__eyebrow">通用显示</p>
+            <h2>模型显示与位置</h2>
           </div>
           <span class="settings-card__badge">
-            x{{ formatScale(live2dPresentationSettings.renderDprCap) }}
+            x{{ formatScale(modelViewScale) }}
           </span>
-        </div>
-
-        <div class="settings-slider">
-          <div class="settings-slider__header">
-            <div>
-              <strong>渲染分辨率上限</strong>
-              <p>数值越高越清晰，也会增加显卡负载。</p>
-            </div>
-            <span class="settings-slider__value">
-              x{{ formatScale(live2dPresentationSettings.renderDprCap) }}
-            </span>
-          </div>
-          <input
-            v-model.number="live2dPresentationSettings.renderDprCap"
-            class="settings-slider__input"
-            type="range"
-            :min="renderDprCapMin"
-            :max="renderDprCapMax"
-            :step="renderDprCapStep"
-            @input="applyLive2dPresentationSettings"
-          />
         </div>
 
         <div class="settings-slider">
@@ -326,27 +318,6 @@ onMounted(() => {
         <div class="settings-slider">
           <div class="settings-slider__header">
             <div>
-              <strong>物理响应强度</strong>
-              <p>放大非语义姿态参数的 Cubism Physics 逐帧响应，不改变头身等主动作轴范围。</p>
-            </div>
-            <span class="settings-slider__value">
-              x{{ formatScale(live2dPresentationSettings.physicsResponseScale) }}
-            </span>
-          </div>
-          <input
-            v-model.number="live2dPresentationSettings.physicsResponseScale"
-            class="settings-slider__input"
-            type="range"
-            :min="physicsResponseMin"
-            :max="physicsResponseMax"
-            :step="physicsResponseStep"
-            @input="applyLive2dPresentationSettings"
-          />
-        </div>
-
-        <div class="settings-slider">
-          <div class="settings-slider__header">
-            <div>
               <strong>模型缩放</strong>
               <p>也可在模型上滚动鼠标滚轮调整；缩放只作用于模型画面。</p>
             </div>
@@ -368,9 +339,9 @@ onMounted(() => {
           <button
             type="button"
             class="settings-card__button settings-card__button--ghost"
-            @click="resetLive2dPresentationSettings"
+            @click="resetModelViewSettings"
           >
-            重置渲染表现
+            重置位置与大小
           </button>
         </div>
       </article>
@@ -378,8 +349,8 @@ onMounted(() => {
       <article class="settings-card">
         <div class="settings-card__header">
           <div>
-            <p class="settings-card__eyebrow">动作</p>
-            <h2>默认待机动作</h2>
+            <p class="settings-card__eyebrow">通用行为</p>
+            <h2>待机表现</h2>
           </div>
           <span class="settings-card__badge">
             {{ live2dPresentationSettings.ambientMotionEnabled ? "enabled" : "disabled" }}
@@ -395,20 +366,183 @@ onMounted(() => {
           />
           <span class="settings-toggle__control" aria-hidden="true"></span>
           <span class="settings-toggle__copy">
-            控制 Live2D 的默认待机驱动。关闭后会停用自动待机动作、自动呼吸和自动眨眼，方便只观察对话触发的动作。
+            控制桌宠的默认待机驱动。关闭后会停用自动待机动作和持续性的自然动作，方便只观察对话触发的动作。
           </span>
         </label>
 
         <p class="settings-card__hint">
-          关闭后仍然保留对话动作、动作预览、口型同步和手动触发的 motion。
+          这是两类模型共用的待机开关。当前由 Live2D 运行时执行，PMX 待机动作接入后复用同一设置。
         </p>
       </article>
 
       <article class="settings-card">
         <div class="settings-card__header">
           <div>
-            <p class="settings-card__eyebrow">动作强度</p>
-            <h2>ModelEngine 表现倍率</h2>
+            <p class="settings-card__eyebrow">通用交互</p>
+            <h2>鼠标注视</h2>
+          </div>
+          <span class="settings-card__badge">
+            {{ cursorGazeSettings.enabled ? "enabled" : "disabled" }}
+          </span>
+        </div>
+
+        <label class="settings-toggle">
+          <input
+            v-model="cursorGazeSettings.enabled"
+            class="settings-toggle__input"
+            type="checkbox"
+            @change="applyCursorGazeSetting('enabled')"
+          />
+          <span class="settings-toggle__control" aria-hidden="true"></span>
+          <span class="settings-toggle__copy">
+            让模型根据鼠标位置进行视线和头部注视。桌宠窗口隐藏时会自动暂停。
+          </span>
+        </label>
+
+        <div class="settings-slider">
+          <div class="settings-slider__header">
+            <div>
+              <strong>响应检查间隔</strong>
+              <p>间隔越短越灵敏，也会增加鼠标目标检查次数。</p>
+            </div>
+            <span class="settings-slider__value">{{ cursorGazeSettings.pollIntervalMs }} ms</span>
+          </div>
+          <input
+            v-model.number="cursorGazeSettings.pollIntervalMs"
+            class="settings-slider__input"
+            type="range"
+            :min="cursorGazePollIntervalMin"
+            :max="cursorGazePollIntervalMax"
+            :step="cursorGazePollIntervalStep"
+            aria-label="鼠标响应检查间隔"
+            @input="applyCursorGazeSetting('pollIntervalMs')"
+          />
+        </div>
+
+        <div class="settings-slider">
+          <div class="settings-slider__header">
+            <div>
+              <strong>注视停留时间</strong>
+              <p>鼠标在一处停留多久后进入完整注视。</p>
+            </div>
+            <span class="settings-slider__value">{{ cursorGazeSettings.dwellMs }} ms</span>
+          </div>
+          <input
+            v-model.number="cursorGazeSettings.dwellMs"
+            class="settings-slider__input"
+            type="range"
+            :min="cursorGazeDwellMin"
+            :max="cursorGazeDwellMax"
+            :step="cursorGazeDwellStep"
+            aria-label="鼠标注视停留时间"
+            @input="applyCursorGazeSetting('dwellMs')"
+          />
+        </div>
+
+        <div class="settings-slider">
+          <div class="settings-slider__header">
+            <div>
+              <strong>移动判定距离</strong>
+              <p>鼠标移动超过这个距离才重新计算注视目标。</p>
+            </div>
+            <span class="settings-slider__value">{{ cursorGazeSettings.stationaryDistancePx }} px</span>
+          </div>
+          <input
+            v-model.number="cursorGazeSettings.stationaryDistancePx"
+            class="settings-slider__input"
+            type="range"
+            :min="cursorGazeDistanceMin"
+            :max="cursorGazeDistanceMax"
+            :step="cursorGazeDistanceStep"
+            aria-label="鼠标移动判定距离"
+            @input="applyCursorGazeSetting('stationaryDistancePx')"
+          />
+        </div>
+
+        <p class="settings-card__hint">
+          这是两类模型共用的鼠标响应设置。当前由 Live2D 运行时执行，PMX 的注视执行将在 PMX 交互层接入后复用。
+        </p>
+
+        <div class="settings-card__actions">
+          <button
+            type="button"
+            class="settings-card__button settings-card__button--ghost"
+            @click="resetCursorGazeSettings"
+          >
+            重置鼠标响应
+          </button>
+        </div>
+      </article>
+
+      <article v-if="avatarKind === 'live2d'" class="settings-card settings-card--wide">
+        <div class="settings-card__header">
+          <div>
+            <p class="settings-card__eyebrow">Live2D 专属</p>
+            <h2>物理与渲染质量</h2>
+          </div>
+          <span class="settings-card__badge">
+            x{{ formatScale(live2dPresentationSettings.renderDprCap) }}
+          </span>
+        </div>
+
+        <div class="settings-slider">
+          <div class="settings-slider__header">
+            <div>
+              <strong>渲染分辨率上限</strong>
+              <p>数值越高越清晰，也会增加显卡负载。</p>
+            </div>
+            <span class="settings-slider__value">
+              x{{ formatScale(live2dPresentationSettings.renderDprCap) }}
+            </span>
+          </div>
+          <input
+            v-model.number="live2dPresentationSettings.renderDprCap"
+            class="settings-slider__input"
+            type="range"
+            :min="renderDprCapMin"
+            :max="renderDprCapMax"
+            :step="renderDprCapStep"
+            @input="applyLive2dPresentationSettings"
+          />
+        </div>
+
+        <div class="settings-slider">
+          <div class="settings-slider__header">
+            <div>
+              <strong>物理响应强度</strong>
+              <p>调整 Live2D Physics 的逐帧响应，不改变语义动作轴范围。</p>
+            </div>
+            <span class="settings-slider__value">
+              x{{ formatScale(live2dPresentationSettings.physicsResponseScale) }}
+            </span>
+          </div>
+          <input
+            v-model.number="live2dPresentationSettings.physicsResponseScale"
+            class="settings-slider__input"
+            type="range"
+            :min="physicsResponseMin"
+            :max="physicsResponseMax"
+            :step="physicsResponseStep"
+            @input="applyLive2dPresentationSettings"
+          />
+        </div>
+
+        <div class="settings-card__actions">
+          <button
+            type="button"
+            class="settings-card__button settings-card__button--ghost"
+            @click="resetLive2dQualitySettings"
+          >
+            重置 Live2D 专属设置
+          </button>
+        </div>
+      </article>
+
+      <article class="settings-card">
+        <div class="settings-card__header">
+          <div>
+            <p class="settings-card__eyebrow">通用动作</p>
+            <h2>动作表现倍率</h2>
           </div>
           <span class="settings-card__badge">
             x{{ formatScale(motionEngineSettings.motionIntensityScale) }}
@@ -419,7 +553,7 @@ onMounted(() => {
           <div class="settings-slider__header">
             <div>
               <strong>全局动作强度</strong>
-              <p>只对 expressive intent 生效，idle 不做放大。</p>
+              <p>调整对话动作的表现幅度，待机动作不做放大。</p>
             </div>
             <span class="settings-slider__value">
               x{{ formatScale(motionEngineSettings.motionIntensityScale) }}
@@ -447,7 +581,7 @@ onMounted(() => {
         </div>
 
         <p class="settings-card__hint">
-          动作强度只由 ModelEngine 在语义轴编译阶段应用。
+          当前由 Live2D 的 ModelEngine 在语义轴编译阶段应用；PMX 接入动作执行后复用同一设置。
         </p>
       </article>
         </div>
