@@ -39,7 +39,6 @@ let runtime: PmxAvatarRuntime | null = null;
 let loadRevision = 0;
 let lastPointerHitTestAt = 0;
 let lastDragSample: { x: number; y: number; at: number } | null = null;
-let pointerTapCandidate = false;
 let pointerTapGesture: PmxGestureKind | null = null;
 let sleepTimer: ReturnType<typeof setTimeout> | null = null;
 const modelViewScale = ref(loadModelViewScale());
@@ -56,12 +55,11 @@ useSpoutFramePublisher(
   toRef(spoutConfig, "scale"),
 );
 const {
+  activePointerId,
   isDragging,
   finishWindowDrag,
   handlePointerDown: handleDragPointerDown,
   handlePointerMove: handleDragPointerMove,
-  handlePointerUp: handlePointerUpFromDrag,
-  handlePointerCancel: handlePointerCancelFromDrag,
 } = usePetWindowDrag();
 
 function isPetWindowInteractionLocked(): boolean {
@@ -150,31 +148,25 @@ function updatePointerHitTest(event: PointerEvent, force = false): void {
 }
 
 function handlePointerDown(event: PointerEvent): void {
+  if (activePointerId.value !== null) return;
+
   const wokeFromSleep = wakeFromActivity();
   handleDragPointerDown(event);
-  pointerTapCandidate = false;
-  pointerTapGesture = null;
+  if (activePointerId.value !== event.pointerId) return;
+
+  pointerTapGesture = wokeFromSleep ? "stretch" : "nod";
   lastDragSample = {
     x: event.screenX,
     y: event.screenY,
     at: performance.now(),
   };
   runtime?.setDragMotion(null);
-  if (
-    event.button === 0
-    && event.isPrimary
-    && !event.altKey
-  ) {
-    pointerTapCandidate = true;
-    pointerTapGesture = wokeFromSleep ? "stretch" : "nod";
-    runtime?.requestAction("touch");
-  }
+  runtime?.requestAction("touch");
 }
 
 function handlePointerMove(event: PointerEvent): void {
   handleDragPointerMove(event);
-  if (isDragging.value) {
-    pointerTapCandidate = false;
+  if (activePointerId.value === event.pointerId && isDragging.value) {
     pointerTapGesture = null;
     runtime?.requestAction("drag");
     const now = performance.now();
@@ -200,48 +192,40 @@ function handlePointerMove(event: PointerEvent): void {
   updatePointerHitTest(event);
 }
 
-function handlePointerUp(event: PointerEvent): void {
-  const wasDragging = isDragging.value;
-  const shouldTriggerTap = pointerTapCandidate && !wasDragging;
-  const gesture = pointerTapGesture;
-  const hadInteraction = wasDragging || isPetWindowInteractionLocked();
-  handlePointerUpFromDrag(event);
-  if (shouldTriggerTap) {
-    runtime?.triggerTouchFeedback();
-  }
-  pointerTapCandidate = false;
+function finishPointerAction(reason: string): void {
+  finishWindowDrag();
+  pointerTapGesture = null;
+  lastDragSample = null;
   runtime?.setDragMotion(null);
-  if (hadInteraction) {
-    runtime?.releaseAction("pointer_up");
-  }
-  if (shouldTriggerTap) {
-    const played = gesture ? runtime?.playGesture(gesture) : false;
-    if (!played && gesture !== "nod") {
-      runtime?.playGesture("nod");
+  runtime?.releaseAction(reason);
+}
+
+function handlePointerUp(event: PointerEvent): void {
+  if (activePointerId.value === event.pointerId) {
+    const gesture = pointerTapGesture;
+    finishPointerAction("pointer_up");
+    if (gesture) {
+      runtime?.triggerTouchFeedback();
+      if (!runtime?.playGesture(gesture) && gesture !== "nod") {
+        runtime?.playGesture("nod");
+      }
     }
   }
-  pointerTapGesture = null;
   updatePointerHitTest(event, true);
 }
 
 function handlePointerCancel(event: PointerEvent): void {
-  const hadInteraction = isDragging.value || isPetWindowInteractionLocked();
-  handlePointerCancelFromDrag(event);
-  pointerTapCandidate = false;
-  pointerTapGesture = null;
-  runtime?.setDragMotion(null);
-  if (hadInteraction) {
-    runtime?.releaseAction("pointer_cancel");
+  if (activePointerId.value === event.pointerId) {
+    finishPointerAction("pointer_cancel");
   }
   updatePointerHitTest(event);
 }
 
-function handleLostPointerCapture(): void {
-  finishWindowDrag();
-  pointerTapCandidate = false;
-  pointerTapGesture = null;
-  runtime?.setDragMotion(null);
-  runtime?.releaseAction("lost_pointer_capture");
+function handleLostPointerCapture(event: PointerEvent): void {
+  // Normal pointerup has already finished the interaction and may have started a gesture.
+  if (activePointerId.value === event.pointerId) {
+    finishPointerAction("lost_pointer_capture");
+  }
 }
 
 function handlePointerLeave(): void {
@@ -396,7 +380,6 @@ onBeforeUnmount(() => {
   desktopRuntime.bindPmxRuntime(null);
   desktopHostPort.getApi()?.setIgnoreMouseEvents(true);
   lastDragSample = null;
-  pointerTapCandidate = false;
   pointerTapGesture = null;
   runtime = null;
 });
