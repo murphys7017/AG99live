@@ -254,7 +254,7 @@ architecture:
     current: 1.0.0
     required_match:
       - root package.json
-      - frontend package.json and package-lock.json
+      - frontend package.json
       - Adapter metadata.yaml
       - Runtime Core and Render Core CMake project versions
     sync_command: python scripts/sync_version.py
@@ -323,7 +323,7 @@ live_acceptance:
 test_commands:
   legacy_native_build: cmake --build render-core/build --config Release --parallel 4
   legacy_native_tests: ctest --test-dir render-core/build -C Release --output-on-failure
-  frontend_types: npm run typecheck
+  frontend_types: pnpm run typecheck
   version_check: python scripts/check_version_consistency.py
   state_parse: python -c "import yaml; yaml.safe_load(open('.ai/state.yaml', encoding='utf-8'))"
   whitespace: git diff --check

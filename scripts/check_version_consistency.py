@@ -47,12 +47,6 @@ def main() -> None:
         if actual != version:
             raise SystemExit(f"Version mismatch in {path}: {actual!r} != {version!r}.")
 
-    lock = json.loads(
-        (ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8")
-    )
-    if lock["version"] != version or lock["packages"][""]["version"] != version:
-        raise SystemExit("Version mismatch in frontend/package-lock.json.")
-
     metadata = (ROOT / "astrbot_plugin_ag99live_adapter" / "metadata.yaml").read_text(
         encoding="utf-8"
     )

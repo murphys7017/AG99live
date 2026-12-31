@@ -29,15 +29,6 @@ def main() -> None:
     write_json_version(ROOT / "package.json", version)
     write_json_version(ROOT / "frontend" / "package.json", version)
 
-    lock_path = ROOT / "frontend" / "package-lock.json"
-    lock = json.loads(lock_path.read_text(encoding="utf-8"))
-    lock["version"] = version
-    lock["packages"][""]["version"] = version
-    lock_path.write_text(
-        json.dumps(lock, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-
     metadata_path = ROOT / "astrbot_plugin_ag99live_adapter" / "metadata.yaml"
     metadata = metadata_path.read_text(encoding="utf-8")
     updated, count = re.subn(

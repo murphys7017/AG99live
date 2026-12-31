@@ -38,21 +38,21 @@ Adapter 可按每个 Persona 回复段并行准备 TTS、面部步骤和 ARDY �
 
 ```powershell
 cd frontend
-npm install
-npm run dev
+pnpm install --frozen-lockfile
+pnpm run dev
 ```
 
 开发服务器默认使用 `http://127.0.0.1:5173`；Adapter WebSocket 已允许该来源以及等价的 `http://localhost:5173`。如果修改 Vite 端口或通过其他 HTTP 来源打开开发页面，需要同步调整 Adapter 的 Origin 白名单。
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm run typecheck` | 检查 renderer、WebSDK 和 Electron main-process 类型。 |
-| `npm run build` | 类型检查后构建桌面端。 |
-| `npm run build:web` | 检查并构建 Web renderer。 |
-| `npm run build:astrbot-page` | 从 `src/web-control/` 等源码构建插件控制页到 `../astrbot_plugin_ag99live_adapter/views/control-panel/`。部署时带上入口 HTML 及其引用的资源。 |
-| `npm run build:spout-sender` | 使用 MSVC x64 重建 Windows Spout2 Sender。 |
-| `npm run package:win` | 重建 Spout、构建 Electron 并生成 Windows x64 安装包。 |
-| `npm run package:win:dir` | 重建并生成未压缩的 Windows x64 可运行目录，用于安装包前验收。 |
+| `pnpm run typecheck` | 检查 renderer、WebSDK 和 Electron main-process 类型。 |
+| `pnpm run build` | 类型检查后构建桌面端。 |
+| `pnpm run build:web` | 检查并构建 Web renderer。 |
+| `pnpm run build:astrbot-page` | 从 `src/web-control/` 等源码构建插件控制页到 `../astrbot_plugin_ag99live_adapter/views/control-panel/`。部署时带上入口 HTML 及其引用的资源。 |
+| `pnpm run build:spout-sender` | 使用 MSVC x64 重建 Windows Spout2 Sender。 |
+| `pnpm run package:win` | 重建 Spout、构建 Electron 并生成 Windows x64 安装包。 |
+| `pnpm run package:win:dir` | 重建并生成未压缩的 Windows x64 可运行目录，用于安装包前验收。 |
 
 Spout Sender 需要 Visual Studio Build Tools，并将输出放入 `resources/spout/`。渲染进程只在 Live2D 画布完成真实绘制后读取帧，保留预乘 Alpha；OBS 应使用预乘 Alpha 合成模式。
 
@@ -60,8 +60,8 @@ Windows 安装包构建：
 
 ```powershell
 cd frontend
-npm ci
-npm run package:win
+pnpm install --frozen-lockfile
+pnpm run package:win
 ```
 
 安装包输出到 `frontend/release/`。该流程会将 Electron runtime、生产依赖、`uiohook-napi` 原生模块、Live2D Core 公共资源以及 Spout Sender 和 DLL 一起纳入安装包。构建 Spout Sender 需要安装带 MSVC x64 工具链的 Visual Studio Build Tools。

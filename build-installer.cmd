@@ -3,23 +3,23 @@ setlocal
 
 cd /d "%~dp0frontend"
 
-where npm >nul 2>&1
+where pnpm >nul 2>&1
 if errorlevel 1 (
-  echo [ERROR] npm was not found. Install Node.js LTS and try again.
+  echo [ERROR] pnpm was not found. Install pnpm 10.x and try again.
   pause
   exit /b 1
 )
 
 echo [1/2] Installing frontend dependencies...
-call npm ci
+call pnpm install --frozen-lockfile
 if errorlevel 1 (
-  echo [ERROR] npm ci failed.
+  echo [ERROR] pnpm install failed.
   pause
   exit /b 1
 )
 
 echo [2/2] Building the Windows installer...
-call npm run package:win
+call pnpm run package:win
 if errorlevel 1 (
   echo [ERROR] Installer build failed.
   pause

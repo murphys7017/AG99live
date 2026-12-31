@@ -1,4 +1,4 @@
-// Run with npm run check:speech-onset [-- path/to/phrase.wav].
+// Run with pnpm run check:speech-onset [-- path/to/phrase.wav].
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");

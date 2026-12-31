@@ -45,7 +45,7 @@ For compatibility with previous versions of Cubism SDK, please refer to [here](h
 1. Open this project in Visual Studio Code and install the recommended extensions
     * You can check them by typing `@recommended` from the Extensions tab
 1. Enter `>Tasks: Run Task` in the command palette (*View > Command Palette...*) to display the task list
-1. Select `npm: install` to download the dependent packages
+1. Select `pnpm: install` to download the dependent packages
 
 You can execute various commands from the task list on the command palette.
 
@@ -53,31 +53,31 @@ NOTE: Settings for debugging are described in `.vscode/tasks.json`.
 
 ## Task list
 
-### `npm: build`
+### `pnpm: build`
 
 Builds the source file and outputs to the `dist` directory.
 
 You can change the settings by editing `tsconfig.json`.
 
-### `npm: test`
+### `pnpm: test`
 
 Performs a TypeScript type check test.
 
 You can change the settings by editing `tsconfig.json`.
 
-### `npm: lint`
+### `pnpm: lint`
 
 Performs static analysis of TypeScript files in the `src` directory.
 
 You can change the settings by editing `.eslintrc.yml`.
 
-### `npm: lint:fix`
+### `pnpm: lint:fix`
 
 Performs static analysis and automatic modification of TypeScript files in the `src` directory.
 
 You can change the settings by editing `.eslintrc.yml`.
 
-### `npm: clean`
+### `pnpm: clean`
 
 Deletes the build deliverable directory (`dist`).
 

@@ -45,7 +45,7 @@ Cubism 5 Editorに搭載された新機能のSDK対応については [こちら
 1. Visual Studio Code で本プロジェクトを開き、推奨拡張機能をインストールします
     * 拡張機能タブから `@recommended` と入力することで確認できます
 1. コマンドパレット（*View > Command Palette...*）で `>Tasks: Run Task` を入力してタスク一覧を表示します
-1. `npm: install` を選択して依存パッケージのダウンロードを行います
+1. `pnpm: install` を選択して依存パッケージのダウンロードを行います
 
 コマンドパレットのタスク一覧から各種コマンドを実行することができます。
 
@@ -53,31 +53,31 @@ NOTE: デバック用の設定は、`.vscode/tasks.json` に記述していま�
 
 ## タスク一覧
 
-### `npm: build`
+### `pnpm: build`
 
 ソースファイルのビルドを行い、`dist` ディレクトリに出力します。
 
 `tsconfig.json` を編集することで設定内容を変更できます。
 
-### `npm: test`
+### `pnpm: test`
 
 TypeScript の型チェックテストを行います。
 
 `tsconfig.json` を編集することで設定内容を変更できます。
 
-### `npm: lint`
+### `pnpm: lint`
 
 `src` ディレクトリ内の TypeScript ファイルの静的解析を行います。
 
 `.eslintrc.yml` を編集することで設定内容を変更できます。
 
-### `npm: lint:fix`
+### `pnpm: lint:fix`
 
 `src` ディレクトリ内の TypeScript ファイルの静的解析及び自動修正を行います。
 
 `.eslintrc.yml` を編集することで設定内容を変更できます。
 
-### `npm: clean`
+### `pnpm: clean`
 
 ビルド成果物ディレクトリ（`dist`）を削除します。
 

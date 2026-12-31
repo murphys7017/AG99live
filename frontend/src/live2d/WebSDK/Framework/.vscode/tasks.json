@@ -2,37 +2,49 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "type": "npm",
-      "script": "install",
+      "label": "pnpm: install",
+      "type": "shell",
+      "command": "pnpm",
+      "args": ["install", "--ignore-workspace", "--frozen-lockfile"],
       "problemMatcher": []
     },
     {
-      "type": "npm",
-      "script": "build",
+      "label": "pnpm: build",
+      "type": "shell",
+      "command": "pnpm",
+      "args": ["run", "build"],
       "group": "build",
       "problemMatcher": []
     },
     {
-      "type": "npm",
-      "script": "test",
+      "label": "pnpm: test",
+      "type": "shell",
+      "command": "pnpm",
+      "args": ["run", "test"],
       "group": "test",
       "problemMatcher": []
     },
     {
-      "type": "npm",
-      "script": "lint",
+      "label": "pnpm: lint",
+      "type": "shell",
+      "command": "pnpm",
+      "args": ["run", "lint"],
       "group": "test",
       "problemMatcher": []
     },
     {
-      "type": "npm",
-      "script": "lint:fix",
+      "label": "pnpm: lint:fix",
+      "type": "shell",
+      "command": "pnpm",
+      "args": ["run", "lint:fix"],
       "group": "test",
       "problemMatcher": []
     },
     {
-      "type": "npm",
-      "script": "clear",
+      "label": "pnpm: clean",
+      "type": "shell",
+      "command": "pnpm",
+      "args": ["run", "clean"],
       "problemMatcher": []
     }
   ]

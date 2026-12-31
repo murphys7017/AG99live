@@ -1,5 +1,6 @@
 {
   "private": true,
+  "packageManager": "pnpm@10.28.2",
   "scripts": {
     "build": "tsc",
     "test": "tsc --noEmit",
