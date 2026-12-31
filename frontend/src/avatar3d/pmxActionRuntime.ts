@@ -36,15 +36,18 @@ const BLINK_INITIAL_MAX_SECONDS = 4.6;
 
 type BlinkPhase = "idle" | "closing" | "closed" | "opening" | "double_gap";
 
-interface IdleRotation {
+interface RotationChannels {
   bone: IMmdRuntimeLinkedBone;
   rest: Quaternion;
-  yaw: number;
-  pitch: number;
-  roll: number;
+  idleYaw: number;
+  idlePitch: number;
+  idleRoll: number;
   gazeYaw: number;
   gazePitch: number;
   gazeRoll: number;
+  actionYaw: number;
+  actionPitch: number;
+  actionRoll: number;
 }
 
 export interface PmxGazeTarget {
@@ -89,12 +92,12 @@ interface PmxActionModel {
 export class PmxActionRuntime {
   private readonly root: IMmdRuntimeLinkedBone | undefined;
   private readonly rootPosition: IMmdRuntimeLinkedBone["position"] | undefined;
-  private readonly pelvis: IdleRotation | undefined;
-  private readonly spine: IdleRotation | undefined;
-  private readonly neck: IdleRotation | undefined;
-  private readonly head: IdleRotation | undefined;
+  private readonly pelvis: RotationChannels | undefined;
+  private readonly spine: RotationChannels | undefined;
+  private readonly neck: RotationChannels | undefined;
+  private readonly head: RotationChannels | undefined;
   private readonly morphs = new Map<string, { index: number; rest: number }>();
-  private readonly rotations: IdleRotation[] = [];
+  private readonly rotations: RotationChannels[] = [];
   private readonly offset = new Quaternion();
   private readonly output = new Quaternion();
   private startedAt: number | null = null;
@@ -141,19 +144,22 @@ export class PmxActionRuntime {
       }
       return runtimeBone.linkedBone;
     };
-    const bindRotation = (bone: IMmdRuntimeLinkedBone | undefined): IdleRotation | undefined => {
+    const bindRotation = (bone: IMmdRuntimeLinkedBone | undefined): RotationChannels | undefined => {
       if (!bone) return undefined;
       const existing = this.rotations.find((rotation) => rotation.bone === bone);
       if (existing) return existing;
       const rotation = {
         bone,
         rest: bone.rotationQuaternion.clone(),
-        yaw: 0,
-        pitch: 0,
-        roll: 0,
+        idleYaw: 0,
+        idlePitch: 0,
+        idleRoll: 0,
         gazeYaw: 0,
         gazePitch: 0,
         gazeRoll: 0,
+        actionYaw: 0,
+        actionPitch: 0,
+        actionRoll: 0,
       };
       this.rotations.push(rotation);
       return rotation;
@@ -297,17 +303,18 @@ export class PmxActionRuntime {
       this.root.position.y = this.rootPosition.y + breath * amplitude("rootBreath") * this.blend;
     }
     for (const rotation of this.rotations) {
-      rotation.yaw = rotation.pitch = rotation.roll = 0;
+      rotation.idleYaw = rotation.idlePitch = rotation.idleRoll = 0;
       rotation.gazeYaw = rotation.gazePitch = rotation.gazeRoll = 0;
+      rotation.actionYaw = rotation.actionPitch = rotation.actionRoll = 0;
     }
-    if (this.pelvis) this.pelvis.roll += sway * amplitude("pelvisRoll");
+    if (this.pelvis) this.pelvis.idleRoll += sway * amplitude("pelvisRoll");
     if (this.spine) {
-      this.spine.pitch += breath * amplitude("spinePitch");
-      this.spine.roll -= sway * amplitude("spineRoll");
+      this.spine.idlePitch += breath * amplitude("spinePitch");
+      this.spine.idleRoll -= sway * amplitude("spineRoll");
     }
     if (this.head) {
-      this.head.yaw += look * amplitude("headYaw");
-      this.head.roll += sway * amplitude("headRoll");
+      this.head.idleYaw += look * amplitude("headYaw");
+      this.head.idleRoll += sway * amplitude("headRoll");
     }
     this.applyInteractionMotion(actionElapsed);
     const gazeYaw = this.gazeHorizontal * this.gazeStrength * 0.3;
@@ -322,9 +329,9 @@ export class PmxActionRuntime {
     }
     for (const rotation of this.rotations) {
       Quaternion.RotationYawPitchRollToRef(
-        rotation.yaw * this.blend + rotation.gazeYaw,
-        rotation.pitch * this.blend + rotation.gazePitch,
-        rotation.roll * this.blend + rotation.gazeRoll,
+        rotation.idleYaw * this.blend + rotation.gazeYaw + rotation.actionYaw,
+        rotation.idlePitch * this.blend + rotation.gazePitch + rotation.actionPitch,
+        rotation.idleRoll * this.blend + rotation.gazeRoll + rotation.actionRoll,
         this.offset,
       );
       rotation.rest.multiplyToRef(this.offset, this.output);
@@ -458,10 +465,10 @@ export class PmxActionRuntime {
     if (this.actionState === "touch") {
       const progress = Math.min(1, actionElapsed / 0.34);
       const pulse = Math.sin(progress * Math.PI);
-      if (this.spine) this.spine.pitch -= pulse * 0.022;
+      if (this.spine) this.spine.actionPitch -= pulse * 0.022;
       if (this.head) {
-        this.head.pitch -= pulse * 0.018;
-        this.head.roll += pulse * 0.014;
+        this.head.actionPitch -= pulse * 0.018;
+        this.head.actionRoll += pulse * 0.014;
       }
       return;
     }
@@ -475,9 +482,9 @@ export class PmxActionRuntime {
       const speech = this.mouthIntensity;
       if (speech > 0.02) {
         const pulse = Math.sin(actionElapsed * TAU * 2.2) * speech;
-        if (this.pelvis) this.pelvis.roll += pulse * 0.012;
-        if (this.spine) this.spine.pitch += pulse * 0.01;
-        if (this.head) this.head.roll += pulse * 0.008;
+        if (this.pelvis) this.pelvis.actionRoll += pulse * 0.012;
+        if (this.spine) this.spine.actionPitch += pulse * 0.01;
+        if (this.head) this.head.actionRoll += pulse * 0.008;
       }
       return;
     }
@@ -486,8 +493,8 @@ export class PmxActionRuntime {
       const settle = Math.exp(-actionElapsed * 8);
       const spring = Math.sin(actionElapsed * TAU * 3.2) * settle;
       this.applyDragPose(settle);
-      if (this.spine) this.spine.roll += spring * 0.014;
-      if (this.head) this.head.roll += spring * 0.01;
+      if (this.spine) this.spine.actionRoll += spring * 0.014;
+      if (this.head) this.head.actionRoll += spring * 0.01;
     }
   }
 
@@ -495,15 +502,15 @@ export class PmxActionRuntime {
     const horizontal = this.dragHorizontal * weight;
     const vertical = this.dragVertical * weight;
     const speed = this.dragSpeed * weight;
-    if (this.pelvis) this.pelvis.roll += horizontal * 0.11;
+    if (this.pelvis) this.pelvis.actionRoll += horizontal * 0.11;
     if (this.spine) {
-      this.spine.roll += horizontal * 0.17;
-      this.spine.pitch -= vertical * 0.08;
+      this.spine.actionRoll += horizontal * 0.17;
+      this.spine.actionPitch -= vertical * 0.08;
     }
     if (this.head) {
-      this.head.yaw += horizontal * 0.06;
-      this.head.pitch -= vertical * 0.045;
-      this.head.roll += horizontal * speed * 0.025;
+      this.head.actionYaw += horizontal * 0.06;
+      this.head.actionPitch -= vertical * 0.045;
+      this.head.actionRoll += horizontal * speed * 0.025;
     }
   }
 

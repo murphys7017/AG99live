@@ -68,6 +68,7 @@ export class PmxAvatarRuntime {
   readonly scene: Scene;
 
   private readonly _resizeHandler: () => void;
+  private readonly _presentationUpdateHandler: () => void;
   private readonly _camera: ArcRotateCamera;
   private readonly _baseCameraDistance: number;
   private readonly _baseCameraTarget: Vector3;
@@ -122,6 +123,19 @@ export class PmxAvatarRuntime {
     ).intensity = 1.0;
 
     this._resizeHandler = () => this.engine.resize();
+    this._presentationUpdateHandler = () => {
+      if (!this._idleRuntime) return;
+      const mouthSignal = this._mouthSignalProvider
+        ? this._mouthSignalProvider()
+        : this._mouthSignal;
+      this._idleRuntime.setMouthSignal(mouthSignal);
+      this.setSpeaking(Boolean(mouthSignal && mouthSignal.intensity > 0.05));
+      this._idleRuntime.update(
+        performance.now(),
+        this._idlePreferences,
+        this._idleEnabled,
+      );
+    };
     window.addEventListener("resize", this._resizeHandler);
   }
 
@@ -135,19 +149,11 @@ export class PmxAvatarRuntime {
         new MmdWasmPhysics(runtime.scene),
       );
       runtime._mmdRuntime.register(runtime.scene);
+      // MMD registers its physics callback first. Register the presentation
+      // callback afterwards so our single final pose writer runs after
+      // physics and before the frame is rendered.
+      runtime.scene.onBeforeRenderObservable.add(runtime._presentationUpdateHandler);
       runtime.engine.runRenderLoop(() => {
-        if (runtime._idleRuntime) {
-          const mouthSignal = runtime._mouthSignalProvider
-            ? runtime._mouthSignalProvider()
-            : runtime._mouthSignal;
-          runtime._idleRuntime.setMouthSignal(mouthSignal);
-          runtime.setSpeaking(Boolean(mouthSignal && mouthSignal.intensity > 0.05));
-          runtime._idleRuntime.update(
-            performance.now(),
-            runtime._idlePreferences,
-            runtime._idleEnabled,
-          );
-        }
         runtime.scene.render();
       });
       return runtime;
@@ -370,6 +376,7 @@ export class PmxAvatarRuntime {
     this._pendingLoad?.abort();
     this._pendingLoad = null;
     window.removeEventListener("resize", this._resizeHandler);
+    this.scene.onBeforeRenderObservable.removeCallback(this._presentationUpdateHandler);
     this.releaseLoadedModel();
     this._actionDirector.dispose();
     this._mmdRuntime?.dispose(this.scene);
