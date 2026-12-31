@@ -1967,6 +1967,38 @@ export class LAppModel extends CubismUserModel {
     }
   }
 
+  /**
+   * Play the local response for a completed pointer tap.
+   *
+   * Pointer interaction is a renderer concern. It must stay local and must
+   * never create a conversation turn or replace an active conversation plan.
+   */
+  public triggerPointerTap(hitAreaName: string | null): boolean {
+    if (this._directParameterPlanState) {
+      return false;
+    }
+
+    const expressionCandidates = ["MouseClick", "Click", "Touch"];
+    for (const expressionId of expressionCandidates) {
+      if (this.setExpression(expressionId)) {
+        this._tapExpressionExpiresAtSeconds = this._userTimeSeconds + 1.5;
+        return true;
+      }
+    }
+
+    if (hitAreaName === LAppDefine.HitAreaNameBody || hitAreaName === null) {
+      const motionHandle = this.startRandomMotion(
+        LAppDefine.MotionGroupTapBody,
+        LAppDefine.PriorityNormal,
+      );
+      if (motionHandle !== InvalidMotionQueueEntryHandleValue) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   public startIdleParameterPlan(
     plan: DirectParameterPlanInput,
     actionId?: string,

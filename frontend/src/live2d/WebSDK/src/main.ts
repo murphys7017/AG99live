@@ -33,10 +33,12 @@ import {
 let isInitializingLive2D = false;
 let currentInitializationPromise: Promise<void> | null = null;
 let boundPointerTarget: HTMLElement | null = null;
+let boundMouseMoveHandler: ((event: MouseEvent) => void) | null = null;
 let boundPointerMoveHandler: ((event: PointerEvent) => void) | null = null;
 let boundPointerDownHandler: ((event: PointerEvent) => void) | null = null;
 let boundPointerUpHandler: ((event: PointerEvent) => void) | null = null;
 let boundPointerCancelHandler: ((event: PointerEvent) => void) | null = null;
+let boundLostPointerCaptureHandler: ((event: PointerEvent) => void) | null = null;
 let boundWheelHandler: ((event: WheelEvent) => void) | null = null;
 let boundScaleStorageHandler: ((event: StorageEvent) => void) | null = null;
 let setIgnoreMouseEventsBridge: ((ignore: boolean) => void) | null = null;
@@ -49,6 +51,13 @@ let modelViewScaleSaveTimer: number | null = null;
 let modelPanPointerId: number | null = null;
 let modelPanLastClientX = 0;
 let modelPanLastClientY = 0;
+let modelInteractionPointerId: number | null = null;
+let modelInteractionHitArea: string | null = null;
+let modelInteractionStartScreenX = 0;
+let modelInteractionStartScreenY = 0;
+let modelInteractionDragged = false;
+const MODEL_INTERACTION_DRAG_THRESHOLD_PX = 6;
+const MODEL_INTERACTION_DRAG_SCALE_PX = 180;
 
 function flushModelViewScaleSave(): void {
   if (modelViewScaleSaveTimer !== null) {
@@ -130,6 +139,103 @@ function isModelPanGesture(event: PointerEvent): boolean {
   return event.isPrimary && event.button === 0 && event.altKey;
 }
 
+function clampModelInteractionValue(value: number): number {
+  return Math.max(-1, Math.min(1, value));
+}
+
+function clearModelInteraction(): void {
+  const model = LAppLive2DManager.getExistingInstance()?.getModel(0);
+  model?.setDragging(0, 0);
+  modelInteractionPointerId = null;
+  modelInteractionHitArea = null;
+  modelInteractionDragged = false;
+  modelInteractionStartScreenX = 0;
+  modelInteractionStartScreenY = 0;
+}
+
+function updateModelInteractionDrag(event: PointerEvent): void {
+  if (modelInteractionPointerId !== event.pointerId) {
+    return;
+  }
+
+  const deltaX = event.screenX - modelInteractionStartScreenX;
+  const deltaY = event.screenY - modelInteractionStartScreenY;
+  if (
+    !modelInteractionDragged
+    && Math.hypot(deltaX, deltaY) < MODEL_INTERACTION_DRAG_THRESHOLD_PX
+  ) {
+    return;
+  }
+
+  modelInteractionDragged = true;
+  const model = LAppLive2DManager.getExistingInstance()?.getModel(0);
+  model?.setDragging(
+    clampModelInteractionValue(deltaX / MODEL_INTERACTION_DRAG_SCALE_PX),
+    clampModelInteractionValue(-deltaY / MODEL_INTERACTION_DRAG_SCALE_PX),
+  );
+}
+
+function updatePointerHitTest(event: MouseEvent): void {
+  if (modelPanPointerId !== null || modelInteractionPointerId !== null) {
+    return;
+  }
+
+  const now = performance.now();
+  if (now - lastPointerHitTestAt < POINTER_HIT_TEST_INTERVAL_MS) {
+    return;
+  }
+  lastPointerHitTestAt = now;
+
+  const model = LAppLive2DManager.getInstance().getModel(0);
+  const coordinates = getPointerModelCoordinates(event);
+
+  if (!coordinates) {
+    updateMouseIgnoreState(true);
+    return;
+  }
+
+  const isHit = model?.anyHitTestWithFallback(coordinates.x, coordinates.y) ?? false;
+  updateMouseIgnoreState(!isHit);
+}
+
+async function syncInitialPointerHitTest(): Promise<void> {
+  const getPetCursorTarget = (window as any).ag99desktop?.getPetCursorTarget;
+  if (typeof getPetCursorTarget !== "function") {
+    return;
+  }
+
+  try {
+    const target = await getPetCursorTarget();
+    if (
+      !target
+      || !Number.isFinite(target.localX)
+      || !Number.isFinite(target.localY)
+    ) {
+      return;
+    }
+
+    lastPointerHitTestAt = 0;
+    updatePointerHitTest({
+      clientX: target.localX,
+      clientY: target.localY,
+    } as MouseEvent);
+  } catch (error) {
+    console.warn("[Live2D] initial pointer hit test failed.", error);
+  }
+}
+
+function finishModelInteraction(event: PointerEvent, cancelled: boolean): void {
+  if (modelInteractionPointerId !== event.pointerId) {
+    return;
+  }
+
+  const model = LAppLive2DManager.getExistingInstance()?.getModel(0);
+  if (!cancelled && !modelInteractionDragged) {
+    model?.triggerPointerTap(modelInteractionHitArea);
+  }
+  clearModelInteraction();
+}
+
 function finishModelPan(): void {
   if (modelPanPointerId === null) return;
   const view = LAppDelegate.getInstance().getView();
@@ -176,9 +282,13 @@ function updateMouseIgnoreState(ignore: boolean): void {
 
 function cleanupHitTestPointerHandlers(): void {
   flushModelViewScaleSave();
+  clearModelInteraction();
   finishModelPan();
   if (boundPointerTarget && boundPointerMoveHandler) {
     boundPointerTarget.removeEventListener("pointermove", boundPointerMoveHandler);
+  }
+  if (boundMouseMoveHandler) {
+    document.removeEventListener("mousemove", boundMouseMoveHandler);
   }
   if (boundPointerTarget && boundPointerDownHandler) {
     boundPointerTarget.removeEventListener("pointerdown", boundPointerDownHandler);
@@ -189,6 +299,12 @@ function cleanupHitTestPointerHandlers(): void {
   if (boundPointerTarget && boundPointerCancelHandler) {
     boundPointerTarget.removeEventListener("pointercancel", boundPointerCancelHandler);
   }
+  if (boundPointerTarget && boundLostPointerCaptureHandler) {
+    boundPointerTarget.removeEventListener(
+      "lostpointercapture",
+      boundLostPointerCaptureHandler,
+    );
+  }
   if (boundPointerTarget && boundWheelHandler) {
     boundPointerTarget.removeEventListener("wheel", boundWheelHandler);
   }
@@ -197,10 +313,12 @@ function cleanupHitTestPointerHandlers(): void {
   }
 
   boundPointerTarget = null;
+  boundMouseMoveHandler = null;
   boundPointerMoveHandler = null;
   boundPointerDownHandler = null;
   boundPointerUpHandler = null;
   boundPointerCancelHandler = null;
+  boundLostPointerCaptureHandler = null;
   boundWheelHandler = null;
   boundScaleStorageHandler = null;
   delete (window as any).__ag99SetPetMouseIgnoreState;
@@ -311,6 +429,14 @@ async function initializeLive2DOnce(): Promise<void> {
       boundPointerTarget = parent;
     }
 
+    // Electron's `setIgnoreMouseEvents(true, { forward: true })` forwards
+    // ordinary mousemove events while the transparent window is ignored.
+    // Use that event to perform the hit test and re-enable the window before
+    // expecting pointerdown/pointerup.
+    boundMouseMoveHandler = (e: MouseEvent) => {
+      updatePointerHitTest(e);
+    };
+
     boundPointerMoveHandler = (e: PointerEvent) => {
       if (modelPanPointerId === e.pointerId) {
         const delta = getPointerDeviceDelta(e, modelPanLastClientX, modelPanLastClientY);
@@ -321,64 +447,81 @@ async function initializeLive2DOnce(): Promise<void> {
         modelPanLastClientY = e.clientY;
         return;
       }
-      const now = performance.now();
-      if (now - lastPointerHitTestAt < POINTER_HIT_TEST_INTERVAL_MS) {
+
+      updateModelInteractionDrag(e);
+      if (modelInteractionPointerId !== null) {
         return;
       }
-      lastPointerHitTestAt = now;
-
-      const model = LAppLive2DManager.getInstance().getModel(0);
-      const coordinates = getPointerModelCoordinates(e);
-
-      if (!coordinates) {
-        updateMouseIgnoreState(true);
-        return;
-      }
-
-      const isHit = model?.anyHitTestWithFallback(coordinates.x, coordinates.y) ?? false;
-      updateMouseIgnoreState(!isHit);
+      updatePointerHitTest(e);
     };
 
-    // Add pointerdown event listener
     boundPointerDownHandler = (e: PointerEvent) => {
-      const model = LAppLive2DManager.getInstance().getModel(0);
-      const coordinates = getPointerModelCoordinates(e);
-
-      if (!coordinates) {
+      const target = boundPointerTarget;
+      if (
+        !target || !e.isPrimary || e.button !== 0
+        || modelPanPointerId !== null || modelInteractionPointerId !== null
+      ) {
         return;
       }
 
-      if (isModelPanGesture(e) && model?.anyHitTestWithFallback(coordinates.x, coordinates.y)) {
+      const model = LAppLive2DManager.getInstance().getModel(0);
+      const coordinates = getPointerModelCoordinates(e);
+      if (!model || !coordinates) {
+        return;
+      }
+
+      const hitAreaName = model.anyhitTest(coordinates.x, coordinates.y);
+      if (hitAreaName === null && !model.isHitOnModel(coordinates.x, coordinates.y)) {
+        return;
+      }
+
+      // The window drag handler may already have captured the same pointer on this target.
+      if (!target.hasPointerCapture(e.pointerId)) {
+        target.setPointerCapture(e.pointerId);
+      }
+
+      if (isModelPanGesture(e)) {
         modelPanPointerId = e.pointerId;
         modelPanLastClientX = e.clientX;
         modelPanLastClientY = e.clientY;
-        boundPointerTarget?.setPointerCapture(e.pointerId);
         e.preventDefault();
         e.stopPropagation();
         applyMouseIgnoreState(false);
         return;
       }
 
-      // Test hit and log result
-      const hitAreaName = model?.anyhitTest(coordinates.x, coordinates.y);
-      const isHit = hitAreaName !== null || model?.isHitOnModel(coordinates.x, coordinates.y);
-      console.log("Model clicked:", isHit, hitAreaName ? `in area: ${hitAreaName}` : '');
+      modelInteractionPointerId = e.pointerId;
+      modelInteractionHitArea = hitAreaName;
+      modelInteractionStartScreenX = e.screenX;
+      modelInteractionStartScreenY = e.screenY;
+      modelInteractionDragged = false;
     };
 
     boundPointerUpHandler = (e: PointerEvent) => {
-      if (modelPanPointerId !== e.pointerId) return;
-      if (boundPointerTarget?.hasPointerCapture(e.pointerId)) {
-        boundPointerTarget.releasePointerCapture(e.pointerId);
+      if (modelPanPointerId === e.pointerId) {
+        if (boundPointerTarget?.hasPointerCapture(e.pointerId)) {
+          boundPointerTarget.releasePointerCapture(e.pointerId);
+        }
+        finishModelPan();
       }
-      finishModelPan();
+      finishModelInteraction(e, false);
     };
 
     boundPointerCancelHandler = (e: PointerEvent) => {
-      if (modelPanPointerId !== e.pointerId) return;
-      if (boundPointerTarget?.hasPointerCapture(e.pointerId)) {
-        boundPointerTarget.releasePointerCapture(e.pointerId);
+      if (modelPanPointerId === e.pointerId) {
+        if (boundPointerTarget?.hasPointerCapture(e.pointerId)) {
+          boundPointerTarget.releasePointerCapture(e.pointerId);
+        }
+        finishModelPan();
       }
-      finishModelPan();
+      finishModelInteraction(e, true);
+    };
+
+    boundLostPointerCaptureHandler = (e: PointerEvent) => {
+      if (modelPanPointerId === e.pointerId) {
+        finishModelPan();
+      }
+      finishModelInteraction(e, true);
     };
 
     boundWheelHandler = (e: WheelEvent) => {
@@ -409,6 +552,9 @@ async function initializeLive2DOnce(): Promise<void> {
     if (boundPointerTarget && boundPointerMoveHandler) {
       boundPointerTarget.addEventListener("pointermove", boundPointerMoveHandler);
     }
+    if (boundMouseMoveHandler) {
+      document.addEventListener("mousemove", boundMouseMoveHandler);
+    }
     if (boundPointerTarget && boundPointerDownHandler) {
       boundPointerTarget.addEventListener("pointerdown", boundPointerDownHandler);
     }
@@ -418,6 +564,12 @@ async function initializeLive2DOnce(): Promise<void> {
     if (boundPointerTarget && boundPointerCancelHandler) {
       boundPointerTarget.addEventListener("pointercancel", boundPointerCancelHandler);
     }
+    if (boundPointerTarget && boundLostPointerCaptureHandler) {
+      boundPointerTarget.addEventListener(
+        "lostpointercapture",
+        boundLostPointerCaptureHandler,
+      );
+    }
     if (boundPointerTarget && boundWheelHandler) {
       boundPointerTarget.addEventListener("wheel", boundWheelHandler, { passive: false });
     }
@@ -426,6 +578,7 @@ async function initializeLive2DOnce(): Promise<void> {
 
   try {
     await waitForLive2DModelLoad(loadGeneration);
+    void syncInitialPointerHitTest();
   } finally {
     finishInitialize();
   }
