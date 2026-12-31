@@ -73,6 +73,8 @@ def _build_motion_decision_contract_text(
     sequence_guidance = (
         (
             "用户明确要求且候选完整动作能表达整个连续表演时，优先选择对应 motion_resource_id；"
+            "带有 body_motion 标签的候选是模型原生全身动作，适合明确的摇晃、前倾、后缩、点头、身体重心变化或幅度较大的整体表演；"
+            "它们可能同时带动腰部、手臂、手部和腿部的既有物理表现，不能把它们当成单一面部表情使用；"
         )
         if has_motion_resources
         else ""

@@ -216,20 +216,21 @@ def _resolve_resource_conflicting_axis_ids(
 
 def _select_prompt_resource_candidates(
     resources: list[Any],
-    *,
-    limit_per_type: int = 8,
 ) -> list[dict[str, Any]]:
-    selected: list[dict[str, Any]] = []
-    counts = {"expression": 0, "motion": 0}
-    for item in resources:
-        if not isinstance(item, dict):
-            continue
-        resource_type = str(item.get("resource_type") or "").strip()
-        if resource_type not in counts or counts[resource_type] >= limit_per_type:
-            continue
-        counts[resource_type] += 1
-        selected.append(item)
-    return selected
+    """Return every resource available for the selected model.
+
+    The resource catalog is already model-scoped and sorted by its metadata.
+    Capping each resource type at eight items made most of the Mk6 native
+    motion library invisible to the model, so prompt projection must not add
+    another arbitrary subset here.
+    """
+    return [
+        item
+        for item in resources
+        if isinstance(item, dict)
+        and str(item.get("resource_type") or "").strip()
+        in {"expression", "motion"}
+    ]
 
 def _build_prompt_pose_reference_candidates(
     pose_reference_candidates: list[dict[str, Any]],

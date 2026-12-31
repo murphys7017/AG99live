@@ -63,6 +63,10 @@ def _register_ag99live_motion_persona_effect(
                 "together; omit body axes when no body posture is intended. "
                 "Select at most one typed resource when appropriate and never split "
                 "a movement sequence into multiple effects."
+                "Resources tagged body_motion are native full-body performances. "
+                "Use them for explicit body movement, weight shift, leaning, nodding, "
+                "swaying, or other visibly large whole-body reactions; keep ordinary "
+                "facial-only replies on motion_steps or expression resources."
             ),
             metadata={
                 "required_per_segment": True,
