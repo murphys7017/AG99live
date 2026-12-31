@@ -33,8 +33,17 @@ const BLINK_INTERVAL_MIN_SECONDS = 3.1;
 const BLINK_INTERVAL_MAX_SECONDS = 6.4;
 const BLINK_INITIAL_MIN_SECONDS = 2.2;
 const BLINK_INITIAL_MAX_SECONDS = 4.6;
+const IDLE_GESTURE_INTERVAL_MIN_SECONDS = 8;
+const IDLE_GESTURE_INTERVAL_MAX_SECONDS = 16;
+const IDLE_GESTURE_ACTIVE_SECONDS = 2.8;
+const IDLE_GESTURE_FADE_IN_SECONDS = 0.65;
+const IDLE_GESTURE_FADE_OUT_SECONDS = 0.85;
+export const PMX_GESTURE_DURATION_MS = 1650;
+const EXPLICIT_GESTURE_FADE_SECONDS = 0.2;
 
 type BlinkPhase = "idle" | "closing" | "closed" | "opening" | "double_gap";
+type IdleGesture = "none" | "look_left" | "look_right";
+export type PmxGestureKind = "nod" | "tilt_left" | "tilt_right" | "stretch";
 
 interface RotationChannels {
   bone: IMmdRuntimeLinkedBone;
@@ -48,6 +57,9 @@ interface RotationChannels {
   actionYaw: number;
   actionPitch: number;
   actionRoll: number;
+  ambientYaw: number;
+  ambientPitch: number;
+  ambientRoll: number;
 }
 
 export interface PmxGazeTarget {
@@ -94,6 +106,10 @@ export class PmxActionRuntime {
   private readonly rootPosition: IMmdRuntimeLinkedBone["position"] | undefined;
   private readonly pelvis: RotationChannels | undefined;
   private readonly spine: RotationChannels | undefined;
+  private readonly leftShoulder: RotationChannels | undefined;
+  private readonly rightShoulder: RotationChannels | undefined;
+  private readonly leftUpperArm: RotationChannels | undefined;
+  private readonly rightUpperArm: RotationChannels | undefined;
   private readonly neck: RotationChannels | undefined;
   private readonly head: RotationChannels | undefined;
   private readonly morphs = new Map<string, { index: number; rest: number }>();
@@ -104,6 +120,7 @@ export class PmxActionRuntime {
   private actionStartedAt: number | null = null;
   private blend = 0;
   private naturalBlend = 0;
+  private sleepBlend = 0;
   private lastFrameAt = 0;
   private gazeHorizontal = 0;
   private gazeVertical = 0;
@@ -120,6 +137,14 @@ export class PmxActionRuntime {
   private blinkNextAt = Number.NaN;
   private blinkDoublePending = false;
   private blinkBlend = 0;
+  private idleGesture: IdleGesture = "none";
+  private idleGestureStartedAt = 0;
+  private idleGestureNextAt = Number.NaN;
+  private explicitGesture: PmxGestureKind | null = null;
+  private explicitGestureStartedAt = 0;
+  private explicitGestureFadeStartedAt: number | null = null;
+  private explicitGestureFadeWeight = 0;
+  private touchFeedbackStartedAt: number | null = null;
   private dragHorizontal = 0;
   private dragVertical = 0;
   private dragSpeed = 0;
@@ -160,6 +185,9 @@ export class PmxActionRuntime {
         actionYaw: 0,
         actionPitch: 0,
         actionRoll: 0,
+        ambientYaw: 0,
+        ambientPitch: 0,
+        ambientRoll: 0,
       };
       this.rotations.push(rotation);
       return rotation;
@@ -168,6 +196,10 @@ export class PmxActionRuntime {
     this.rootPosition = this.root?.position.clone();
     this.pelvis = bindRotation(bindBone(targets.pelvis));
     this.spine = bindRotation(bindBone(targets.spine));
+    this.leftShoulder = bindRotation(bindBone(targets.left_shoulder));
+    this.rightShoulder = bindRotation(bindBone(targets.right_shoulder));
+    this.leftUpperArm = bindRotation(bindBone(targets.left_upper_arm));
+    this.rightUpperArm = bindRotation(bindBone(targets.right_upper_arm));
     this.neck = bindRotation(bindBone(targets.neck));
     this.head = bindRotation(bindBone(targets.head));
     for (const role of [
@@ -210,8 +242,31 @@ export class PmxActionRuntime {
 
   setActionState(state: PmxActionState, now = performance.now()): void {
     if (this.actionState === state) return;
+    if (this.actionState === "explicit_gesture" && state !== "explicit_gesture") {
+      this.explicitGestureFadeWeight = this.sampleExplicitGestureWeight(now);
+      this.explicitGestureFadeStartedAt = now;
+    }
     this.actionState = state;
     this.actionStartedAt = now;
+  }
+
+  canPlayGesture(gesture: PmxGestureKind): boolean {
+    if (gesture === "stretch") {
+      return Boolean(
+        (this.leftShoulder && this.rightShoulder)
+        || (this.leftUpperArm && this.rightUpperArm),
+      );
+    }
+    return Boolean(this.spine || this.neck || this.head);
+  }
+
+  playGesture(gesture: PmxGestureKind, now = performance.now()): boolean {
+    if (!this.canPlayGesture(gesture)) return false;
+    this.explicitGesture = gesture;
+    this.explicitGestureStartedAt = now;
+    this.explicitGestureFadeStartedAt = null;
+    this.explicitGestureFadeWeight = 0;
+    return true;
   }
 
   setDragMotion(motion: PmxDragMotion | null): void {
@@ -242,6 +297,10 @@ export class PmxActionRuntime {
       : {};
   }
 
+  triggerTouchFeedback(now = performance.now()): void {
+    this.touchFeedbackStartedAt = now;
+  }
+
   update(now: number, preferences: PmxIdlePreferences, idleEnabled = true): void {
     if (this.startedAt === null) {
       this.startedAt = now;
@@ -249,6 +308,10 @@ export class PmxActionRuntime {
       this.blinkNextAt = randomBetween(
         BLINK_INITIAL_MIN_SECONDS,
         BLINK_INITIAL_MAX_SECONDS,
+      );
+      this.idleGestureNextAt = randomBetween(
+        IDLE_GESTURE_INTERVAL_MIN_SECONDS,
+        IDLE_GESTURE_INTERVAL_MAX_SECONDS,
       );
     }
     const seconds = (now - this.startedAt) / 1000;
@@ -271,6 +334,9 @@ export class PmxActionRuntime {
     this.naturalBlend += (
       (effectiveIdleEnabled && preferences.style === "natural" ? 1 : 0) - this.naturalBlend
     ) * mix;
+    this.sleepBlend += (
+      (this.actionState === "sleep" ? 1 : 0) - this.sleepBlend
+    ) * Math.min(1, delta / 520);
     const gazeMix = Math.min(1, delta / 120);
     const targetGaze = this.targetGaze;
     this.gazeHorizontal += (
@@ -293,6 +359,7 @@ export class PmxActionRuntime {
     }
 
     const breath = (1 - Math.cos(seconds * TAU / 4.4)) / 2;
+    const sleepBreath = (1 - Math.cos(seconds * TAU / 5.6)) / 2;
     const sway = Math.sin(seconds * TAU / 11) * this.naturalBlend;
     const look = Math.sin(seconds * TAU / 8) * this.naturalBlend;
     const style = this.naturalBlend;
@@ -300,12 +367,15 @@ export class PmxActionRuntime {
       IDLE_AMPLITUDE.quiet[key]
       + (IDLE_AMPLITUDE.natural[key] - IDLE_AMPLITUDE.quiet[key]) * style;
     if (this.root && this.rootPosition) {
-      this.root.position.y = this.rootPosition.y + breath * amplitude("rootBreath") * this.blend;
+      this.root.position.y = this.rootPosition.y
+        + breath * amplitude("rootBreath") * this.blend
+        + sleepBreath * 0.018 * this.sleepBlend;
     }
     for (const rotation of this.rotations) {
       rotation.idleYaw = rotation.idlePitch = rotation.idleRoll = 0;
       rotation.gazeYaw = rotation.gazePitch = rotation.gazeRoll = 0;
       rotation.actionYaw = rotation.actionPitch = rotation.actionRoll = 0;
+      rotation.ambientYaw = rotation.ambientPitch = rotation.ambientRoll = 0;
     }
     if (this.pelvis) this.pelvis.idleRoll += sway * amplitude("pelvisRoll");
     if (this.spine) {
@@ -316,7 +386,11 @@ export class PmxActionRuntime {
       this.head.idleYaw += look * amplitude("headYaw");
       this.head.idleRoll += sway * amplitude("headRoll");
     }
+    this.applyIdleArmMotion(seconds, effectiveIdleEnabled);
+    this.applyIdleGesture(this.sampleIdleGesture(seconds, effectiveIdleEnabled));
     this.applyInteractionMotion(actionElapsed);
+    this.applyExplicitGesture(this.sampleExplicitGestureWeight(now));
+    this.applySleepPose();
     const gazeYaw = this.gazeHorizontal * this.gazeStrength * 0.3;
     const gazePitch = -this.gazeVertical * this.gazeStrength * 0.2;
     if (this.neck) {
@@ -329,9 +403,15 @@ export class PmxActionRuntime {
     }
     for (const rotation of this.rotations) {
       Quaternion.RotationYawPitchRollToRef(
-        rotation.idleYaw * this.blend + rotation.gazeYaw + rotation.actionYaw,
-        rotation.idlePitch * this.blend + rotation.gazePitch + rotation.actionPitch,
-        rotation.idleRoll * this.blend + rotation.gazeRoll + rotation.actionRoll,
+        (rotation.idleYaw + rotation.ambientYaw) * this.blend
+          + rotation.gazeYaw
+          + rotation.actionYaw,
+        (rotation.idlePitch + rotation.ambientPitch) * this.blend
+          + rotation.gazePitch
+          + rotation.actionPitch,
+        (rotation.idleRoll + rotation.ambientRoll) * this.blend
+          + rotation.gazeRoll
+          + rotation.actionRoll,
         this.offset,
       );
       rotation.rest.multiplyToRef(this.offset, this.output);
@@ -341,9 +421,18 @@ export class PmxActionRuntime {
     if (blink) {
       const blinkTarget = effectiveIdleEnabled ? 1 : 0;
       this.blinkBlend += (blinkTarget - this.blinkBlend) * Math.min(1, delta / 180);
-      this.writeMorph("blink", this.sampleBlink(seconds, effectiveIdleEnabled) * this.blinkBlend);
+      this.writeMorph(
+        "blink",
+        Math.max(
+          this.sampleBlink(seconds, effectiveIdleEnabled) * this.blinkBlend,
+          this.sleepBlend,
+        ),
+      );
     }
-    this.writeMorph("smile", this.expression.smile);
+    this.writeMorph(
+      "smile",
+      Math.max(this.expression.smile, this.sampleTouchFeedback(now)),
+    );
     this.writeMorph("wink_left", this.expression.winkLeft);
     this.writeMorph("wink_right", this.expression.winkRight);
     this.writeMorph("mouth_corner_up", this.expression.mouthCornerUp);
@@ -360,6 +449,7 @@ export class PmxActionRuntime {
     this.startedAt = null;
     this.actionStartedAt = null;
     this.blend = this.naturalBlend = 0;
+    this.sleepBlend = 0;
     if (this.root && this.rootPosition) this.root.position.copyFrom(this.rootPosition);
     for (const { bone, rest } of this.rotations) {
       bone.rotationQuaternion.copyFrom(rest);
@@ -375,6 +465,14 @@ export class PmxActionRuntime {
     this.blinkNextAt = Number.NaN;
     this.blinkDoublePending = false;
     this.blinkBlend = 0;
+    this.idleGesture = "none";
+    this.idleGestureStartedAt = 0;
+    this.idleGestureNextAt = Number.NaN;
+    this.explicitGesture = null;
+    this.explicitGestureStartedAt = 0;
+    this.explicitGestureFadeStartedAt = null;
+    this.explicitGestureFadeWeight = 0;
+    this.touchFeedbackStartedAt = null;
     this.dragHorizontal = 0;
     this.dragVertical = 0;
     this.dragSpeed = 0;
@@ -461,6 +559,159 @@ export class PmxActionRuntime {
     );
   }
 
+  private sampleIdleGesture(
+    seconds: number,
+    enabled: boolean,
+  ): { kind: IdleGesture; weight: number } {
+    if (!enabled) {
+      this.idleGesture = "none";
+      this.idleGestureStartedAt = 0;
+      this.idleGestureNextAt = seconds + randomBetween(
+        IDLE_GESTURE_INTERVAL_MIN_SECONDS,
+        IDLE_GESTURE_INTERVAL_MAX_SECONDS,
+      );
+      return { kind: "none", weight: 0 };
+    }
+    if (!Number.isFinite(this.idleGestureNextAt)) {
+      this.idleGestureNextAt = seconds + randomBetween(
+        IDLE_GESTURE_INTERVAL_MIN_SECONDS,
+        IDLE_GESTURE_INTERVAL_MAX_SECONDS,
+      );
+    }
+    if (this.idleGesture === "none") {
+      if (seconds < this.idleGestureNextAt) {
+        return { kind: "none", weight: 0 };
+      }
+      this.idleGesture = Math.random() < 0.5 ? "look_left" : "look_right";
+      this.idleGestureStartedAt = this.idleGestureNextAt;
+    }
+
+    const elapsed = seconds - this.idleGestureStartedAt;
+    const totalSeconds = IDLE_GESTURE_FADE_IN_SECONDS
+      + IDLE_GESTURE_ACTIVE_SECONDS
+      + IDLE_GESTURE_FADE_OUT_SECONDS;
+    if (elapsed >= totalSeconds) {
+      this.idleGesture = "none";
+      this.idleGestureStartedAt = 0;
+      this.idleGestureNextAt = seconds + randomBetween(
+        IDLE_GESTURE_INTERVAL_MIN_SECONDS,
+        IDLE_GESTURE_INTERVAL_MAX_SECONDS,
+      );
+      return { kind: "none", weight: 0 };
+    }
+
+    const fadeIn = smoothStep(elapsed / IDLE_GESTURE_FADE_IN_SECONDS);
+    const fadeOut = smoothStep(
+      (totalSeconds - elapsed) / IDLE_GESTURE_FADE_OUT_SECONDS,
+    );
+    return {
+      kind: this.idleGesture,
+      weight: Math.min(fadeIn, fadeOut),
+    };
+  }
+
+  private applyIdleGesture(gesture: { kind: IdleGesture; weight: number }): void {
+    if (gesture.kind === "none" || gesture.weight <= 0) return;
+    const direction = gesture.kind === "look_left" ? -1 : 1;
+    const styleWeight = 0.35 + this.naturalBlend * 0.65;
+    const weight = gesture.weight * styleWeight;
+    if (this.spine) {
+      this.spine.ambientYaw += direction * weight * 0.035;
+      this.spine.ambientRoll -= direction * weight * 0.014;
+    }
+    if (this.head) {
+      this.head.ambientYaw += direction * weight * 0.13;
+      this.head.ambientRoll -= direction * weight * 0.024;
+    }
+  }
+
+  private applyIdleArmMotion(seconds: number, enabled: boolean): void {
+    if (!enabled) return;
+    const wave = Math.sin(seconds * TAU / 7.2) * 0.012;
+    const breath = Math.cos(seconds * TAU / 4.4) * 0.006;
+    if (this.leftShoulder) {
+      this.leftShoulder.ambientRoll += wave;
+      this.leftShoulder.ambientPitch += breath;
+    }
+    if (this.rightShoulder) {
+      this.rightShoulder.ambientRoll -= wave;
+      this.rightShoulder.ambientPitch += breath;
+    }
+    if (this.leftUpperArm) this.leftUpperArm.ambientRoll += wave * 0.65;
+    if (this.rightUpperArm) this.rightUpperArm.ambientRoll -= wave * 0.65;
+  }
+
+  private sampleTouchFeedback(now: number): number {
+    if (this.touchFeedbackStartedAt === null) return 0;
+    const elapsed = Math.max(0, (now - this.touchFeedbackStartedAt) / 1000);
+    const duration = 0.52;
+    if (elapsed >= duration) {
+      this.touchFeedbackStartedAt = null;
+      return 0;
+    }
+    return Math.sin((elapsed / duration) * Math.PI) * 0.72;
+  }
+
+  private sampleExplicitGestureWeight(now: number): number {
+    if (!this.explicitGesture) return 0;
+    if (this.actionState === "explicit_gesture") {
+      const progress = clamp(
+        (now - this.explicitGestureStartedAt) / PMX_GESTURE_DURATION_MS,
+        0,
+        1,
+      );
+      if (this.explicitGesture === "nod") {
+        return Math.sin(progress * Math.PI);
+      }
+      if (progress < 0.22) return smoothStep(progress / 0.22);
+      if (progress > 0.72) return 1 - smoothStep((progress - 0.72) / 0.28);
+      return 1;
+    }
+
+    if (this.explicitGestureFadeStartedAt === null) return 0;
+    const progress = (now - this.explicitGestureFadeStartedAt)
+      / (EXPLICIT_GESTURE_FADE_SECONDS * 1000);
+    if (progress >= 1) {
+      this.explicitGesture = null;
+      this.explicitGestureFadeStartedAt = null;
+      this.explicitGestureFadeWeight = 0;
+      return 0;
+    }
+    return this.explicitGestureFadeWeight * (1 - smoothStep(progress));
+  }
+
+  private applyExplicitGesture(weight: number): void {
+    if (!this.explicitGesture || weight <= 0) return;
+    if (this.explicitGesture === "nod") {
+      if (this.spine) this.spine.actionPitch -= weight * 0.014;
+      if (this.neck) this.neck.actionPitch -= weight * 0.034;
+      if (this.head) this.head.actionPitch -= weight * 0.064;
+      return;
+    }
+    if (this.explicitGesture === "tilt_left" || this.explicitGesture === "tilt_right") {
+      const direction = this.explicitGesture === "tilt_left" ? -1 : 1;
+      if (this.spine) this.spine.actionRoll += direction * weight * 0.018;
+      if (this.neck) this.neck.actionRoll += direction * weight * 0.042;
+      if (this.head) this.head.actionRoll += direction * weight * 0.095;
+      return;
+    }
+    if (this.leftShoulder) this.leftShoulder.actionRoll -= weight * 0.105;
+    if (this.rightShoulder) this.rightShoulder.actionRoll += weight * 0.105;
+    if (this.leftUpperArm) this.leftUpperArm.actionRoll -= weight * 0.065;
+    if (this.rightUpperArm) this.rightUpperArm.actionRoll += weight * 0.065;
+  }
+
+  private applySleepPose(): void {
+    if (this.sleepBlend <= 0) return;
+    if (this.spine) this.spine.actionPitch -= this.sleepBlend * 0.012;
+    if (this.neck) this.neck.actionPitch -= this.sleepBlend * 0.024;
+    if (this.head) this.head.actionPitch -= this.sleepBlend * 0.052;
+    if (this.leftShoulder) this.leftShoulder.actionRoll -= this.sleepBlend * 0.026;
+    if (this.rightShoulder) this.rightShoulder.actionRoll += this.sleepBlend * 0.026;
+    if (this.leftUpperArm) this.leftUpperArm.actionRoll -= this.sleepBlend * 0.016;
+    if (this.rightUpperArm) this.rightUpperArm.actionRoll += this.sleepBlend * 0.016;
+  }
+
   private applyInteractionMotion(actionElapsed: number): void {
     if (this.actionState === "touch") {
       const progress = Math.min(1, actionElapsed / 0.34);
@@ -470,6 +721,8 @@ export class PmxActionRuntime {
         this.head.actionPitch -= pulse * 0.018;
         this.head.actionRoll += pulse * 0.014;
       }
+      if (this.leftShoulder) this.leftShoulder.actionPitch -= pulse * 0.008;
+      if (this.rightShoulder) this.rightShoulder.actionPitch -= pulse * 0.008;
       return;
     }
 

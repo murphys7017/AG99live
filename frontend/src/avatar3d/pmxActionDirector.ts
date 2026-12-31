@@ -15,7 +15,7 @@ export interface PmxActionDirectorOptions {
 
 export interface PmxActionDirector {
   readonly state: PmxActionState;
-  request(state: PmxActionState): boolean;
+  request(state: PmxActionState, durationMs?: number): boolean;
   release(reason?: string): void;
   reset(reason?: string): void;
   dispose(): void;
@@ -64,7 +64,7 @@ export function createPmxActionDirector(
     options.onStateChanged(nextState);
   }
 
-  function request(nextState: PmxActionState): boolean {
+  function request(nextState: PmxActionState, durationMs?: number): boolean {
     if (disposed) return false;
 
     const currentPriority = ACTION_PRIORITY[state];
@@ -79,7 +79,21 @@ export function createPmxActionDirector(
     }
 
     clearReleaseTimer();
+    const actionRevision = ++revision;
     publish(nextState);
+    if (durationMs !== undefined) {
+      releaseTimer = setTimeout(() => {
+        releaseTimer = null;
+        if (
+          disposed
+          || actionRevision !== revision
+          || state !== nextState
+        ) {
+          return;
+        }
+        release(`${nextState}_completed`);
+      }, normalizeDuration(durationMs));
+    }
     return true;
   }
 
@@ -90,11 +104,11 @@ export function createPmxActionDirector(
       return;
     }
 
+    const releaseRevision = ++revision;
     publish("release");
-    const timerRevision = ++revision;
     releaseTimer = setTimeout(() => {
       releaseTimer = null;
-      if (disposed || timerRevision !== revision || state !== "release") return;
+      if (disposed || releaseRevision !== revision || state !== "release") return;
       publish("idle");
     }, releaseDurationMs);
   }
@@ -130,6 +144,6 @@ export function createPmxActionDirector(
 
 function normalizeDuration(value: number): number {
   return Number.isFinite(value)
-    ? Math.max(0, Math.min(2000, Math.round(value)))
+    ? Math.max(0, Math.min(5000, Math.round(value)))
     : DEFAULT_RELEASE_DURATION_MS;
 }

@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch, toRef } from "vue";
 import { resolvePmxModelUrl } from "../avatar3d/selection";
 import type {
   PmxAvatarRuntime,
+  PmxGestureKind,
   PmxRuntimeStatus,
 } from "../avatar3d/index.js";
 import type { PresenceRendererStatus } from "../presence/presenceStateStore";
@@ -38,6 +39,8 @@ let runtime: PmxAvatarRuntime | null = null;
 let loadRevision = 0;
 let lastPointerHitTestAt = 0;
 let lastDragSample: { x: number; y: number; at: number } | null = null;
+let pointerTapCandidate = false;
+let pointerTapGesture: PmxGestureKind | null = null;
 let sleepTimer: ReturnType<typeof setTimeout> | null = null;
 const modelViewScale = ref(loadModelViewScale());
 const modelViewOffsetX = ref(loadModelViewOffsetX());
@@ -109,9 +112,11 @@ function scheduleSleep(): void {
   }, SLEEP_AFTER_IDLE_MS);
 }
 
-function wakeFromActivity(): void {
+function wakeFromActivity(): boolean {
+  const wasSleeping = runtime?.actionState === "sleep";
   runtime?.setSleeping(false);
   scheduleSleep();
+  return wasSleeping;
 }
 
 function updatePointerHitTest(event: PointerEvent, force = false): void {
@@ -145,8 +150,10 @@ function updatePointerHitTest(event: PointerEvent, force = false): void {
 }
 
 function handlePointerDown(event: PointerEvent): void {
-  wakeFromActivity();
+  const wokeFromSleep = wakeFromActivity();
   handleDragPointerDown(event);
+  pointerTapCandidate = false;
+  pointerTapGesture = null;
   lastDragSample = {
     x: event.screenX,
     y: event.screenY,
@@ -158,6 +165,8 @@ function handlePointerDown(event: PointerEvent): void {
     && event.isPrimary
     && !event.altKey
   ) {
+    pointerTapCandidate = true;
+    pointerTapGesture = wokeFromSleep ? "stretch" : "nod";
     runtime?.requestAction("touch");
   }
 }
@@ -165,6 +174,8 @@ function handlePointerDown(event: PointerEvent): void {
 function handlePointerMove(event: PointerEvent): void {
   handleDragPointerMove(event);
   if (isDragging.value) {
+    pointerTapCandidate = false;
+    pointerTapGesture = null;
     runtime?.requestAction("drag");
     const now = performance.now();
     const previous = lastDragSample;
@@ -190,18 +201,34 @@ function handlePointerMove(event: PointerEvent): void {
 }
 
 function handlePointerUp(event: PointerEvent): void {
-  const hadInteraction = isDragging.value || isPetWindowInteractionLocked();
+  const wasDragging = isDragging.value;
+  const shouldTriggerTap = pointerTapCandidate && !wasDragging;
+  const gesture = pointerTapGesture;
+  const hadInteraction = wasDragging || isPetWindowInteractionLocked();
   handlePointerUpFromDrag(event);
+  if (shouldTriggerTap) {
+    runtime?.triggerTouchFeedback();
+  }
+  pointerTapCandidate = false;
   runtime?.setDragMotion(null);
   if (hadInteraction) {
     runtime?.releaseAction("pointer_up");
   }
+  if (shouldTriggerTap) {
+    const played = gesture ? runtime?.playGesture(gesture) : false;
+    if (!played && gesture !== "nod") {
+      runtime?.playGesture("nod");
+    }
+  }
+  pointerTapGesture = null;
   updatePointerHitTest(event, true);
 }
 
 function handlePointerCancel(event: PointerEvent): void {
   const hadInteraction = isDragging.value || isPetWindowInteractionLocked();
   handlePointerCancelFromDrag(event);
+  pointerTapCandidate = false;
+  pointerTapGesture = null;
   runtime?.setDragMotion(null);
   if (hadInteraction) {
     runtime?.releaseAction("pointer_cancel");
@@ -211,6 +238,8 @@ function handlePointerCancel(event: PointerEvent): void {
 
 function handleLostPointerCapture(): void {
   finishWindowDrag();
+  pointerTapCandidate = false;
+  pointerTapGesture = null;
   runtime?.setDragMotion(null);
   runtime?.releaseAction("lost_pointer_capture");
 }
@@ -367,6 +396,8 @@ onBeforeUnmount(() => {
   desktopRuntime.bindPmxRuntime(null);
   desktopHostPort.getApi()?.setIgnoreMouseEvents(true);
   lastDragSample = null;
+  pointerTapCandidate = false;
+  pointerTapGesture = null;
   runtime = null;
 });
 </script>

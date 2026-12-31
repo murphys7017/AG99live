@@ -12,6 +12,7 @@ export {
 export type {
   PmxExpressionState,
   PmxGazeTarget,
+  PmxGestureKind,
   PmxMouthSignal,
 } from "./pmxActionRuntime";
 export {

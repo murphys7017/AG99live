@@ -17,9 +17,11 @@ import { MmdWasmRuntime } from "babylon-mmd/esm/Runtime/Optimized/mmdWasmRuntime
 import "babylon-mmd/esm/Loader/pmxLoader";
 import {
   PmxActionRuntime,
+  PMX_GESTURE_DURATION_MS,
   type PmxDragMotion,
   type PmxExpressionState,
   type PmxGazeTarget,
+  type PmxGestureKind,
   type PmxMouthSignal,
 } from "./pmxActionRuntime";
 import {
@@ -216,6 +218,15 @@ export class PmxAvatarRuntime {
     return this._actionDirector.request(state);
   }
 
+  playGesture(gesture: PmxGestureKind): boolean {
+    const actionRuntime = this._idleRuntime;
+    if (!actionRuntime?.canPlayGesture(gesture)) return false;
+    if (!this._actionDirector.request("explicit_gesture", PMX_GESTURE_DURATION_MS)) {
+      return false;
+    }
+    return actionRuntime.playGesture(gesture);
+  }
+
   releaseAction(reason?: string): void {
     this._actionDirector.release(reason);
   }
@@ -263,6 +274,10 @@ export class PmxAvatarRuntime {
   setExpression(state: PmxExpressionState | null): void {
     this._expression = state;
     this._idleRuntime?.setExpression(state);
+  }
+
+  triggerTouchFeedback(): void {
+    this._idleRuntime?.triggerTouchFeedback();
   }
 
   /**
